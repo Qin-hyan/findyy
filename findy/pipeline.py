@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,9 +21,9 @@ from .imaging import (
     load_image,
     save_bytes,
 )
-from .matcher import bbox_iou, combined_score, decide, recency_score, zone_prior
+from .matcher import combined_score, decide, recency_score, zone_prior
 from .sources import CaptureMeta
-from .util import fmt_bbox, parse_bbox, sha256_bytes, to_iso, utc_now, utc_now_iso
+from .util import fmt_bbox, sha256_bytes, to_iso, utc_now, utc_now_iso
 from .zones import Region, assign_region
 
 log = logging.getLogger(__name__)
@@ -110,12 +109,10 @@ class FindyPipeline:
 
     # ---------------- 主流程 ----------------
     def observe(self, jpeg: bytes, meta: CaptureMeta) -> ObserveResult:
-        started_at = time.perf_counter()
         image = load_image(jpeg)
         width, height = image.size
         received = utc_now_iso()
         sha = sha256_bytes(jpeg)
-        source_kind = meta.source if meta.source in {"esp32", "replay", "upload", "webcam"} else "unknown"
 
         day = (meta.captured_at_utc or received)[:10].replace("-", "/")
         stamp = (meta.captured_at_utc or received).replace(":", "").replace("-", "")
@@ -139,7 +136,6 @@ class FindyPipeline:
                 "image_bytes": len(jpeg),
                 "sha256": sha,
                 "source_ref": meta.source_ref,
-                "source_kind": source_kind,
                 "status": "ok",
             }
         )
@@ -155,34 +151,22 @@ class FindyPipeline:
                 warnings=["同一设备 seq 的抓拍已存在，未重复入库（幂等）"],
             )
 
-        # 检测（真实计时，用于界面展示“处理耗时”，慢不等于失败）
-        detect_started = time.perf_counter()
+        # 检测
         try:
             detections = sorted(
                 self.detector.detect(image),
                 key=lambda d: (d.class_zh, -d.confidence, d.bbox_px[0]),
             )
         except Exception as exc:
-            detect_ms = int((time.perf_counter() - detect_started) * 1000)
-            process_ms = int((time.perf_counter() - started_at) * 1000)
-            error_text = f"检测失败: {type(exc).__name__}: {exc}"
             log.exception("检测失败")
             self.db.set_capture_status(capture_id, "detect_failed")
-            self.db.set_capture_metrics(
-                capture_id,
-                detect_ms=detect_ms,
-                embed_ms=None,
-                process_ms=process_ms,
-                detect_error=error_text,
-            )
             return ObserveResult(
                 ok=False,
                 capture_id=capture_id,
                 duplicate=False,
                 capture=self._capture_view(self.db.get_capture(capture_id) or {}, []),
-                error=error_text,
+                error=f"检测失败: {type(exc).__name__}: {exc}",
             )
-        detect_ms = int((time.perf_counter() - detect_started) * 1000)
 
         crops = []
         crop_boxes: list[tuple] = []
@@ -191,9 +175,7 @@ class FindyPipeline:
             crops.append(crop if crop is not None else image.resize((64, 64)))
             crop_boxes.append(det.bbox_px)
 
-        embed_started = time.perf_counter()
         embeddings = self.embedder.embed(crops) if crops else np.zeros((0, 1), dtype=np.float32)
-        embed_ms = int((time.perf_counter() - embed_started) * 1000)
 
         used_track_ids: set[int] = set()
         track_cache: dict[str, list[dict]] = {}
@@ -205,8 +187,6 @@ class FindyPipeline:
         for idx, (det, crop, emb) in enumerate(zip(detections, crops, embeddings)):
             if crop is None:
                 continue
-            cur_bbox_norm = det.bbox_norm(width, height)
-            cur_bbox_text = fmt_bbox(cur_bbox_norm)
             color_hex, color_name, color_hist = color_features(crop)
             region = assign_region(det.bbox_px, width, height, self.regions)
             region_id = self.region_ids.get(region.name) if region else None
@@ -236,23 +216,10 @@ class FindyPipeline:
                 c_sim = color_similarity(hist, color_hist)
                 z_prior = zone_prior(track.get("last_region_id"), region_id)
                 r_prior = recency_score(track.get("last_seen_utc"), self.cfg.matching.recency_tau_hours)
-                spatial = bbox_iou(
-                    parse_bbox(track["last_bbox_norm"]) if track.get("last_bbox_norm") else None,
-                    cur_bbox_norm,
-                )
                 score = combined_score(
-                    emb_sim,
-                    c_sim,
-                    z_prior,
-                    r_prior,
-                    self.cfg.matching.weights.__dict__,
-                    spatial_iou=spatial,
-                    spatial_bonus=self.cfg.matching.spatial_bonus,
+                    emb_sim, c_sim, z_prior, r_prior, self.cfg.matching.weights.__dict__
                 )
-                reason = (
-                    f"外观 {emb_sim:.2f} / 颜色 {c_sim:.2f} / 空间 {spatial:.2f} / "
-                    f"区域 {'同区' if z_prior == 1.0 else ('异区' if z_prior == 0.35 else '未知')} / 时间 {r_prior:.2f}"
-                )
+                reason = f"外观 {emb_sim:.2f} / 颜色 {c_sim:.2f} / 区域 {'同区' if z_prior == 1.0 else ('异区' if z_prior == 0.35 else '未知')} / 时间 {r_prior:.2f}"
                 scored.append((int(track["id"]), score, reason))
 
             ranked = sorted(scored, key=lambda x: x[1], reverse=True)
@@ -286,7 +253,6 @@ class FindyPipeline:
                     meta.captured_at_utc,
                     capture_id,
                     region_id,
-                    bbox_norm=cur_bbox_text,
                     alpha=self.cfg.matching.prototype_alpha,
                 )
             else:
@@ -301,7 +267,6 @@ class FindyPipeline:
                     seen_iso=meta.captured_at_utc,
                     capture_id=capture_id,
                     region_id=region_id,
-                    bbox_norm=cur_bbox_text,
                 )
                 track_cache.setdefault(det.class_zh, []).append(self.db.get_track(new_track_id) or {})
                 used_track_ids.add(new_track_id)
@@ -358,15 +323,7 @@ class FindyPipeline:
                 }
             )
 
-        process_ms = int((time.perf_counter() - started_at) * 1000)
         self.db.set_capture_detections_count(capture_id, len(results))
-        self.db.set_capture_metrics(
-            capture_id,
-            detect_ms=detect_ms,
-            embed_ms=embed_ms,
-            process_ms=process_ms,
-            detect_error=None,
-        )
         capture = self.db.get_capture(capture_id) or {}
         return ObserveResult(
             ok=True,
@@ -409,14 +366,6 @@ class FindyPipeline:
             "height": capture.get("image_height"),
             "detections_count": capture.get("detections_count", len(detections)),
             "source": capture.get("source_ref"),
-            "source_kind": capture.get("source_kind") or "unknown",
-            "device_seq": capture.get("device_seq"),
-            "device_seq_raw": capture.get("device_seq_raw"),
-            "status": capture.get("status"),
-            "detect_ms": capture.get("detect_ms"),
-            "embed_ms": capture.get("embed_ms"),
-            "process_ms": capture.get("process_ms"),
-            "detect_error": capture.get("detect_error"),
             "image_url": f"/api/captures/{cid}/image",
             "thumbnail_url": f"/api/captures/{cid}/image?thumb=1",
         }
@@ -431,7 +380,6 @@ class FindyPipeline:
             "bbox_px": row.get("bbox_px"),
             "region": row.get("region_name"),
             "color_hex": row.get("color_hex"),
-            "source_kind": row.get("source_kind") or "unknown",
             "link_status": row.get("link_status"),
             "link_method": row.get("link_method"),
             "link_score": row.get("link_score"),

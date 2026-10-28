@@ -1,8 +1,8 @@
-﻿import os, sys
-sys.path.insert(0, r"D:\Findyy")
+import os, sys
+sys.path.insert(0, r"<repo>")
 from pathlib import Path
 
-os.environ.setdefault("FINDY_DB_PATH", r"D:\Findyy\data\demo.sqlite")
+os.environ.setdefault("FINDY_DB_PATH", r"<repo>\data\demo.sqlite")
 from findy.classes import load_catalog
 from findy.config import load_config
 from findy.db import Database

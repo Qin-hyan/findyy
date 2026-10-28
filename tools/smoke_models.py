@@ -1,5 +1,5 @@
-﻿import os, sys, time
-os.environ.setdefault("TEMP", r"D:\Findyy\data\tmp")
+import os, sys, time
+os.environ.setdefault("TEMP", r"<repo>\data\tmp")
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image

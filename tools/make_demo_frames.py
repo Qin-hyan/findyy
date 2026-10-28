@@ -39,8 +39,8 @@ def shift(image: Image.Image, dx_ratio: float, dy_ratio: float) -> Image.Image:
 
 
 def main() -> int:
-    base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(r"D:\Findyy\data\raw_coco\000000001503.jpg")
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"D:\Findyy\data\demo_frames")
+    base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(r"<repo>\data\raw_coco\000000001503.jpg")
+    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"<repo>\data\demo_frames")
     day = sys.argv[3] if len(sys.argv) > 3 else "2026-10-28"
     out_dir.mkdir(parents=True, exist_ok=True)
     if not base.exists():
