@@ -9,7 +9,7 @@
 
 1. **端侧只采集，全部推理放笔记本**。ESP32-S3-EYE 继续沿用已验证的 M1 固件（拍照 / Wi-Fi / SNTP / HTTP），不在端侧跑检测。依据：Espressif 官方 `esp-who` 只提供人脸、行人、二维码等专用轻量示例，没有通用检测；端侧算力与内存也不适合（详见 A §1.6）。
 2. **检测采用开放词表 OWLv2，而不是闭集 YOLO**。COCO 80 类不含钥匙、钱包、眼镜、耳机、充电器、U 盘等 Findy 核心物品（A §1.2）；同时 Ultralytics 系列为 AGPL-3.0，闭源分发有传染风险（A §1.4）。OWLv2 走 HuggingFace 实现（Apache-2.0 系），规避该风险。
-3. **同一实物关联采用「DINOv2 外观 embedding + 颜色直方图 + 区域先验 + 时间衰减 + 固定机位 bbox IoU 加分」的加权打分，输出三态判定**（matched / ambiguous / new）。不存在可直接使用的桌面物品实例 re-ID 预训练模型（A §2.1），因此必须自建并如实暴露不确定。
+3. **同一实物关联采用「DINOv2 外观 embedding + 颜色直方图 + 区域先验 + 时间衰减」的加权打分，输出三态判定**（matched / ambiguous / new）。不存在可直接使用的桌面物品实例 re-ID 预训练模型（A §2.1），因此必须自建并如实暴露不确定。
 4. **存储使用 SQLite 单文件 + 文件系统图片**，时间语义严格区分 `captured_at`（设备 SNTP 时间，可为 NULL）与 `received_at`（本机接收时间），**未同步时绝不伪造墙钟时间**。
 5. **自然语言查询以规则解析为主干**（中文别名表 + 意图模板），不依赖任何云端 LLM；查询结果必须带证据图、时间、区域、置信度与依据说明。
 6. **位置用「命名区域」而不是 3D 坐标**：固定机位下用归一化多边形把画面划分成区域（如「桌面左侧/中央/右侧」「抽屉」），检测框中心点归属区域；这是低成本、可解释、可验证的位置表示，不谎称三维定位。
@@ -117,15 +117,13 @@
 | `findy/zones.py` | 归一化多边形区域、点归属、未标定时的方位兜底 |
 | `findy/db.py` + `findy/schema.sql` | SQLite 访问层、幂等抓拍、物品轨迹、候选关联、反馈、查询日志 |
 | `findy/query.py` | 中文意图/槽位解析 + 8 类执行器 + 带证据的中文回答 |
-| `findy/api.py` | HTTP API、上传、图像服务、自动采集控制、设备探测/会话级切换、验收接口、静态页面 |
+| `findy/api.py` | HTTP API、上传、图像服务、自动采集控制、静态页面 |
 | `findy/service.py` | 自动采集循环（失败可见、不静默） |
-| `findy/acceptance.py` | 验收运行/事件证据、六项 PASS/FAIL/NOT VERIFIED 判定、脱敏导出 |
-| `web/workbench.*` | `/workbench` 端到端验收工作台（运行状态、设备、检测、轨迹、查询、验收总览、引导） |
 | `findy/__main__.py` | `serve/status/capture/query/replay/esp32` 命令 |
 
 ### 3.2 数据模型（SQLite，见 `schema.sql`）
 
-`cameras` / `regions` / `captures` / `object_classes` / `aliases` / `tracks` / `detections` / `link_candidates` / `feedback` / `query_log` / `acceptance_runs` / `acceptance_events`。
+`cameras` / `regions` / `captures` / `object_classes` / `aliases` / `tracks` / `detections` / `link_candidates` / `feedback` / `query_log`。
 
 关键设计：
 
@@ -134,9 +132,6 @@
 - `tracks` 保存原型向量（float32 BLOB）与颜色直方图；`detections` 保存每次观测的 bbox/区域/置信度/关联分。
 - `detections.captured_at_utc`、`region_id` 冗余存储，查询「某物 + 时间 + 区域」走复合索引。
 - `link_candidates` 保存灰区候选，供界面人工确认；`feedback` 记录确认/纠错，为后续阈值校准积累数据。
-- `captures.source_kind` 记录每帧真实来源（esp32/replay/upload）；`detect_ms/embed_ms/process_ms/detect_error` 记录真实耗时与失败原因。老库按既有 `time_source` 语义回填来源，不覆盖明确值。
-- `acceptance_runs`/`acceptance_events` 保存本轮验收模式、操作事件与证据；六项结论由事件+数据库真实记录计算，replay 演示强制 `simulated=true`，真机结论只接受 `source_kind=esp32` 的抓拍。
-- `duplicate=true` 的旧帧不计入本轮抓拍/检测/存储/轨迹证据；设备重启导致 seq 归零时，`captures.device_seq` 分配数据库内唯一值，`device_seq_raw` 保留设备原始 seq，避免新画面被误当重复丢弃。
 
 ### 3.3 关联策略（已实现）
 
@@ -145,7 +140,6 @@ score = 0.70·cos(DINOv2 原型, 当前)
       + 0.15·颜色直方图相似度
       + 0.10·区域先验（同区 1.0 / 异区 0.35 / 未知 0.6）
       + 0.05·时间新鲜度 exp(-Δt/24h)
-score = min(1, base + 0.15·IoU(当前框, 该轨迹最近框))   # 固定机位空间先验
 status = matched   (score ≥ 0.82)
        | ambiguous (0.70 ≤ score < 0.82) → 新建轨迹 + 记录候选，界面提示待确认
        | new       (score < 0.70)
@@ -190,19 +184,16 @@ status = matched   (score ≥ 0.82)
 ### 已验证（有本项目证据）
 
 - 6 帧演示序列端到端：检测→入库→跨帧关联→中文查询→界面展示（见 `docs/evidence/`）。
-- **真实 ESP32 硬件**：6/6 抓拍、38 次检测、8 条轨迹，5 类主物品 6/6 帧关联同一轨迹；UI 真机点击抓拍 7/7 检查通过（见 `docs/evidence/hardware/`）。
-- 71 个自动化测试通过（关联、解析、存储、API、ESP32 适配器 mock、异常路径）；2026-10-29 工作台增补及重复帧/脱敏修复后为 **92 项通过**。
-- 浏览器真实交互 12 项检查通过（Chrome + Playwright，截图存证）；2026-10-29 工作台 replay 演示 **38/38** 通过（含真实 OWLv2 检测、跨帧关联、查询、六项状态、脱敏导出）。
-- **工作台真机复验（2026-10-29 run #3）**：真实 ESP32 六项 **6/6 PASS**，`simulated=false`；2 帧运行内新抓拍（`duplicate=false`）、检测键盘 2 个、轨迹关联分 0.88、查询返回真实 esp32 证据。真机图像/IP/MAC/查询文本未提交，仅保留脱敏摘要。
+- 71 个自动化测试通过（关联、解析、存储、API、ESP32 适配器 mock、异常路径）。
+- 浏览器真实交互 12 项检查通过（Chrome + Playwright，截图存证）。
 - 时间未同步场景：接口/界面/回答均明确标注，不伪造时间。
 - 设备 seq 幂等与旧图拒绝：单测覆盖。
 - 无效 JPEG 上传返回 400；不存在的抓拍/裁剪图返回 404；采集源不可用返回 503 且带错误原因。
 
 ### 未验证（不得声称通过）
 
-- 长时间/多天真机运行、断线重连、镜头移动后的重标定未验证；M1 固件自身的实机 100/100 拍摄证据在其独立仓库 `D:\Findy-Firmware\docs\M1_RESULTS.md`。
+- **真实 ESP32 硬件端到端**：验收时设备未连接（无 COM 口、局域网无设备），仅用 mock 固件服务验证了适配器语义。M1 固件自身的实机 100/100 拍摄证据在其独立仓库 `D:\Findy-Firmware\docs\M1_RESULTS.md`。
 - **真实桌面/真实物品**：演示数据来自公开 COCO 图片 + 变换模拟不同时刻；真实场景的检测召回率、关联准确率**未测**。
-- **工作台真机泛化能力**：run #3 是单桌面、单次会话、小样本；尚未验证不同桌面/时段、遮挡、同款多件、长期运行下的真机表现，不得将该 6/6 PASS 外推为真实场景精度。
 - 长期运行稳定性、Wi-Fi 断线重连、NTP 漂移、>1000 帧容量与清理策略。
 - 同款多件（两支一样的笔）区分能力：无 ground truth，未测。
 - 多用户/鉴权：当前仅监听 `127.0.0.1`，无鉴权；若改为局域网监听必须补访问控制。
@@ -231,4 +222,3 @@ status = matched   (score ≥ 0.82)
 4. SIFT/ORB 几何校验，降低同款多件误合并。
 5. 中文 CLIP 第二路语义召回 + 向量索引（规模上来后）。
 6. 区域可视标定页、抓拍失败重试与断线重连、鉴权与局域网访问控制。
-

@@ -287,7 +287,7 @@ S(q, g) = w1·cos(e_q, e_g) + w2·1[region(q)=region(g)] + w3·exp(−Δt/τ) + 
 # 每轮抓拍：触发一次，取回图像，按 seq 落盘
 Invoke-WebRequest -Method POST -Uri "http://<esp32-ip>/api/capture"
 $seq = (Invoke-WebRequest -Uri "http://<esp32-ip>/api/status").Content  # 若固件无 status，改为本地累加计数器
-Invoke-WebRequest -Uri "http://<esp32-ip>/api/photo?seq=$seq" -OutFile "D:\Findyy\.tmp\capture\day01_t0900_seq$seq.jpg"
+Invoke-WebRequest -Uri "http://<esp32-ip>/api/photo?seq=$seq" -OutFile "<repo>\.tmp\capture\day01_t0900_seq$seq.jpg"
 ```
 > 若固件无"查询当前 seq"接口，用一个本地计数器文件自增即可（不改固件）。**标签文件 `labels.csv` 由人工填写**（`seq, object_id, region, orientation, period, day`），这是全套实验唯一的标注工作量，约 12 件 × 60 帧 ≈ 720 行，**约 1 小时**。
 
