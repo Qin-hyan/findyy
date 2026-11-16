@@ -2,22 +2,22 @@
 
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
-- 最近更新时间：2026-11-16 12:50（Asia/Shanghai；本窗口工作到此为止，14:00 起为高峰；下次恢复见 §7.1）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI/分块对照实验完成，精度结论待 GT**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
+- 最近更新时间：2026-11-17 00:45（Asia/Shanghai；当前非高峰，08:00 前可继续；08:00–12:00 不工作）
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 阻塞（设备未上电）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 P0 + 首页长期记忆 + 物品日志 + 存储设置**；**新增：位置学习 FIFO 存储（阶段 B）+ 长期移动事件（C）+ 国内 VLM Adapter（D，真实调用 NOT VERIFIED）**
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 最近提交（新→旧）：
-  - `d42843e` feat(web): 查找页默认不再展示全库列表
-  - `66ea473` feat(eval): 真实 12 帧 ROI/2×2 分块对照实验
-  - `66a5cf4` feat(web): 物品详情显示身份变更记录
-  - `c0a91e6` feat(identity): 灰区强证据自动落定（v3，真实协议 B 无可见收益，如实记录）
-  - `1f28663` docs: 检查点/路线图更新
+  - `c0aaccb` feat(vlm): 国内 VLM Provider Adapter + 离线 benchmark + NOT VERIFIED 报告
+  - `4c613d1` feat(web): 首页长期记忆卡片、物品日志、存储设置
+  - `f75d7db` feat(memory): 位置学习 FIFO、长期移动事件、用户日志（schema v5）
+  - `275383a` docs: 最终检查点（12:05 窗口）
+  - `d42843e` feat(web): 查找页默认不再展示全库
+  - `66ea473` feat(eval): ROI/2×2 分块实验
+  - `66a5cf4` feat(web): 物品详情身份变更记录
+  - `c0a91e6` feat(identity): 灰区强证据自动落定（v3）
   - `837a462` feat(web): observe 质量徽标
   - `9e13080` feat(home): 首页“今天”真实摘要
   - `ceee565` feat(web): 来源横幅/去假控件/待确认确认拒绝
   - `ec6f003` feat(cloud): 本地→云端观测同步桥
-  - `4b87f9f` feat(vision): 抓拍质量门控
-  - `6436e1d` docs(eval): 身份 v2 真实回归
-  - `dd37b4a` feat(identity): 身份记忆 v2
 
 ## 1. 当前任务
 
@@ -66,13 +66,12 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **170 passed** |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **223 passed**（含位置存储 7、移动事件 7、用户日志 6、API 4、VLM 29） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **29/29 PASS**（来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标、物品详情身份事件、查找默认引导） |
-| 真实抓拍身份回归 | `python tools/vision_baseline.py --mode all` | 协议 B：matched 2 / ambiguous 4 / new 4；new_tracks_on_known **2**（v2 亦 2；v3 自动落定在协议 B 触发 0 次，协议 A 1 次） |
-| ROI/分块实验 | `python tools/roi_multiscale_experiment.py`（真实 12 帧，全图 vs 2×2） | 结果见 `.tmp_store/roi_experiment/roi_multiscale.json` 与路线图/报告（无 GT，accuracy NOT VERIFIED） |
-| 真实图像质量 | `python tools/image_quality_report.py --dir data/acceptance_workbench/real_20261029_122456/images` | 12 张：可用 9、不可用 3、过曝 2 |
-| 真实设备 | —— | **NOT VERIFIED（设备未上电）** |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **38/38 PASS**（新增长期记忆卡片、物品日志创建/删除、存储额度保存） |
+| 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
+| 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
+| VLM dry-run | `python -m findy.vlm.benchmark --dry-run` | 0 请求、cost=null、4 家 DISABLED、全部 NOT_VERIFIED |
 
 ## 5. 当前阻塞
 
@@ -139,3 +138,35 @@ git log --oneline -12
 - 云端同步默认关闭、只传元数据、replay 默认不上云；网页读云端尚未实现。
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
+
+## 10. 2026-11-17 增量：循环位置记忆 / 长期移动事件 / 用户日志 / VLM Adapter
+
+### 已完成（代码+测试）
+- **位置学习 FIFO 存储（阶段 B）**：`position_samples`、`memory_storage_config`；额度用户可设（默认 256MB，实测单样本 ≈7KB）；FIFO 只淘汰未保护样本及 `data/memory_fifo/` 下自有 ROI 副本；单条超额保留并报 over_quota；统计基于当前保留样本。测试 7 项。
+- **长期移动事件（阶段 C）**：`memory_events`；仅 matched/new/用户确认写入；同位置/时间异常不建卡；`gap_days = 本次移动 - 上次移动`（300 天示例可配置）；`dedupe_key` 幂等；dismiss/seen；日志明确关联 vs 时间接近（明确标注不确定）。测试 7 项。
+- **用户日志（阶段 E 后端）**：`user_logs` 文字/图片/编辑/软删除/硬删除；绝对路径不暴露；FIFO 永不清理。测试 6 项。
+- **API**：`/api/memory/storage`、`/api/memory/events(/long-term)`、`/api/memory/stats`、`/api/objects/{id}/logs` CRUD；物品详情含 move_events/logs/memory_stats。API 测试 4 项。
+- **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页；浏览器验收 38/38 PASS（隔离实例；截图 `docs/evidence/memory/`）。
+- **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 29 项；benchmark dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**；多图 pair 任务（同一物品判定/位置变化）**未实现**。
+- **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
+- 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
+
+### 未完成 / 下一步（按优先级）
+1. **真实 VLM Benchmark 阻塞**：需用户提供 API Key、充值并明确授权第三方图像上传；无 Key 前不产生真实延迟/费用/质量数字，不做虚假排名。需补齐多图 pair 任务（同一物品判定、两次观察位置变化）后再做 9 项统一 Benchmark。
+2. **真实 ESP32 真机**：阶段 3/4/6 真机长稳、断线恢复、设备上云仍未验证（设备未上电）。
+3. **人工 GT**：0 张 verified；检测/身份/长期事件精度只能 NOT VERIFIED。
+4. 身份 v3 之后：session/生命周期、track_switches、按类别 margin 校准。
+5. 网页 IA 重构（四页去重/日志页/设置并入主导航）。
+6. 用户日志云端同步（遵守独立授权；图片默认不上云）。
+7. FIFO 真实长期运行观察（真机 + 大样本）与备份演练。
+
+### 本轮验证命令
+```powershell
+cd <repo>
+.\.venv314\Scripts\python.exe -m pytest tests -q                 # 223 passed
+.\.venv314\Scripts\python.exe -m pytest cloud/tests -q           # 41 passed
+.\.venv314\Scripts\python.exe -X utf8 tools\measure_memory_sizes.py --db data\findy.sqlite
+.\.venv314\Scripts\python.exe -m findy.vlm.benchmark --dry-run
+# 浏览器：见 docs/audit/memory_web_ui.md §6（隔离 8770；38/38 PASS）
+# 迁移：见 docs/audit/position_memory_impl.md §4（副本验证，不动 data/findy.sqlite）
+```
