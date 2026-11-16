@@ -71,6 +71,17 @@ quality:
   overexposed_ratio: 0.05
   underexposed_ratio: 0.30
 
+cloud:
+  # 本地服务 → 云端（findy cloud/）同步。默认关闭；必须显式授权（consent）才会上传。
+  # 只上传类别/置信度/位置/时间等元数据，绝不上传图像；默认不上传 replay 演示数据。
+  enabled: false
+  base_url: "http://127.0.0.1:8780"
+  device_token: ""          # 云端设备注册后签发；建议用环境变量 FINDY_CLOUD_DEVICE_TOKEN
+  consent: false            # 用户明确授权后才置 true
+  include_replay: false     # replay 属模拟数据，默认不上云，避免把演示当真实
+  timeout_seconds: 5
+  max_attempts: 5
+
 files:
   objects: config/objects.yaml
   zones: config/zones.yaml

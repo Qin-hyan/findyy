@@ -726,6 +726,68 @@ class Database:
                         )
         return suspects
 
+    # ---------------- 云端同步发件箱 ----------------
+    def enqueue_cloud_event(self, capture_id: int | None, client_event_id: str, payload: dict) -> int:
+        """把一条待上传观测放进本地发件箱（同一 client_event_id 幂等）。"""
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO cloud_outbox(capture_id, client_event_id, payload_json,"
+                " status, attempts, created_at_utc, updated_at_utc)"
+                " VALUES (?,?,?,'pending',0,?,?)",
+                (capture_id, client_event_id, json.dumps(payload, ensure_ascii=False), now, now),
+            )
+            if cur.rowcount == 0:
+                row = conn.execute(
+                    "SELECT id FROM cloud_outbox WHERE client_event_id=?", (client_event_id,)
+                ).fetchone()
+                return int(row["id"]) if row else 0
+            return int(cur.lastrowid)
+
+    def pending_cloud_events(self, limit: int = 20) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM cloud_outbox WHERE status IN ('pending', 'failed')"
+                " ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["payload"] = json.loads(item.pop("payload_json"))
+            except (TypeError, ValueError):
+                item["payload"] = None
+            out.append(item)
+        return out
+
+    def mark_cloud_event(self, event_id: int, status: str, error: str | None = None) -> None:
+        if status not in {"sent", "failed", "pending"}:
+            raise ValueError(f"非法云端发件状态: {status}")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE cloud_outbox SET status=?, attempts=attempts+1, last_error=?, updated_at_utc=?"
+                " WHERE id=?",
+                (status, error, utc_now_iso(), event_id),
+            )
+
+    def cloud_outbox_stats(self) -> dict:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM cloud_outbox GROUP BY status"
+            ).fetchall()
+            last = conn.execute(
+                "SELECT last_error FROM cloud_outbox WHERE last_error IS NOT NULL"
+                " ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        counts = {str(r["status"]): int(r["n"]) for r in rows}
+        return {
+            "pending": counts.get("pending", 0),
+            "failed": counts.get("failed", 0),
+            "sent": counts.get("sent", 0),
+            "last_error": last["last_error"] if last else None,
+        }
+
     # ---------------- 查询日志 / 反馈 / 统计 ----------------
     def log_query(
         self, raw_text: str, plan: dict, parser: str, result_count: int, answer: str, latency_ms: int

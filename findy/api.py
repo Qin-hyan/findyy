@@ -28,6 +28,7 @@ from .acceptance import (
     summarize_device_status,
 )
 from .classes import load_catalog
+from .cloud_sync import CloudSyncClient
 from .config import REPO_ROOT, Config, load_config
 from .db import Database
 from .detector import MockDetector, Owlv2Detector
@@ -116,7 +117,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
     pipeline.initialize()
     service = AutoCaptureService(pipeline, cfg.capture.interval_seconds)
     recorder = AcceptanceRecorder(db, cfg)
-    service.on_result = recorder.record_capture
+    cloud_sync = CloudSyncClient(cfg, db)
+    # 自动采集循环：先写验收事件，再尽力同步到云端（失败不影响采集）
+    def _on_capture_result(result, elapsed_ms: int) -> None:
+        try:
+            recorder.record_capture(result, elapsed_ms)
+        except Exception:
+            log.exception("写入验收事件失败")
+        if getattr(result, "ok", False) and not getattr(result, "duplicate", False):
+            try:
+                cloud_sync.sync_capture(int(result.capture_id))
+            except Exception:
+                log.exception("云端同步失败（已记录到本地发件箱状态）")
+
+    service.on_result = _on_capture_result
     # 启动时配置文件里的采集源（用于“恢复配置采集源”，会话级切换不改文件）
     original_capture = {
         "source": cfg.capture.source,
@@ -224,6 +238,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def health():
         return {"ok": True, "db": db.ping(), "time": to_iso(utc_now())}
 
+    @app.post("/api/cloud/flush")
+    def cloud_flush(limit: int = 20):
+        """手动重试本地发件箱中的云端同步（默认关闭/未授权时只返回状态）。"""
+        try:
+            return {"ok": True, **cloud_sync.flush(limit=max(1, min(limit, 100)))}
+        except Exception as exc:
+            log.exception("手动云端同步失败")
+            return JSONResponse(
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                status_code=500,
+            )
+
     @app.get("/api/status")
     def status():
         pipe = pipeline.status()
@@ -258,6 +284,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "configured_url": cfg.capture.esp32.base_url,
                 "last_probe": app.state.last_probe,
             },
+            "cloud": cloud_sync.status(),
             "limits": {
                 "capture_timeout_seconds": 240,
                 "model_latency_note": "OWLv2 CPU 单帧检测约 6.2–10.6 秒，属正常速度",
@@ -294,6 +321,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
             )
         payload = result.to_dict()
         payload["elapsed_ms"] = elapsed_ms
+        if result.ok and not result.duplicate:
+            try:
+                payload["cloud_sync"] = cloud_sync.sync_capture(result.capture_id)
+            except Exception as exc:
+                log.exception("云端同步失败")
+                payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return payload
 
     @app.post("/api/observe")
@@ -322,7 +355,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
             result = pipeline.observe(data, meta)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"图片无效: {exc}")
-        return result.to_dict()
+        payload = result.to_dict()
+        if result.ok and not result.duplicate:
+            try:
+                payload["cloud_sync"] = cloud_sync.sync_capture(result.capture_id)
+            except Exception as exc:
+                log.exception("云端同步失败")
+                payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return payload
 
     # ---------------- 查询 ----------------
     @app.post("/api/query")
