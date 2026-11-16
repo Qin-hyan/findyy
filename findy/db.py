@@ -76,6 +76,9 @@ class Database:
             self._ensure_column(conn, "tracks", "last_confirmed_move_at", "TEXT")
             self._ensure_column(conn, "tracks", "last_confirmed_move_location", "TEXT")
             self._ensure_column(conn, "tracks", "last_confirmed_move_event_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "user_created", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tracks", "description", "TEXT")
+            self._ensure_column(conn, "tracks", "cover_image_path", "TEXT")
             conn.execute(
                 "UPDATE captures SET device_seq_raw = device_seq"
                 " WHERE device_seq_raw IS NULL AND device_seq IS NOT NULL"

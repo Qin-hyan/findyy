@@ -3,8 +3,8 @@
 - 日期：2026-11-16
 - 代码：`web/index.html`、`web/items.html`、`web/settings.html`、`web/static/app.js`、`web/static/warm.css`、`findy/api.py`（页面路由）
 - 隔离实例：`127.0.0.1:8770`（MockDetector + replay + 临时 DB，未污染 `data/findy.sqlite`）
-- 浏览器验收：**38/38 PASS**（Playwright + Chromium 1254，无 console error）
-- 证据截图：`docs/evidence/memory/home-memory.png`、`item-logs.png`、`settings-storage.png`
+- 浏览器验收：**41/41 PASS**（Playwright + Chromium 1254，无 console error）
+- 证据截图：`docs/evidence/memory/home-memory.png`、`item-logs.png`、`settings-storage.png`、`object-create.png`
 
 ## 1. 首页长期记忆卡片
 
@@ -15,21 +15,27 @@
 - 无长期事件时显示空态说明，不展示假卡片。
 
 ## 2. 物品详情：位置变化 + 用户日志
-
 - 位置变化：展示 `memory_events`（from→to、移动时间、距上次移动天数、长期记忆标记）。
 - 用户日志：列表（文字、图片缩略图、创建时间、固定标记）；表单支持文字 + 可选 JPEG/PNG（≤10MB）；
   编辑（PATCH）、删除（软删除，DELETE）均调用真实 API；默认私密。
 - 物品详情 API 同时返回 `last_confirmed_seen_at`、`last_confirmed_move_*`、`memory_stats`、`move_events`、`logs`。
 - 浏览器实测：创建一条日志后详情出现，删除后消失（`item-logs.png`）。
 
-## 3. 存储设置页 `/settings`
+### 2.1 用户主动登记物品（物品库）
 
+- 表单：名称（≤60 字）、类别（来自 `config/objects.yaml` 目录）、描述/备注（≤1000 字）、照片（JPEG/PNG，≤10MB）；
+- `POST /api/objects` 写入本地 `tracks`（`user_created=1`、`description`、`cover_image_path`），并用照片生成初始视觉特征；
+- 建档照片保存在 `data/object_covers/`，受保护、不参与位置学习 FIFO；
+- 物品列表用 `cover_url` 作为无检测图时的展示图；详情显示描述与建档照片；
+- 限制：暂无档案编辑/删除接口；单张照片的视觉身份真实精度 NOT VERIFIED。设计见 `docs/design/object_profiles.md`。
+
+## 3. 存储设置页 `/settings`
 - 展示：已使用/额度/剩余/样本数、进度条、接近上限提示；FIFO 说明；受保护数据说明。
 - 设置：输入 MB 保存（PUT `/api/memory/storage`）、恢复默认（读取 `default_storage_bytes` 后 PUT）。
 - 浏览器实测：将额度设为 128MB 后输入框与使用量刷新（`settings-storage.png`）。
 - 入口：物品库工具栏“存储设置”、首页长期记忆区“存储设置”、物品详情“存储设置”。
 
-## 4. 浏览器验收（38/38 PASS，摘要）
+## 4. 浏览器验收（41/41 PASS，摘要）
 
 新增检查：
 
@@ -46,6 +52,9 @@
 | 9 | 设置页显示存储使用量 | PASS |
 | 10 | 存储额度真实保存为 128MB | PASS |
 | 11 | 设置页显示已使用/额度 | PASS |
+| 12 | 用户登记物品出现在列表 | PASS |
+| 13 | 登记物品详情显示描述 | PASS |
+| 14 | 登记物品显示建档照片 | PASS |
 | — | 其余 27 项（来源横幅/质量/待确认/首页今天/查找默认引导/时间线） | PASS |
 
 ## 5. 诚实边界（不要误读）
@@ -65,3 +74,9 @@ $env:FINDY_MOCK_ANNOTATIONS='[{"class_zh":"杯子","confidence":0.9,"bbox_px":[8
 # 浏览器检查（Anaconda 环境内 Playwright）
 D:\Anaconda3\python.exe .tmp\webcheck.py http://127.0.0.1:8770 .tmp_store\webcheck .tmp_store\webcheck\data\findy.sqlite
 ```
+
+## 7. 本轮验收补充
+
+- 浏览器最终：**41/41 PASS**（新增用户登记物品 3 项检查）。
+- 后端测试：`pytest tests` → **228 passed**（新增 `tests/test_object_create.py` 2 项）。
+- 真实设备/真实图像上传仍未验证；本页截图中的回放数据均标 DEMO_SIMULATED。

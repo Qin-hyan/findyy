@@ -65,6 +65,26 @@
       <div class="pending-list" id="pending-list"></div>
     </section>
 
+    <section class="object-create wm-enter" id="object-create" style="--enter-delay: 40ms" aria-label="登记新物品">
+      <div class="object-create-head">
+        <div>
+          <h2>登记一件物品</h2>
+          <p>拍一张照片、起个名字，Findy 会为它建立本地物品档案；之后可用日志继续记录</p>
+        </div>
+      </div>
+      <form class="object-create-form" id="object-create-form">
+        <input id="object-name" name="name" type="text" maxlength="60" placeholder="物品名称（必填）" required />
+        <select id="object-class" name="class_zh" required aria-label="物品类别">
+          <option value="">选择类别</option>
+        </select>
+        <textarea id="object-description" name="description" rows="2" maxlength="1000" placeholder="描述或备注（可选）"></textarea>
+        <label class="object-create-file">物品照片（JPEG/PNG，≤10MB，必填）
+          <input id="object-image" name="image" type="file" accept="image/jpeg,image/png" required />
+        </label>
+        <button type="submit" class="pending-btn is-primary">保存物品档案</button>
+      </form>
+    </section>
+
     <section class="orb-view wm-enter" id="orb-view" style="--enter-delay: 80ms" aria-label="物品球体">
       <div class="orb-stage" id="orb-stage" role="group" aria-roledescription="可拖动物品球" tabindex="0"
            aria-label="可拖动物品图片球" aria-describedby="orb-hint">
