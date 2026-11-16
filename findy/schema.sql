@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS tracks (
   last_region_id  INTEGER REFERENCES regions(id),
   status          TEXT NOT NULL DEFAULT 'active',
   user_confirmed  INTEGER NOT NULL DEFAULT 0,
+  user_created    INTEGER NOT NULL DEFAULT 0,     -- 用户主动登记的物品档案
+  description     TEXT,                           -- 用户填写的描述/备注
+  cover_image_path TEXT,                          -- 用户建档照片（受保护，不参与 FIFO）
   created_at_utc  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_recent ON tracks(last_seen_utc DESC) WHERE status = 'active';

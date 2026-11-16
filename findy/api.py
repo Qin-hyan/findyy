@@ -18,6 +18,7 @@ import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from .acceptance import (
@@ -35,6 +36,7 @@ from .config import REPO_ROOT, Config, load_config
 from .db import Database
 from .detector import MockDetector, Owlv2Detector
 from .embedder import create_embedder
+from .imaging import color_features
 from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
@@ -43,7 +45,7 @@ from .query import parse_query
 from .service import AutoCaptureService
 from .sources import CaptureMeta, Esp32Source, SourceError
 from .user_logs import UserLogStore
-from .util import to_iso, utc_now
+from .util import to_iso, utc_now, utc_now_iso
 from .zones import load_regions
 
 log = logging.getLogger(__name__)
@@ -441,6 +443,95 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return parse_query(text, catalog, regions, cfg.app.tz).to_dict()
 
     # ---------------- 物品与历史 ----------------
+    def _cover_url(track: dict) -> str | None:
+        return f"/api/objects/{int(track['id'])}/cover" if track.get("cover_image_path") else None
+
+    @app.post("/api/objects")
+    async def create_object(
+        name: str = Form(...),
+        class_zh: str = Form(...),
+        description: str = Form(""),
+        image: UploadFile | None = File(None),
+    ):
+        name = (name or "").strip()
+        class_zh = (class_zh or "").strip()
+        description = (description or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="物品名称不能为空")
+        if len(name) > 60:
+            raise HTTPException(status_code=400, detail="物品名称过长（最多 60 字）")
+        if len(description) > 1000:
+            raise HTTPException(status_code=400, detail="描述过长（最多 1000 字）")
+        class_id = pipeline.class_ids.get(class_zh)
+        if class_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的类别：{class_zh}；可用类别：{', '.join(sorted(pipeline.class_ids))}",
+            )
+        if image is None:
+            raise HTTPException(status_code=400, detail="请至少上传一张物品照片，用于建立视觉身份")
+        data = await image.read()
+        if not data or len(data) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片为空或超过 10MB")
+        if not (data.startswith(b"\xff\xd8\xff") or data.startswith(b"\x89PNG\r\n\x1a\n")):
+            raise HTTPException(status_code=400, detail="图片必须是 JPEG 或 PNG")
+        try:
+            pil = Image.open(io.BytesIO(data)).convert("RGB")
+        except Exception:
+            raise HTTPException(status_code=400, detail="图片无法解码")
+        try:
+            emb = pipeline.embedder.embed([pil])[0]
+            color_hex, color_name, hist = color_features(pil)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"视觉特征模型不可用：{exc}")
+        track_id = db.create_track(
+            class_id=class_id,
+            label=name,
+            color=color_name,
+            color_hex=color_hex,
+            prototype=emb,
+            color_hist=hist,
+            seen_iso=utc_now_iso(),
+            capture_id=None,
+            region_id=None,
+            user_confirmed=True,
+        )
+        cover_dir = Path(cfg.data_dir) / "object_covers"
+        cover_dir.mkdir(parents=True, exist_ok=True)
+        ext = "png" if data.startswith(b"\x89PNG") else "jpg"
+        cover_path = cover_dir / f"{track_id}_{int(time.time())}.{ext}"
+        cover_path.write_bytes(data)
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET user_created=1, description=?, cover_image_path=? WHERE id=?",
+                (description or None, str(cover_path), track_id),
+            )
+        track = db.get_track(track_id) or {}
+        return {
+            "ok": True,
+            "object": {
+                "track_id": track_id,
+                "label": name,
+                "class_zh": class_zh,
+                "description": description or None,
+                "cover_url": f"/api/objects/{track_id}/cover",
+                "user_created": True,
+            },
+        }
+
+    @app.get("/api/objects/{object_id}/cover")
+    def object_cover(object_id: int):
+        track = db.get_track(object_id)
+        if track is None or not track.get("cover_image_path"):
+            raise HTTPException(status_code=404, detail="物品建档照片不存在")
+        path = Path(track["cover_image_path"])
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="物品建档照片文件不存在")
+        media = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        return FileResponse(path, media_type=media)
+
     @app.get("/api/objects")
     def objects(limit: int = 100, status: str = "active"):
         rows = db.list_tracks(status=status, limit=limit)
@@ -455,6 +546,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "class_zh": track.get("name_zh"), "zone": track.get("last_region_name") or "未分区",
                 "time_local": None, "time_synced": False, "sightings": 0,
             })
+            if out:
+                out[-1]["description"] = track.get("description")
+                out[-1]["cover_url"] = _cover_url(track)
+                out[-1]["user_created"] = bool(track.get("user_created"))
         return {"ok": True, "objects": out}
 
     @app.get("/api/tracks/{track_id}")
@@ -514,6 +609,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     _event_public(e) for e in memory_events.list_events(object_id=track_id, limit=20)
                 ],
                 "logs": user_logs.list(track_id, limit=20),
+                "description": track.get("description"),
+                "cover_url": _cover_url(track),
+                "user_created": bool(track.get("user_created")),
             },
             "detections": det_rows,
         }

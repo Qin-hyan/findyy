@@ -1480,8 +1480,8 @@ function renderObjectGrid(objects) {
     tile.innerHTML = `
       <span class="tile-media">
         ${
-          o.evidence_crop_url
-            ? `<img alt="${escapeHtml(label)}" src="${escapeHtml(o.evidence_crop_url)}" loading="lazy" decoding="async" data-fallback-class="tile-no-image" data-fallback-text="图片不可用" />`
+          o.evidence_crop_url || o.cover_url
+            ? `<img alt="${escapeHtml(label)}" src="${escapeHtml(o.evidence_crop_url || o.cover_url)}" loading="lazy" decoding="async" data-fallback-class="tile-no-image" data-fallback-text="图片不可用" />`
             : '<span class="tile-no-image">暂无图片</span>'
         }
       </span>
@@ -1690,7 +1690,7 @@ async function openItemDetail(trackId, origin) {
     const detections = detail.detections || [];
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
-    const image = latest.crop_url || latest.image_url || "";
+    const image = latest.crop_url || latest.image_url || track.cover_url || "";
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
     const events = (track.events || []).slice(0, 6);
     const identityEvents = events
@@ -1736,6 +1736,7 @@ async function openItemDetail(trackId, origin) {
       <div class="item-detail-copy">
         <h2 id="item-dialog-title">${escapeHtml(label)}</h2>
         <p class="item-detail-sub" id="item-dialog-sub">${escapeHtml(latest.zone || "未分区")} · ${escapeHtml(sources.join(" / ") || "来源未知")}</p>
+        ${track.description ? `<p class="item-detail-desc">${escapeHtml(track.description)}</p>` : ""}
         <div class="item-detail-stats">
           <div class="item-stat"><strong>${track.sightings ?? detections.length}</strong><span>次观测</span></div>
           <div class="item-stat"><strong>${escapeHtml(localShortDate(latest.time_local))}</strong><span>最近出现</span></div>
@@ -1848,6 +1849,58 @@ function setItemsMode(mode) {
   state.itemsSwitchTimer = window.setTimeout(finish, 165);
 }
 
+function initObjectCreate() {
+  const form = $("object-create-form");
+  if (!form || form.dataset.bound) return;
+  form.dataset.bound = "1";
+  (async () => {
+    const status = await api("/api/status");
+    const select = $("object-class");
+    if (select && status && status.classes) {
+      select.innerHTML =
+        '<option value="">选择类别</option>' +
+        status.classes
+          .filter((c) => !c.context_only)
+          .map((c) => `<option value="${escapeHtml(c.zh)}">${escapeHtml(c.zh)}</option>`)
+          .join("");
+    }
+  })();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = ($("object-name")?.value || "").trim();
+    const classZh = $("object-class")?.value || "";
+    if (!name || !classZh) {
+      toast("请填写物品名称并选择类别");
+      return;
+    }
+    const image = $("object-image")?.files?.[0];
+    if (!image) {
+      toast("请上传一张物品照片");
+      return;
+    }
+    const data = new FormData();
+    data.append("name", name);
+    data.append("class_zh", classZh);
+    data.append("description", ($("object-description")?.value || "").trim());
+    data.append("image", image);
+    const resp = await fetch("/api/objects", { method: "POST", body: data });
+    if (!resp.ok) {
+      let detail = "保存失败";
+      try {
+        const body = await resp.json();
+        detail = body.detail || detail;
+      } catch (error) {
+        /* keep generic message */
+      }
+      toast(detail);
+      return;
+    }
+    toast("物品档案已保存", true);
+    form.reset();
+    await loadObjects();
+  });
+}
+
 function initItems() {
   const hoverQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
   state.itemsHoverCapable = hoverQuery.matches;
@@ -1872,6 +1925,7 @@ function initItems() {
     if (event.key === "Escape") closeItemDetail();
   });
   applyItemsMode("orb");
+  initObjectCreate();
   // 首屏动画结束后移除类名，避免球体/平铺切换时重播
   window.setTimeout(() => {
     document.querySelectorAll(".items-page .wm-enter").forEach((el) => {
