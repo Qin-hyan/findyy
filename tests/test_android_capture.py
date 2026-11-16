@@ -53,6 +53,15 @@ def test_android_upload_stores_source_and_device(api_client):
     assert isinstance(objects, list)
 
 
+def test_mobile_page_served(api_client):
+    resp = api_client.get("/mobile")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "Findy 手机采集端" in html
+    assert 'source_type", "android"' in html
+    assert "capture=\"environment\"" in html
+
+
 def test_android_source_validation(api_client):
     bad = api_client.post(
         "/api/observe",
