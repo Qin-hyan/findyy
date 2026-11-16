@@ -98,6 +98,10 @@ class MatchingWeights:
 class MatchingConfig:
     accept_threshold: float = 0.82
     uncertain_threshold: float = 0.70
+    # 小目标保护：面积占比很小、分数落在 [small_uncertain, uncertain) 时，不直接新建档案，
+    # 改为灰区挂起（用户可确认），减少“同一小物品重复建档”；不自动合并。
+    small_object_area_ratio: float = 0.02
+    small_object_uncertain_threshold: float = 0.50
     # 同帧/近邻多候选时的 top1-top2 最小间距：不足则视为灰区（不强行匹配）
     match_margin: float = 0.04
     # 跨可混淆类别的分数折减：类别只降权、不硬切候选池
