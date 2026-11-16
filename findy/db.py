@@ -788,6 +788,108 @@ class Database:
             "last_error": last["last_error"] if last else None,
         }
 
+    # ---------------- 今日摘要 ----------------
+    def summary_received_between(self, start_utc: str, end_utc: str) -> dict:
+        """按“入库时间 received_at_utc”统计某窗口的观察活动（用于首页“今天”）。
+
+        口径说明：这是“今天入库/处理了什么”，不等于“物品在今天被真实看到”；
+        回放演示数据的 captured_at 可能是旧时间，因此 window_kind=received 必须
+        在 API/UI 中如实标注，避免把推断说成实时观察。
+        """
+        with self.connect() as conn:
+            captures = conn.execute(
+                "SELECT COUNT(*) AS n FROM captures WHERE received_at_utc >= ? AND received_at_utc < ?",
+                (start_utc, end_utc),
+            ).fetchone()["n"]
+            detections = conn.execute(
+                "SELECT COUNT(*) AS n FROM detections d JOIN captures c ON c.id=d.capture_id"
+                " WHERE c.received_at_utc >= ? AND c.received_at_utc < ?",
+                (start_utc, end_utc),
+            ).fetchone()["n"]
+            items_seen = conn.execute(
+                "SELECT COUNT(DISTINCT d.track_id) AS n FROM detections d"
+                " JOIN captures c ON c.id=d.capture_id"
+                " WHERE c.received_at_utc >= ? AND c.received_at_utc < ? AND d.track_id IS NOT NULL",
+                (start_utc, end_utc),
+            ).fetchone()["n"]
+            new_items = conn.execute(
+                "SELECT COUNT(*) AS n FROM tracks WHERE created_at_utc >= ? AND created_at_utc < ?",
+                (start_utc, end_utc),
+            ).fetchone()["n"]
+            pending = conn.execute(
+                "SELECT COUNT(*) AS n FROM pending_links WHERE status='pending'"
+            ).fetchone()["n"]
+            last = conn.execute(
+                "SELECT id FROM captures WHERE received_at_utc >= ? AND received_at_utc < ?"
+                " ORDER BY received_at_utc DESC, id DESC LIMIT 1",
+                (start_utc, end_utc),
+            ).fetchone()
+            latest_rows = conn.execute(
+                "SELECT t.id AS track_id, t.label, t.color, t.status, oc.name_zh,"
+                " MAX(d.id) AS last_detection_id"
+                " FROM detections d JOIN tracks t ON t.id=d.track_id"
+                " JOIN object_classes oc ON oc.id=t.class_id"
+                " JOIN captures c ON c.id=d.capture_id"
+                " WHERE c.received_at_utc >= ? AND c.received_at_utc < ? AND d.track_id IS NOT NULL"
+                " GROUP BY t.id ORDER BY MAX(d.id) DESC LIMIT 3",
+                (start_utc, end_utc),
+            ).fetchall()
+            event_rows = conn.execute(
+                "SELECT e.id, e.kind, e.created_at_utc, e.track_id, oc.name_zh, t.label"
+                " FROM track_events e"
+                " LEFT JOIN tracks t ON t.id=e.track_id"
+                " LEFT JOIN object_classes oc ON oc.id=t.class_id"
+                " WHERE e.created_at_utc >= ? AND e.created_at_utc < ?"
+                " ORDER BY e.id DESC LIMIT 5",
+                (start_utc, end_utc),
+            ).fetchall()
+        latest_items = []
+        for row in latest_rows:
+            det = None
+            with self.connect() as conn:
+                det = conn.execute(
+                    "SELECT d.id, d.capture_id, d.conf, d.link_status, d.region_name,"
+                    " d.captured_at_utc, c.captured_at_local, d.crop_path,"
+                    " c.source_kind, c.time_synced"
+                    " FROM detections d JOIN captures c ON c.id=d.capture_id WHERE d.id=?",
+                    (row["last_detection_id"],),
+                ).fetchone()
+            latest_items.append(
+                {
+                    "track_id": int(row["track_id"]),
+                    "label": row["label"] or row["name_zh"],
+                    "class_zh": row["name_zh"],
+                    "status": row["status"],
+                    "last_detection_id": int(row["last_detection_id"]),
+                    "confidence": det["conf"] if det else None,
+                    "link_status": det["link_status"] if det else None,
+                    "time_local": det["captured_at_local"] if det else None,
+                    "time_synced": bool(det["time_synced"]) if det else False,
+                    "source_kind": (det["source_kind"] if det else None) or "unknown",
+                    "crop_url": f"/api/detections/{row['last_detection_id']}/crop",
+                }
+            )
+        return {
+            "captures": int(captures),
+            "detections": int(detections),
+            "items_seen": int(items_seen),
+            "new_items": int(new_items),
+            "pending_links": int(pending),
+            "last_capture_id": int(last["id"]) if last else None,
+            "latest_items": latest_items,
+            "recent_events": [
+                {
+                    "id": int(r["id"]),
+                    "kind": r["kind"],
+                    "track_id": r["track_id"],
+                    "label": r["label"] or r["name_zh"],
+                    "class_zh": r["name_zh"],
+                    "created_at_utc": r["created_at_utc"],
+                }
+                for r in event_rows
+            ],
+        }
+
     # ---------------- 查询日志 / 反馈 / 统计 ----------------
     def log_query(
         self, raw_text: str, plan: dict, parser: str, result_count: int, answer: str, latency_ms: int

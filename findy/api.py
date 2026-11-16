@@ -8,8 +8,10 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -237,6 +239,34 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "db": db.ping(), "time": to_iso(utc_now())}
+
+    @app.get("/api/summary/today")
+    def summary_today():
+        """首页“今天”：按入库时间统计今天处理过的观察与变化（口径在 note 中如实说明）。"""
+        tz = ZoneInfo(cfg.app.tz)
+        now_local = datetime.now(tz)
+        start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_local = start_local + timedelta(days=1)
+
+        def _utc_iso(dt: datetime) -> str:
+            return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+        data = db.summary_received_between(_utc_iso(start_local), _utc_iso(end_local))
+        suspects = db.duplicate_track_suspects(
+            float(cfg.matching.duplicate_suspect_threshold)
+        )
+        return {
+            "ok": True,
+            "date_local": now_local.date().isoformat(),
+            "window": {
+                "kind": "received_at_utc",
+                "start_utc": _utc_iso(start_local),
+                "end_utc": _utc_iso(end_local),
+            },
+            "note": "按入库时间统计今天处理过的观察；回放演示数据的拍摄时间可能是历史时间，不代表今天真实看到",
+            **data,
+            "duplicate_suspects": len(suspects),
+        }
 
     @app.post("/api/cloud/flush")
     def cloud_flush(limit: int = 20):

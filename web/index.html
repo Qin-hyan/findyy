@@ -15,7 +15,7 @@
   <title>Findy · 记住你的物品</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261116-3" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-4" />
 </head>
 <body class="app-main home-page" data-page="home">
   <header class="app-header">
@@ -61,6 +61,19 @@
         <button class="hero-dot" type="button" data-hero-dot="1" aria-label="显示生态场景" aria-pressed="false"></button>
       </div>
     </section>
+
+    <section class="home-today wm-enter" id="home-today" style="--enter-delay: 120ms" aria-label="今天的记录">
+      <div class="home-today-head">
+        <div>
+          <h2>今天 <span id="home-today-date"></span></h2>
+          <p class="home-today-note" id="home-today-note">正在读取今天的记录…</p>
+        </div>
+        <a class="home-today-link" href="/items">查看待确认关联 →</a>
+      </div>
+      <div class="home-today-stats" id="home-today-stats"></div>
+      <div class="home-today-items" id="home-today-items"></div>
+      <ul class="home-today-events" id="home-today-events"></ul>
+    </section>
   </main>
 
   <footer class="app-footer">
@@ -69,6 +82,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261116-3"></script>
+  <script src="/static/app.js?v=20261116-4"></script>
 </body>
 </html>
