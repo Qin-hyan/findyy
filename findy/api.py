@@ -36,6 +36,7 @@ from .cloud_sync import CloudSyncClient
 from .config import REPO_ROOT, Config, load_config
 from .db import Database
 from .detector import MockDetector, Owlv2Detector
+from .devices import DeviceRegistry
 from .duplicates import find_duplicate_candidates
 from .embedder import create_embedder
 from .imaging import color_features
@@ -110,6 +111,12 @@ class ObjectUpdateRequest(BaseModel):
     class_zh: str | None = None
 
 
+class DeviceRegisterRequest(BaseModel):
+    device_id: str
+    label: str | None = None
+    source_type: str = "android"
+
+
 class LogUpdateRequest(BaseModel):
     title: str | None = None
     body: str | None = None
@@ -148,6 +155,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
     user_logs = UserLogStore(db, cfg.data_dir, cfg)
     backups = BackupManager(cfg.db_path, cfg.data_dir, keep=5)
+    devices = DeviceRegistry(db)
     # 自动采集循环：先写验收事件，再尽力同步到云端（失败不影响采集）
     def _on_capture_result(result, elapsed_ms: int) -> None:
         try:
@@ -428,6 +436,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"图片无效: {exc}")
         payload = result.to_dict()
+        if device_id:
+            try:
+                devices.touch(device_id)
+            except Exception:
+                log.exception("更新设备 last_seen 失败")
         if result.ok and not result.duplicate:
             try:
                 payload["cloud_sync"] = cloud_sync.sync_capture(result.capture_id)
@@ -613,6 +626,20 @@ def create_app(config_path: str | None = None) -> FastAPI:
         limit = max(1, min(limit, 50))
         pairs = find_duplicate_candidates(db, cfg, limit=limit)
         return {"ok": True, "pairs": pairs, "note": "只提示，需用户确认后合并；不会自动合并"}
+
+    @app.post("/api/devices/register")
+    def register_device(req: DeviceRegisterRequest):
+        try:
+            device = devices.register(
+                device_id=req.device_id, label=req.label, source_type=req.source_type
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "device": device, "auth": "local_registry_only"}
+
+    @app.get("/api/devices")
+    def list_devices(limit: int = 50):
+        return {"ok": True, "devices": devices.list(limit=limit), "auth": "local_registry_only"}
 
     @app.get("/api/objects/{object_id}/cover")
     def object_cover(object_id: int):

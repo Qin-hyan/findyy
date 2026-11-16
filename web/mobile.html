@@ -195,6 +195,7 @@
       $("mc-device-label").addEventListener("change", () => {
         state.deviceLabel = $("mc-device-label").value.trim().slice(0, 40);
         localStorage.setItem("findy_android_device_label", state.deviceLabel);
+        registerDevice();
       });
     }
 
@@ -329,6 +330,28 @@
       }
     }
 
+    async function registerDevice() {
+      try {
+        const resp = await fetch("/api/devices/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            device_id: state.deviceId,
+            label: state.deviceLabel || null,
+            source_type: "android",
+          }),
+        });
+        const body = await resp.json().catch(() => null);
+        if (resp.ok && body && body.ok) {
+          setMeta({ "设备登记": "已登记（本地清单，非认证）" });
+        } else {
+          setMeta({ "设备登记": "未登记（仍可上传）" });
+        }
+      } catch (err) {
+        setMeta({ "设备登记": "登记失败（仍可上传）" });
+      }
+    }
+
     $("mc-file").addEventListener("change", async (event) => {
       if (state.paused) {
         setStatus("当前已暂停；请先恢复采集。", false);
@@ -452,6 +475,7 @@
 
     initDevice();
     detectCapabilities();
+    registerDevice();
     $("mc-pause").disabled = false;
     setStatus("准备就绪：点击“调用系统相机拍照”，选择照片后点上传。");
   </script>

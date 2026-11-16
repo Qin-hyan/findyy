@@ -3,7 +3,7 @@
 - 日期：2026-11-17
 - 定位：Android 是统一采集架构中的另一种图像来源，不另建识别/身份系统。
 - 代码：`web/mobile.html`（手机前台采集页）、`findy/api.py`（`/api/observe` 接受 `source_type`/`device_id`、`/mobile` 页面）、`findy/schema.sql`/`findy/db.py`（`captures.device_id`）、`findy/pipeline.py`（统一处理链路）。
-- 测试：`tests/test_android_capture.py`（3 项）；手机页面浏览器验收 **17/17 PASS**（Android 412×915 模拟，非真实手机）。截图：`docs/evidence/android/mobile_capture_emulated.png`（模拟数据，标 DEMO_SIMULATED）。
+- 测试：`tests/test_android_capture.py`（3 项）、`tests/test_devices.py`（3 项）；手机页面浏览器验收 **18/18 PASS**（Android 412×915 模拟，非真实手机）。截图：`docs/evidence/android/mobile_capture_emulated.png`（模拟数据，标 DEMO_SIMULATED）。
 
 ## 1. P0 设备核实结果（诚实）
 
@@ -25,7 +25,7 @@
 - 浏览器端压缩（最长边 1600px、JPEG 0.85），显示尺寸/大小；
 - 用户点击“上传到 Findy”才提交，**不会自动/后台拍照**；
 - 可暂停、退出；页面进入后台会停止实时相机（不会伪造后台运行）；
-- 设备 ID 本地生成并持久化（`android-<时间>-<随机>`），可填写设备备注。
+- 设备 ID 本地生成并持久化（`android-<时间>-<随机>`），可填写设备备注；页面会自动登记到本地 `devices` 清单（仅登记，**不是认证**，不签发 token）。
 
 **限制（如实说明）：**
 
@@ -58,11 +58,12 @@
 | 后端收到 `source_type=android` | PASS（测试） | `source_kind=android`、`device_id` 入库 |
 | `capture_time` 正确 | PASS（测试） | 传入 UTC 时间原样入库，`time_synced=1` |
 | 进入现有处理链路 | PASS（测试） | 生成 capture/detection/quality 字段，可查询 |
-| 暂停/恢复/退出 | PASS（页面模拟） | 暂停后上传禁用、文件选择禁用 |
-| 不影响手机日常使用 | 设计上满足（浏览器、无安装） | 仍需真实手机确认 |
+| 设备身份登记/绑定 | **PASS（本地登记，非认证）** | `devices` 表 + `POST /api/devices/register`、`GET /api/devices`；手机页自动登记；不签发 token，云端认证仍属阶段 4 |
+| 暂停/恢复/退出 | PASS（页面模拟） | 暂停后上传/文件选择禁用，恢复后可用；退出关闭 |
+| 不影响手机日常使用 | 设计上满足（浏览器、不安装） | 仍需真实手机确认 |
 | 后台采集 | **NOT VERIFIED / 未实现** | Android 限制，不伪造 |
 
-手机页面浏览器验收：页面加载、设备 ID、压缩预览、客户端质量、上传成功、来源 android、暂停/恢复、后端字段/尺寸、网页来源徽标等 17/17。
+手机页面浏览器验收：页面加载、设备 ID、压缩预览、客户端质量、上传成功、来源 android、设备登记、暂停/恢复、后端字段/尺寸、网页来源徽标等 18/18。
 
 ## 5. 与 ESP32 对照（未完成，不得提前下结论）
 

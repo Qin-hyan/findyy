@@ -77,8 +77,8 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **243 passed**（Android 协议/页面 3 项） |
-| 手机页面（模拟） | Android 412×915 Chromium | **17/17 PASS**：压缩/客户端质量/上传/来源 android/device_id/时间/尺寸/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **246 passed**（Android 协议/页面 3 + 设备登记 3） |
+| 手机页面（模拟） | Android 412×915 Chromium | **18/18 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时间/尺寸/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
@@ -157,10 +157,11 @@ git log --oneline -12
 - **用户日志（阶段 E 后端）**：`user_logs` 文字/图片/编辑/软删除/硬删除；绝对路径不暴露；FIFO 永不清理。测试 6 项。
 - **API**：`/api/memory/storage`、`/api/memory/events(/long-term)`、`/api/memory/stats`、`/api/objects/{id}/logs` CRUD；物品详情含 move_events/logs/memory_stats。API 测试 4 项。
 - **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片）、本地备份按钮；浏览器验收 42/42 PASS（隔离实例；截图 `docs/evidence/memory/`）。
-- **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、手动上传、暂停/退出），
-  统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”。
-  2 项 API 测试 + 14/14 模拟手机页面验收；**真实手机拍摄/上传/型号/Android 版本/相机能力 NOT VERIFIED**（无 adb 设备）；
-  后台/定时采集未实现，不伪造。设计见 `docs/design/android_capture.md`。
+- **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、客户端质量检查、手动上传、暂停/恢复/退出），
+  统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”；
+  本地 `devices` 登记清单（仅登记、非认证）。3+3 项测试 + 18/18 模拟手机页面验收；
+  **真实手机拍摄/上传/型号/Android 版本/相机能力 NOT VERIFIED**（无 adb 设备）；后台/定时采集未实现，不伪造。
+  设计见 `docs/design/android_capture.md`。
 - **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
 - **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 32 项（含 pair 3 项）；多图 pair（`image_bytes_b` + `pair_benchmark.py`）已离线实现；benchmark/pair dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**。
 - **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
