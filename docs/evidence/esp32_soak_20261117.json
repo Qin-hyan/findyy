@@ -54,5 +54,41 @@
     "云端真实链路（cloud.enabled=false）",
     "人工 GT / 精度指标"
   ],
-  "privacy": "soak 默认不保存图像；本文件不含图像、IP/MAC 明文"
+  "privacy": "soak 默认不保存图像；本文件不含图像、IP/MAC 明文",
+  "soak_10min": {
+    "cycles": 20,
+    "interval_seconds": 30.0,
+    "success": 20,
+    "errors": 0,
+    "seqs": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24
+    ],
+    "seq_monotonic": true,
+    "latency_ms": {
+      "median": 1316.0,
+      "max": 4212.8
+    },
+    "images_saved": false,
+    "duration_approx_minutes": 10
+  },
+  "note": "两次真实 soak：8 次约 2 分钟、20 次约 10 分钟；均不保存图像"
 }
