@@ -68,6 +68,14 @@ class Database:
             self._ensure_column(conn, "captures", "device_seq_raw", "INTEGER")
             self._ensure_column(conn, "captures", "quality_json", "TEXT")
             self._ensure_column(conn, "detections", "color_hist", "BLOB")
+            # 位置记忆最小长期状态摘要（见 docs/design/position_memory.md）
+            self._ensure_column(conn, "tracks", "last_confirmed_seen_at", "TEXT")
+            self._ensure_column(conn, "tracks", "last_seen_location", "TEXT")
+            self._ensure_column(conn, "tracks", "last_seen_evidence_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "last_confirmed_region_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "last_confirmed_move_at", "TEXT")
+            self._ensure_column(conn, "tracks", "last_confirmed_move_location", "TEXT")
+            self._ensure_column(conn, "tracks", "last_confirmed_move_event_id", "INTEGER")
             conn.execute(
                 "UPDATE captures SET device_seq_raw = device_seq"
                 " WHERE device_seq_raw IS NULL AND device_seq IS NOT NULL"
