@@ -7,9 +7,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
-  - `95ce018` feat(android): 客户端图像质量检查
-  - `2a74fbd` fix(android): 暂停/恢复切换
-  - `912e1cf` test(android): `/mobile` 页面测试；243 tests
+  - `2631baa` feat(android): 本地设备登记清单（仅登记、非认证）
+  - `51215c0` docs: Android 客户端质量/暂停恢复检查点
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
   - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
