@@ -2,18 +2,20 @@
 
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
-- 最近更新时间：2026-11-16 12:22（Asia/Shanghai；当前为非高峰窗口，13:50 前需再次暂停）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v2 核心完成 + 质量门控完成**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
+- 最近更新时间：2026-11-16 12:35（Asia/Shanghai；当前非高峰窗口，13:50 前需再次暂停）
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控完成，ROI/分块实验进行中**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 最近提交（新→旧）：
-  - `837a462` feat(web): 抓拍质量徽标（observe）
-  - `9e13080` feat(home): 首页“今天”真实摘要 API + 区块
-  - `ceee565` feat(web): 来源横幅/去假控件/物品来源徽标/待确认关联确认拒绝
-  - `ec6f003` feat(cloud): 本地→云端观测同步桥（仅元数据，10 测试）
-  - `4b87f9f` feat(vision): 抓拍质量评估 + 检测门控
-  - `6436e1d` docs(eval): 身份 v2 真实抓拍回归结果
-  - `dd37b4a` feat(identity): 身份记忆 v2（margin/挂起/类别组/合并/pending API）
-  - `5da26ce`/`86a1920` 阶段 0 基线报告/路线图/检查点
+  - `66a5cf4` feat(web): 物品详情显示身份变更记录
+  - `c0a91e6` feat(identity): 灰区强证据自动落定（v3，实际抓拍无可见收益，如实记录）
+  - `1f28663` docs: 检查点/路线图更新
+  - `837a462` feat(web): observe 质量徽标
+  - `9e13080` feat(home): 首页“今天”真实摘要
+  - `ceee565` feat(web): 来源横幅/去假控件/待确认确认拒绝
+  - `ec6f003` feat(cloud): 本地→云端观测同步桥
+  - `4b87f9f` feat(vision): 抓拍质量门控
+  - `6436e1d` docs(eval): 身份 v2 真实回归
+  - `dd37b4a` feat(identity): 身份记忆 v2
 
 ## 1. 当前任务
 
@@ -27,7 +29,7 @@
 | T2-3 回归门槛（new_tracks_on_known=0） | ⏳ 未达 | 当前 2；需要更强实例特征/自动落定，不能调阈值硬刷 |
 | T2-4 抓拍质量门控 | ✅ 完成（7 测试） | 真实 12 张：可用 9、不可用 3（与旧 DB 0 检测帧一致）、过曝 2 |
 | T2-5 质量门控网页展示 | ✅ 完成（浏览器 25/25） | observe 质量徽标；`docs/evidence/web-p0/observe-quality.png` |
-| T2-6 ROI/分块/多尺度/超分对照实验 | ⏳ 未开始 | 阶段 2 问题 A 的下一大块 |
+| T2-6 ROI/分块/多尺度/超分对照实验 | 🟡 实验完成，结论待 GT | `docs/audit/roi_multiscale_experiment.md`：整图 20 检出/4.85s vs 2×2 分块 44 检出/18.2s（3.75×），新增含重复视图/假阳性，无 GT 不能宣称召回提升 |
 | T3-1 固件可靠性改造 | ⛔ 阻塞（设备未上电） | 固件仓库 `D:\Findy-Firmware` 无 remote |
 | T4-0 云端骨架 | ✅ 完成（41 测试） | `cloud/` |
 | T4-1 本地→云端观测同步 | ✅ 本机完成（10 测试，含真实 cloud 集成） | `findy/cloud_sync.py`；默认关闭+consent；只传元数据；replay 默认不上云 |
@@ -49,7 +51,7 @@
 ## 3. 未完成任务（按优先级）
 
 1. **身份 v2 剩余**：灰区自动/半自动落定（后续更强证据或用户确认后多原型）、session/生命周期、`track_switches`、按类别校准 margin。
-2. **视觉问题 A 下一块**：ROI 裁剪/分块检测/多尺度、超分辨率对照实验（必须用真实 ESP32 图，比较原图/ROI/增强 + 耗时）。
+2. **视觉问题 A 下一块**：基于人工 GT 判断分块收益；设计 ROI 二次复核触发条件（仅低置信/小区域按需分块），超分辨率单独做过对照实验。
 3. **人工 GT**：复核 6 张 AI 初标 + 补标 6 张，跑首次真实检测 P/R/mAP。
 4. **网页 IA 重构**（阶段 5 P1）：按任务拆页、去重复列表、系统事件 vs 用户日志、物品建档/上传/日志。
 5. **云端真实链路**：ESP32 真机 → 本地 → 云端 → 网页读取；TLS/令牌轮换/授权 UI。
@@ -60,10 +62,11 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **165 passed** |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **170 passed** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **25/25 PASS**（含来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标） |
-| 真实抓拍身份回归 | `python tools/vision_baseline.py --mode all` | 协议 B：matched 2 / ambiguous 4 / new 4；new_tracks_on_known **2**（旧 4） |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **27/27 PASS**（来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标、物品详情身份事件） |
+| 真实抓拍身份回归 | `python tools/vision_baseline.py --mode all` | 协议 B：matched 2 / ambiguous 4 / new 4；new_tracks_on_known **2**（v2 亦 2；v3 自动落定在协议 B 触发 0 次，协议 A 1 次） |
+| ROI/分块实验 | `python tools/roi_multiscale_experiment.py`（真实 12 帧，全图 vs 2×2） | 结果见 `.tmp_store/roi_experiment/roi_multiscale.json` 与路线图/报告（无 GT，accuracy NOT VERIFIED） |
 | 真实图像质量 | `python tools/image_quality_report.py --dir data/acceptance_workbench/real_20261029_122456/images` | 12 张：可用 9、不可用 3、过曝 2 |
 | 真实设备 | —— | **NOT VERIFIED（设备未上电）** |
 
@@ -85,7 +88,7 @@
 - D8 recency 用 `utc_now()` 而非观测时间。
 - D9 生产路径未复用 `pick_best`（内联逻辑），测试覆盖死代码。
 - D6 验收判据未升级（只加了碎片化警告，未改 PASS 判据；需要 GT）。
-- 视觉问题 A 的 ROI/分块/多尺度/超分未做。
+- 视觉问题 A：2×2 分块对照实验已做（20→44 检出、3.75× 耗时、无 GT），ROI 二次复核与超分对照未做。
 - 固件 F2–F5（画质/重连/相机恢复/鉴权 TLS）未改。
 - 网页四页 IA 未重构（列表重复仍在）。
 
@@ -96,18 +99,16 @@
 cd <repo>
 git status -sb
 git log --oneline -12
-.\.venv314\Scripts\python.exe -m pytest tests -q        # 期望 165 passed
+.\.venv314\Scripts\python.exe -m pytest tests -q        # 期望 170 passed
 .\.venv314\Scripts\python.exe -m pytest cloud/tests -q  # 期望 41 passed
 
-# 1) 身份 v2 继续（P0）：灰区自动落定 / session 生命周期 / track_switches
-#    - 候选：后续帧强证据自动确认 pending（保守阈值 + 可审计 track_events）
-#    - 或先做 session_id + track 过期/dormant，避免陈旧 track 无限参与
-#    - 每次改动配 tests/test_identity_v3.py，并重跑：
-.\.venv314\Scripts\python.exe -X utf8 tools\vision_baseline.py --mode all
-#    目标：new_tracks_on_known 2→0（允许真实波动，不得造假）
+# 1) 人工 GT（最高优先，解锁精度结论）：
+.\.venv314\Scripts\python.exe tools\label_tool.py       # 127.0.0.1:8777，复核 6 张初标 + 补标
+# 然后用真实检测结果跑真实 P/R/mAP（整图 vs 分块对照）：
+.\.venv314\Scripts\python.exe tools\eval_dataset.py --detections <真实检测结果.json>
 
-# 2) 视觉问题 A（P1）：ROI/分块/多尺度对照实验（真实抓拍图；记录耗时）
-# 3) 人工标注：.\.venv314\Scripts\python.exe tools\label_tool.py  (127.0.0.1:8777)
+# 2) 视觉问题 A 继续（P0）：按 GT 决定是否采用 ROI/分块；ROI 二次复核触发条件
+# 3) 身份 v3 之后：session/生命周期、track_switches、按类别 margin 校准（P1）
 # 4) 网页 IA 重构（P1）：按 docs/audit/web_pages.md §6 拆页并去重
 # 5) 云端真实链路：设备在线后 ESP32→本地→云端→网页
 ```
