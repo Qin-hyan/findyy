@@ -817,6 +817,19 @@ function buildSearchCard(item) {
 function renderSearchItems() {
   const results = $("results");
   if (!results) return;
+  const browsing = Boolean(state.searchQuery);
+  const filtered = state.searchCategory !== "all" || state.searchRange !== "all";
+  if (!browsing && !filtered) {
+    updateFilterButtonState();
+    const label = $("result-count");
+    if (label) label.textContent = "输入问题开始查找";
+    results.innerHTML = `
+      <div class="search-guidance">
+        <p>输入问题开始查找，例如「我的钥匙在哪？」</p>
+        <p class="muted">想浏览全部物品，请去 <a href="/items">我的物品</a>；只有输入问题或选择分类/时间筛选时，这里才显示匹配结果</p>
+      </div>`;
+    return;
+  }
   const visible = state.searchItems.filter(
     (item) =>
       (state.searchCategory === "all" || item.category === state.searchCategory) &&
@@ -827,7 +840,7 @@ function renderSearchItems() {
   if (label) {
     label.textContent = state.searchQuery
       ? `找到 ${visible.length} 条相关结果`
-      : `最近记住的 ${visible.length} 件物品`;
+      : `筛选出 ${visible.length} 件物品`;
   }
   if (!visible.length) {
     results.innerHTML =

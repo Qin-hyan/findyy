@@ -4711,3 +4711,17 @@ body.app-main .item-event-copy {
   color: var(--site-ink-soft, #4a4a44);
   text-align: right;
 }
+
+/* ===== 查找页默认引导（不再默认展示全库列表） ===== */
+body.app-main .search-guidance {
+  padding: 22px 18px;
+  border: 1px dashed var(--site-line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.7);
+}
+body.app-main .search-guidance p {
+  margin: 0 0 8px;
+}
+body.app-main .search-guidance p:last-child {
+  margin-bottom: 0;
+}

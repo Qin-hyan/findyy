@@ -3,7 +3,7 @@
 - 日期：2026-11-16（Asia/Shanghai，非高峰窗口）
 - 依据：`docs/audit/web_pages.md` §0.2 / §7 / §8.2（P0 清单）
 - 改动：`web/static/app.js`、`web/static/warm.css`、5 个产品页 HTML（仅文案/来源展示，未改信息架构）
-- 验证：Playwright + Chromium 实机浏览器检查 **27/27 PASS**；`pytest tests` = 170 passed（含 `tests/test_summary_today.py` 3 项、`tests/test_identity_v3.py` 5 项）；`node --check app.js` OK
+- 验证：Playwright + Chromium 实机浏览器检查 **29/29 PASS**；`pytest tests` = 170 passed（含 `tests/test_summary_today.py` 3 项、`tests/test_identity_v3.py` 5 项）；`node --check app.js` OK
 - 证据截图：`docs/evidence/web-p0/observe-provenance-banner.png`、`docs/evidence/web-p0/items-source-badges.png`、`docs/evidence/web-p0/items-pending-confirm.png`、`docs/evidence/web-p0/home-today.png`、`docs/evidence/web-p0/observe-quality.png`、`docs/evidence/web-p0/item-detail-events.png`
 
 ## 1. 本次修掉的不真实点
@@ -20,6 +20,7 @@
 | 首页完全没有产品数据（web_pages.md §0.2 第 2 条） | 新增 `GET /api/summary/today`（按**入库时间**统计今日抓拍/见过物品/新物品/待确认/最新物品/最近身份事件）；首页新增“今天”区展示真实统计、最新 3 件物品、最近事件，并在文案中明确“回放数据拍摄时间可能是历史时间” |
 | 抓拍质量门控结果只在 API 中，用户看不到低质量/跳过检测的原因 | `/observe` 新增质量徽标：不可用帧显示“质量不可用 · 已跳过检测”（红），过曝/模糊等提示“质量提示：过曝、模糊”（琥珀）；识别摘要文案同步说明质量原因，避免把“没检测到”误读为“没有物品” |
 | 身份变更（新建/匹配/自动确认/合并）只在数据库事件里，用户在物品详情看不到 | 物品详情新增“身份变更记录”：展示最近 6 条 `track_events`（类型、时间、方法：用户确认/强证据自动确认、相似度；新建事件不显示无意义的相似度） |
+| `/search` 默认把全库物品当“查找结果”，与 `/items` 重复 | 默认不再渲染全库列表：显示“输入问题开始查找”引导（指向 `/items` 浏览）；只有输入问题或选择分类/时间筛选后才展示结果 |
 
 ## 2. 浏览器实测（隔离实例，非 8765）
 
@@ -54,12 +55,14 @@
 | 25 | `/observe` 显示“质量不可用 · 已跳过检测”徽标 | PASS |
 | 26 | 物品详情打开并显示“身份变更记录” | PASS |
 | 27 | 物品详情显示 `track_events`（新建物品） | PASS |
+| 28 | `/search` 默认显示查找引导（不再默认全库列表） | PASS |
+| 29 | `/search` 默认结果计数为“输入问题开始查找” | PASS |
 
 截图可见：回放横幅 + “图片回放” pill + 卡片“回放”徽标；页面不再把回放数据说成真实设备。图片内容为仓库既有 COCO 公开演示图（`data/demo_frames`，DEMO_SIMULATED），不含用户真实桌面。
 
 ## 3. 仍存在的 P0/P1 问题（未做，不要当成已完成）
 
-1. **四页信息架构尚未重构**：本次只做“真实化/去假控件 + 首页今天”，“/”仍以品牌 Hero 为主、`/observe` 与 `/timeline` 仍重复、`/search` 默认仍展示全库列表（web_pages.md §6 方案未实施）。
+1. **四页信息架构尚未重构**：本次只做“真实化/去假控件 + 首页今天 + 搜索默认引导”，“/”仍以品牌 Hero 为主、`/observe` 与 `/timeline` 仍重复（web_pages.md §6 拆页方案未实施）。
 2. **pending 确认入口已接入 `/items`**（确认/拒绝可用），但尚未在 `/observe`/`/search` 暴露，也没有批量确认与候选二选一 UI；物品库合并入口仍未接。
 3. **物品详情仍未展示 quality / 处理耗时 / 来源混合警告的完整字段**（API 已提供）。
 4. **“最近观测排序”是静态说明**，没有实现可切换排序；属于文案诚实化，不是功能。
