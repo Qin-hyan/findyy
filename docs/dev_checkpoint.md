@@ -78,7 +78,7 @@
 |---|---|---|
 | 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **238 passed**（备份 5、档案管理 3、疑似重复 2） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640，3 次抓拍 | **PASS（短时）**：26 检测 / 12 matched / 13 new / 1 pending；网页显示“真机”；长稳/断网/云端 NOT VERIFIED（见 `docs/audit/real_device_20261117.md`） |
+| 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；8 次 soak + 硬复位 | **PASS（短时）**：soak 8/8、seq 单调、中位 1.02s；重启自启动/联网、seq 归零；管道 40 检测/20 tracks（6 matched/7 new/1 ambiguous）；长稳/断网/云端 NOT VERIFIED |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
