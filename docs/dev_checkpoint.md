@@ -7,6 +7,7 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
+  - `2c8c364` docs: 检查点（档案归档 UI / 45/45 浏览器 / 真机短时）
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
   - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
@@ -74,7 +75,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **233 passed**（新增本地备份 5 项） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **236 passed**（备份 5、档案管理 3） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640，3 次抓拍 | **PASS（短时）**：26 检测 / 12 matched / 13 new / 1 pending；网页显示“真机”；长稳/断网/云端 NOT VERIFIED（见 `docs/audit/real_device_20261117.md`） |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **45/45 PASS**（长期记忆/日志 CRUD/存储设置/登记物品/备份/档案编辑归档） |
