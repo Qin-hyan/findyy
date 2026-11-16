@@ -76,6 +76,17 @@ class EmbedderConfig:
 
 
 @dataclass
+class QualityConfig:
+    """抓拍质量门控（阶段 2 问题 A 第一步）：只跳过明确不可用的帧，其余仅提示。"""
+
+    enabled: bool = True
+    skip_unusable: bool = True
+    blur_threshold: float = 100.0
+    overexposed_ratio: float = 0.05
+    underexposed_ratio: float = 0.30
+
+
+@dataclass
 class MatchingWeights:
     embedding: float = 0.70
     color: float = 0.15
@@ -116,6 +127,7 @@ class Config:
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     matching: MatchingConfig = field(default_factory=MatchingConfig)
+    quality: QualityConfig = field(default_factory=QualityConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -246,6 +258,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         detector=_from_dict(DetectorConfig, merged.get("detector", {})),
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),
         matching=_from_dict(MatchingConfig, merged.get("matching", {})),
+        quality=_from_dict(QualityConfig, merged.get("quality", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )

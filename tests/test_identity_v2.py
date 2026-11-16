@@ -77,6 +77,8 @@ def strict_pipeline(config, db, catalog, regions, vectors):
     config.matching.accept_threshold = 0.92
     config.matching.uncertain_threshold = 0.5
     config.matching.match_margin = 0.02
+    # 本文件测的是身份关联逻辑，关闭质量门控避免合成暗图被跳过
+    config.quality.enabled = False
     detector = MockDetector(catalog, [{"class_zh": "杯子", "confidence": 0.9, "bbox_px": CUP_BBOX}])
     pipe = FindyPipeline(config, db, catalog, detector, VecEmbedder(vectors), regions)
     pipe.initialize()
@@ -270,6 +272,7 @@ def _pending_pipeline(api_client, accept=0.92, uncertain=0.5, margin=0.02):
     pipe.cfg.matching.accept_threshold = accept
     pipe.cfg.matching.uncertain_threshold = uncertain
     pipe.cfg.matching.match_margin = margin
+    pipe.cfg.quality.enabled = False  # 本文件测身份关联，不回放质量门控
     pipe.detector.annotations = [{"class_zh": "杯子", "confidence": 0.9, "bbox_px": CUP_BBOX}]
     return pipe
 

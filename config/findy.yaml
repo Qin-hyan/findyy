@@ -62,6 +62,15 @@ matching:
   # 固定机位空间先验：检测框与轨迹最近 bbox 的 IoU 作为加分项（0 表示关闭）
   spatial_bonus: 0.15
 
+quality:
+  # 抓拍质量门控：只把"疑似全遮挡/黑帧"和低分辨率判为不可用并跳过推理，
+  # 过曝/模糊/过暗只提示，不误杀（真实 12 张抓拍中 3 张模糊、2 张过曝，详见 firmware_baseline.md）
+  enabled: true
+  skip_unusable: true
+  blur_threshold: 100.0
+  overexposed_ratio: 0.05
+  underexposed_ratio: 0.30
+
 files:
   objects: config/objects.yaml
   zones: config/zones.yaml

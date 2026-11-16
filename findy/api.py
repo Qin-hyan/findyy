@@ -651,6 +651,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "embed_ms": row.get("embed_ms"),
                 "process_ms": row.get("process_ms"),
                 "detect_error": row.get("detect_error"),
+                "quality": _quality_from_row(row),
                 "image_url": f"/api/captures/{capture_id}/image",
                 "thumbnail_url": f"/api/captures/{capture_id}/image?thumb=1",
             },
@@ -675,6 +676,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
         }
 
     # ---------------- 图像 ----------------
+    def _quality_from_row(row: dict) -> dict | None:
+        raw = row.get("quality_json")
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except (TypeError, ValueError):
+            return None
+
     @app.get("/api/captures/{capture_id}/image")
     def capture_image(capture_id: int, thumb: int = 0):
         row = db.get_capture(capture_id)

@@ -11,7 +11,8 @@ TZ = ZoneInfo("Asia/Shanghai")
 
 
 def make_frame(cup_box=(20, 100, 100, 190), color=(150, 60, 50), size=(320, 240)) -> bytes:
-    im = Image.new("RGB", size, (25, 25, 28))
+    """亮度足够的合成帧（不会被质量门控误判为遮挡/黑帧）。"""
+    im = Image.new("RGB", size, (120, 120, 124))
     d = ImageDraw.Draw(im)
     d.rectangle(cup_box, fill=color)
     d.rectangle((180, 100, 230, 190), fill=(60, 60, 150))
@@ -75,6 +76,8 @@ def test_same_object_across_observations_is_linked(pipeline, config, catalog, re
 
 
 def test_moved_query_detects_region_change(pipeline, config, catalog, regions):
+    # 本测试关注“同一物品移动后的区域变化”，关闭质量门控避免纹理差异影响 HashEmbedder 关联
+    pipeline.cfg.quality.enabled = False
     pipeline.detector.annotations = [
         {"class_zh": "杯子", "confidence": 0.9, "bbox_px": [30.0, 100.0, 70.0, 140.0]}
     ]

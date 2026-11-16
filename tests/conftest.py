@@ -30,7 +30,8 @@ PHONE_BBOX = [180.0, 100.0, 230.0, 190.0]  # 中心 x≈0.64 → 桌面中央
 
 
 def make_image(color=(90, 110, 130), draw: list[dict] | None = None, size=(320, 240)) -> bytes:
-    im = Image.new("RGB", size, (30, 30, 34))
+    """合成“可用”测试帧：亮度足够，不会被质量门控当成遮挡/黑帧。"""
+    im = Image.new("RGB", size, (120, 120, 124))
     d = ImageDraw.Draw(im)
     for item in draw or []:
         d.rectangle(item["box"], fill=item.get("fill", color))

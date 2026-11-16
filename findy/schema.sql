@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS captures (
   embed_ms        INTEGER,                       -- DINOv2 embedding 耗时（毫秒）
   process_ms      INTEGER,                       -- 本帧检测+关联+入库总耗时（毫秒）
   detect_error    TEXT,                          -- 检测失败原因（成功时为 NULL）
+  quality_json    TEXT,                          -- 抓拍质量评估（亮度/过曝/Laplacian/门控 flags; NULL=未评估）
   UNIQUE (camera_id, device_seq)
 );
 CREATE INDEX IF NOT EXISTS idx_captures_time ON captures(captured_at_utc DESC, id DESC);
