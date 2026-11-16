@@ -106,6 +106,7 @@
 - [x] T7-5 用户主动登记物品档案（名称/类别/描述/照片；2 tests；浏览器 3 项）
 - [x] T7-6 本地备份/恢复（SQLite 在线备份 + 用户日志/照片/位置样本；5 tests；设置页按钮）
 - [x] T7-7 物品档案编辑/归档/恢复（PATCH/DELETE/restore；3 tests；浏览器 3 项）
+- [x] T7-8 疑似重复档案审计 + 用户确认合并（3 对真机候选；2 tests；浏览器 3 项；不自动合并）
 - [x] T6-1 真机短时联调（ESP32-S3-EYE + OV2640；3 抓拍/26 检测/12 matched/13 new/1 pending；网页“真机”）
 - [x] T7-5 DB 迁移 v2→v5（副本实测，旧数据保留；回滚=恢复备份）
 - [x] T8-1 国内 VLM Provider Adapter（Qwen/Doubao/Ernie/GLM；统一 JSON schema；29 离线测试）

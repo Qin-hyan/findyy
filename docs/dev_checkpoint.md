@@ -7,7 +7,7 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
-  - `2c8c364` docs: 检查点（档案归档 UI / 45/45 浏览器 / 真机短时）
+  - `407db8f` docs: 检查点（236 tests / 最新提交）
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
   - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
@@ -75,10 +75,10 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **236 passed**（备份 5、档案管理 3） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **238 passed**（备份 5、档案管理 3、疑似重复 2） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640，3 次抓拍 | **PASS（短时）**：26 检测 / 12 matched / 13 new / 1 pending；网页显示“真机”；长稳/断网/云端 NOT VERIFIED（见 `docs/audit/real_device_20261117.md`） |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **45/45 PASS**（长期记忆/日志 CRUD/存储设置/登记物品/备份/档案编辑归档） |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
 | VLM dry-run | `python -m findy.vlm.benchmark --dry-run` | 0 请求、cost=null、4 家 DISABLED、全部 NOT_VERIFIED |

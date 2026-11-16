@@ -32,6 +32,13 @@
 2. 小物品检测置信度低（钥匙 0.20，手表 0.33–0.38），区域/颜色先验导致同类不同物品分数接近。
 3. 过曝环境降低外观区分度；尚未做真实 GT，Precision/Recall/Recall@1 仍 **NOT VERIFIED**。
 
+## 本轮新增：疑似重复审计（只提示，不自动合并）
+
+用真实 DB 运行 `findy.duplicates.find_duplicate_candidates`，得到 3 对候选：
+键盘 5/7（0.6062，medium）、鼠标 11/8（0.5877，medium）、手表 9/2（0.5345，low）。
+证据 `docs/evidence/real_duplicates_20261117.json`；用户可在物品库“疑似重复档案”面板确认合并，
+合并走既有 `/api/tracks/merge`。浏览器隔离验收 48/48 PASS。
+
 ## 未验证
 
 - 长时间稳定运行、断网重连、设备重启后的 seq/身份连续性（本轮只 ~3 分钟）。

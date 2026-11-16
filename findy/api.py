@@ -36,6 +36,7 @@ from .cloud_sync import CloudSyncClient
 from .config import REPO_ROOT, Config, load_config
 from .db import Database
 from .detector import MockDetector, Owlv2Detector
+from .duplicates import find_duplicate_candidates
 from .embedder import create_embedder
 from .imaging import color_features
 from .memory_events import MemoryEventTracker
@@ -596,6 +597,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 conn.execute("UPDATE tracks SET status='active' WHERE id=?", (int(object_id),))
             db.add_track_event("restored", track_id=object_id, detail={"from": track.get("status")})
         return {"ok": True, "object_id": object_id, "status": "active"}
+
+    @app.get("/api/objects/duplicates")
+    def object_duplicates(limit: int = 20):
+        limit = max(1, min(limit, 50))
+        pairs = find_duplicate_candidates(db, cfg, limit=limit)
+        return {"ok": True, "pairs": pairs, "note": "只提示，需用户确认后合并；不会自动合并"}
 
     @app.get("/api/objects/{object_id}/cover")
     def object_cover(object_id: int):
