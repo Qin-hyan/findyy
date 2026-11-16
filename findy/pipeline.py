@@ -483,6 +483,11 @@ class FindyPipeline:
                     score=best_score,
                     detail={"class_zh": det.class_zh, "best_reason": best_reason},
                 )
+                corroborated = self._corroborate_pending(int(best_id), best_score)
+                if corroborated:
+                    warnings.append(
+                        f"已用本次强匹配自动确认 {corroborated} 条灰区挂起观测（可在物品详情审计）"
+                    )
             else:
                 self.db.add_track_event(
                     "created",
@@ -534,6 +539,73 @@ class FindyPipeline:
             warnings=warnings,
             quality=quality.to_dict() if quality else None,
         )
+
+    def _corroborate_pending(self, track_id: int, score: float) -> int:
+        """灰区自动落定（保守）：本次强匹配同一物品后，确认该物品名下同类的挂起观测。
+
+        约束：仅同类、score >= max(accept, auto_corroborate_min_score)、每帧最多 2 条；
+        被确认的观测会用其外观更新原型并写 track_events（method=auto_corroborated），
+        不静默合并、不跨类别猜测。
+        """
+        cfg = self.cfg.matching
+        if not getattr(cfg, "auto_corroborate", False):
+            return 0
+        min_score = max(float(cfg.accept_threshold), float(cfg.auto_corroborate_min_score))
+        if score < min_score:
+            return 0
+        track = self.db.get_track(track_id)
+        if not track:
+            return 0
+        confirmed = 0
+        for pending in self.db.pending_links_for_track(track_id, limit=2):
+            det = self.db.get_detection(int(pending["detection_id"]))
+            if det is None:
+                continue
+            if int(det["class_id"]) != int(track["class_id"]):
+                continue  # 保守：不跨类别自动确认
+            emb = (
+                np.frombuffer(det["embedding"], dtype=np.float32) if det.get("embedding") else None
+            )
+            hist = (
+                np.frombuffer(det["color_hist"], dtype=np.float32)
+                if det.get("color_hist")
+                else None
+            )
+            if emb is None or hist is None or emb.size == 0:
+                continue
+            self.db.update_track(
+                track_id,
+                emb,
+                hist,
+                None,
+                det.get("color_hex"),
+                det.get("captured_at_utc"),
+                int(det["capture_id"]),
+                det.get("region_id"),
+                bbox_norm=det.get("bbox_norm"),
+            )
+            self.db.attach_detection(
+                int(det["id"]),
+                track_id,
+                float(pending.get("best_score") or 0.0),
+                "auto_corroborated",
+                "manual",
+            )
+            self.db.resolve_pending_link(int(pending["id"]), "confirmed", track_id)
+            self.db.add_track_event(
+                "link_confirmed",
+                track_id=track_id,
+                detection_id=int(det["id"]),
+                capture_id=int(det["capture_id"]),
+                score=float(pending.get("best_score") or 0.0),
+                detail={
+                    "method": "auto_corroborated",
+                    "pending_link_id": int(pending["id"]),
+                    "corroborating_score": round(float(score), 4),
+                },
+            )
+            confirmed += 1
+        return confirmed
 
     # ---------------- 视图辅助 ----------------
     def _track_label(self, class_zh: str, color_name: str | None, class_id: int) -> str:
