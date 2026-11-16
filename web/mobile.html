@@ -213,6 +213,48 @@
       }
     }
 
+    function clientQuality(canvas) {
+      try {
+        const w = Math.min(64, canvas.width);
+        const h = Math.min(48, canvas.height);
+        const small = document.createElement("canvas");
+        small.width = w;
+        small.height = h;
+        const sctx = small.getContext("2d");
+        sctx.drawImage(canvas, 0, 0, w, h);
+        const data = sctx.getImageData(0, 0, w, h).data;
+        let sum = 0;
+        let over = 0;
+        const gray = [];
+        for (let i = 0; i < data.length; i += 4) {
+          const v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          sum += v;
+          if (v > 245) over += 1;
+          gray.push(v);
+        }
+        const mean = sum / gray.length;
+        const overRatio = over / gray.length;
+        let lapSum = 0;
+        let lapCount = 0;
+        for (let y = 1; y < h - 1; y += 1) {
+          for (let x = 1; x < w - 1; x += 1) {
+            const i = y * w + x;
+            const lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - w] - gray[i + w];
+            lapSum += lap * lap;
+            lapCount += 1;
+          }
+        }
+        const sharpness = lapCount ? lapSum / lapCount : 0;
+        let verdict = "可用";
+        if (mean < 35) verdict = "偏暗";
+        else if (overRatio > 0.18) verdict = "过曝";
+        else if (sharpness < 40) verdict = "可能模糊";
+        return { mean: Math.round(mean), overRatio: Math.round(overRatio * 100), sharpness: Math.round(sharpness), verdict };
+      } catch (e) {
+        return null;
+      }
+    }
+
     async function compressImage(file) {
       const bitmap = await createImageBitmap(file);
       const maxEdge = 1600;
@@ -226,7 +268,8 @@
       ctx.drawImage(bitmap, 0, 0, w, h);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
       bitmap.close?.();
-      return { blob, width: w, height: h };
+      const quality = clientQuality(canvas);
+      return { blob, width: w, height: h, quality };
     }
 
     function isoLocal(date) {
@@ -296,13 +339,17 @@
       if (!file) return;
       state.lastFile = file;
       try {
-        const { blob, width, height } = await compressImage(file);
+        const { blob, width, height, quality } = await compressImage(file);
         state.lastBlob = blob;
         state.lastSize = { width, height };
+        state.lastQuality = quality;
         $("mc-preview").src = URL.createObjectURL(blob);
         $("mc-preview").style.display = "block";
         $("mc-upload").disabled = false;
-        setStatus(`已选择照片：${width}×${height}，压缩后 ${(blob.size / 1024).toFixed(0)} KB；点击上传。`);
+        const qText = quality
+          ? `客户端质量：${quality.verdict}（亮度 ${quality.mean}，过曝 ${quality.overRatio}%，清晰度 ${quality.sharpness}）`
+          : "客户端质量：未检测";
+        setStatus(`已选择照片：${width}×${height}，压缩后 ${(blob.size / 1024).toFixed(0)} KB；${qText}；点击上传。`);
       } catch (err) {
         setStatus(`图片处理失败：${err && err.message ? err.message : String(err)}`, false);
       }
