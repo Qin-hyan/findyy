@@ -3,7 +3,7 @@
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
 - 最近更新时间：2026-11-17 00:45（Asia/Shanghai；当前非高峰，08:00 前可继续；08:00–12:00 不工作）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 真机在线（短时）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 + 长期记忆 + 物品日志 + 存储设置 + 用户建档 + 备份**；**阶段 6 真机短链路已跑通（3 抓拍/26 检测/网页展示），长稳/断网/云端未验证**
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验 + 小目标保护**；**阶段 3 真机 10 分钟 soak/重启 PASS**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 + 记忆 + 日志 + 设置 + 建档 + 备份 + 疑似重复**；**阶段 6 真机短链路 PASS；新增 Android 手机采集端（页面/协议 PASS，真实手机 NOT VERIFIED）**
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
@@ -76,7 +76,8 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **240 passed**（新增小目标保护 2 项） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **242 passed**（新增 Android 协议 2 项） |
+| 手机页面（模拟） | Android 412×915 Chromium | **14/14 PASS**：压缩/上传/来源 android/device_id/时间/尺寸/暂停/网页徽标；**真实手机 NOT VERIFIED** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
@@ -155,17 +156,22 @@ git log --oneline -12
 - **用户日志（阶段 E 后端）**：`user_logs` 文字/图片/编辑/软删除/硬删除；绝对路径不暴露；FIFO 永不清理。测试 6 项。
 - **API**：`/api/memory/storage`、`/api/memory/events(/long-term)`、`/api/memory/stats`、`/api/objects/{id}/logs` CRUD；物品详情含 move_events/logs/memory_stats。API 测试 4 项。
 - **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片）、本地备份按钮；浏览器验收 42/42 PASS（隔离实例；截图 `docs/evidence/memory/`）。
+- **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、手动上传、暂停/退出），
+  统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”。
+  2 项 API 测试 + 14/14 模拟手机页面验收；**真实手机拍摄/上传/型号/Android 版本/相机能力 NOT VERIFIED**（无 adb 设备）；
+  后台/定时采集未实现，不伪造。设计见 `docs/design/android_capture.md`。
 - **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
 - **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 32 项（含 pair 3 项）；多图 pair（`image_bytes_b` + `pair_benchmark.py`）已离线实现；benchmark/pair dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**。
 - **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
 - 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
 
 ### 未完成 / 下一步（按优先级）
-1. **真实 ESP32 长稳/断网/重启/云端**：真机已在线，下一步做 30–60 分钟长稳、Wi‑Fi 重连、重启后 seq/身份连续性；再开 cloud.enabled 做真机→云端→网页链路。
-2. **同一物品重复建档缺陷**：3 帧产生 13 个档案（手表/鼠标/钥匙重复），需基于真机图像调匹配阈值/会话/区域先验；不能再靠回放调参。
-3. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字，不做虚假排名。
-4. **人工 GT**：0 张 verified；检测/身份精度只能 NOT VERIFIED。
-5. 网页 IA 重构、档案编辑/归档（API/UI 已实现，待补浏览器验收）、日志云同步。
+1. **Android P0（下一轮优先）**：确认真实手机型号/Android 版本/相机能力；当前无 adb 设备，蓝牙名 `mobile-hotspot Reno14 Pro` 只是候选，**不得当作已确认**。然后用 `python -m findy serve --host 0.0.0.0 --port 8765`，手机浏览器打开 `http://<PC-IP>:8765/mobile`，完成真实拍摄/上传/暂停验收与 ESP32 同条件对照。
+2. **真实 ESP32 长稳/断网/云端**：已有 10 分钟 soak/重启证据；下一步 30–60 分钟长稳、Wi‑Fi 重连、cloud 真机链路。
+3. **同一物品重复建档缺陷**：小目标保护已把部分 new 转为 pending；仍需 GT/会话级关联，不能用回放调参。
+4. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字。
+5. **人工 GT**：0 张 verified；检测/身份精度只能 NOT VERIFIED。
+6. 网页 IA 重构、日志云同步。
 
 ### 本轮验证命令
 ```powershell

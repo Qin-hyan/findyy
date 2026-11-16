@@ -5187,3 +5187,10 @@ body.app-main .duplicate-actions button {
   body.app-main .duplicate-pair { grid-template-columns: 1fr 1fr; }
   body.app-main .duplicate-mid { grid-column: 1 / -1; }
 }
+
+/* ===== Android 手机来源徽标 ===== */
+body.app-main .source-badge.src-android {
+  background: rgba(64, 110, 165, 0.14);
+  color: #2f5d8a;
+  border-color: rgba(64, 110, 165, 0.35);
+}

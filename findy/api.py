@@ -257,6 +257,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def settings_page():
         return _static_page("settings.html", "存储与记忆设置")
 
+    @app.get("/mobile")
+    def mobile_page():
+        return _static_page("mobile.html", "手机采集端")
+
     @app.get("/workbench")
     def workbench():
         page = WEB_DIR / "workbench.html"
@@ -396,22 +400,28 @@ def create_app(config_path: str | None = None) -> FastAPI:
         file: UploadFile = File(...),
         captured_at_utc: str | None = Form(None),
         captured_at_local: str | None = Form(None),
+        source_type: str = Form("upload"),
+        device_id: str | None = Form(None),
     ):
         data = await file.read()
         if not data:
             raise HTTPException(status_code=400, detail="上传文件为空")
         if len(data) > 20 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="图片超过 20MB 限制")
+        if source_type not in {"upload", "android"}:
+            raise HTTPException(status_code=400, detail="source_type 只支持 upload/android")
+        device_id = (device_id or "").strip()[:64] or None
         synced = bool(captured_at_utc)
         meta = CaptureMeta(
-            source="upload",
-            source_ref=file.filename or "upload",
-            camera_name="upload",
+            source=source_type,
+            source_ref=device_id or file.filename or source_type,
+            camera_name=device_id or source_type,
             time_synced=synced,
             time_source="client" if synced else "client_unsynced",
             captured_at_utc=captured_at_utc,
             captured_at_local=captured_at_local,
             epoch_s=None,
+            device_id=device_id,
         )
         try:
             result = pipeline.observe(data, meta)

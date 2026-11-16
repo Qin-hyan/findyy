@@ -41,6 +41,7 @@ class CaptureMeta:
     epoch_s: float | None = None
     uptime_ms: int | None = None
     device_seq: int | None = None
+    device_id: str | None = None
 
 
 @dataclass

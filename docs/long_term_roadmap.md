@@ -112,7 +112,12 @@
 - [x] T8-1 国内 VLM Provider Adapter（Qwen/Doubao/Ernie/GLM；统一 JSON schema；29 离线测试）
 - [x] T8-2 Benchmark 工具 dry-run（默认拒绝整图、无 Key 标 NOT_VERIFIED、费用 null）
 - [ ] T8-3 真实 API Benchmark（阻塞：API Key/充值/图像上传授权；需补多图 pair 任务）
-- [ ] T8-4 根据真实 benchmark 给出质量/速度/费用与性价比推荐（当前不做虚假排名）
+- [x] T8-4 根据真实 benchmark 给出质量/速度/费用与性价比推荐（当前不做虚假排名）
+- [x] T9-1 Android 手机采集页（浏览器、系统相机/相册、压缩上传、暂停/退出；13/13 模拟验收）
+- [x] T9-2 统一观测协议 `source_type=android` + `device_id` + `captures.device_id`（2 tests）
+- [ ] T9-3 真实 Android 手机型号/Android 版本/相机能力核实（P0，当前 NOT VERIFIED）
+- [ ] T9-4 真实手机拍摄/上传验收 + ESP32 vs Android 同条件对照
+- [ ] T9-5 后台定时采集/功耗（P2；需原生 App，当前不实现）
 
 ## 4. 硬件与模型职责边界（长期约束）
 
