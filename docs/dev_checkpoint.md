@@ -2,135 +2,135 @@
 
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
-- 最近更新时间：2026-11-16 10:07（Asia/Shanghai，**高峰时段已暂停**）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份关联 v2 核心已实现**（协议 B 复测待非高峰补跑）；阶段 3 阻塞（设备未上电）；阶段 4 云端骨架完成；阶段 5 审计完成
+- 最近更新时间：2026-11-16 12:22（Asia/Shanghai；当前为非高峰窗口，13:50 前需再次暂停）
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v2 核心完成 + 质量门控完成**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
-- 最近提交：
-  - `dd37b4a` feat(identity): 物品身份记忆 v2（margin/挂起/类别组/合并/pending API/事件，145 tests）
-  - `5da26ce` docs: 阶段 0 基线报告/路线图/检查点
-  - `52c8750` feat(eval): 真实抓拍视觉/身份基线
-  - `920bc48` feat(cloud): 最小可运行云端服务
-  - `000683d` feat(dataset): 数据集/划分/评估/标注基建
-  - `04bc222` fix(acceptance): 设备状态契约（captures/stats）+ 回归测试
+- 最近提交（新→旧）：
+  - `837a462` feat(web): 抓拍质量徽标（observe）
+  - `9e13080` feat(home): 首页“今天”真实摘要 API + 区块
+  - `ceee565` feat(web): 来源横幅/去假控件/物品来源徽标/待确认关联确认拒绝
+  - `ec6f003` feat(cloud): 本地→云端观测同步桥（仅元数据，10 测试）
+  - `4b87f9f` feat(vision): 抓拍质量评估 + 检测门控
+  - `6436e1d` docs(eval): 身份 v2 真实抓拍回归结果
+  - `dd37b4a` feat(identity): 身份记忆 v2（margin/挂起/类别组/合并/pending API）
+  - `5da26ce`/`86a1920` 阶段 0 基线报告/路线图/检查点
 
 ## 1. 当前任务
 
-| 任务 | 状态 | 负责人/说明 |
+| 任务 | 状态 | 说明 |
 |---|---|---|
-| T0-1 仓库/Git 基线核查 | ✅ 完成 | `docs/BASELINE_AUDIT.md` §1 |
-| T0-2 `.gitignore` + 调研资料取消跟踪 | ✅ 完成（**历史仍在 origin/main，待用户授权清理**） | §7 |
-| T0-3 真实技术现状报告 | ✅ 完成 | `docs/BASELINE_AUDIT.md` |
-| T0-4 ESP32 固件真实能力审计 | ✅ 完成 | `docs/audit/firmware_baseline.md`（PASS13/FAIL1→已修/NV9） |
-| T0-5 云端现状核实 + 最小云端骨架 | ✅ 完成（骨架 41 测试通过；真实设备未接入） | `docs/audit/cloud_baseline.md`、`cloud/` |
-| T0-6 网页四页职责审计与 IA 方案 | ✅ 完成（方案未实施） | `docs/audit/web_pages.md` |
-| T0-7 视觉/身份基线量化 | ✅ 完成 | `docs/audit/vision_baseline.md` §4 |
+| T0 阶段 0 核查/基线/契约修复 | ✅ 完成 | `docs/BASELINE_AUDIT.md`、`docs/audit/*` |
 | T1-1 数据集规范/清单/划分/评估/标注工具 | ✅ 完成（27 测试） | `docs/DATASET_SPEC.md`、`datasets/` |
-| T1-2 真实 GT 标注 | ⏳ 未完成（6/12 张 AI 初标，0 张人工 verified） | 需用标注工具人工复核 |
-| T2-1 身份关联 v2 核心 | ✅ 完成（`dd37b4a`，145 tests） | margin/灰区挂起/类别组/merge/pending API/track_events |
-| T2-2 身份关联 v2 回归复测 | ⏳ 未完成（高峰暂停） | 需非高峰跑 `tools/vision_baseline.py --mode all`，据实记录 new_tracks_on_known |
-| T2-3 回归门槛（new_tracks_on_known=0） | ⏳ 待复测后设定 | 基线 4（协议 B，旧实现） |
-| T2-4 验收判据 D6 升级 | ⏳ 部分（已加碎片化警告，未改 PASS 判据） | 需要 GT 才能改判据 |
-| T3-1 固件可靠性 | ⛔ 阻塞（需真实设备在线） | 固件仓库 `D:\Findy-Firmware` 无 remote |
+| T1-2 真实人工 GT 标注 | ⏳ 未完成（6/12 AI 初标，0 张 verified） | 需人工用 `tools/label_tool.py` 复核 |
+| T2-1 身份关联 v2 核心 | ✅ 完成（10 新测试） | margin、灰区挂起、类别组、merge、pending API、track_events |
+| T2-2 身份 v2 回归复测 | ✅ 完成（真实 12 帧） | `docs/audit/identity_v2_results.md`：new_tracks_on_known 4→2、笔记本 4→2 track；自动匹配 5→2 如实记录 |
+| T2-3 回归门槛（new_tracks_on_known=0） | ⏳ 未达 | 当前 2；需要更强实例特征/自动落定，不能调阈值硬刷 |
+| T2-4 抓拍质量门控 | ✅ 完成（7 测试） | 真实 12 张：可用 9、不可用 3（与旧 DB 0 检测帧一致）、过曝 2 |
+| T2-5 质量门控网页展示 | ✅ 完成（浏览器 25/25） | observe 质量徽标；`docs/evidence/web-p0/observe-quality.png` |
+| T2-6 ROI/分块/多尺度/超分对照实验 | ⏳ 未开始 | 阶段 2 问题 A 的下一大块 |
+| T3-1 固件可靠性改造 | ⛔ 阻塞（设备未上电） | 固件仓库 `D:\Findy-Firmware` 无 remote |
+| T4-0 云端骨架 | ✅ 完成（41 测试） | `cloud/` |
+| T4-1 本地→云端观测同步 | ✅ 本机完成（10 测试，含真实 cloud 集成） | `findy/cloud_sync.py`；默认关闭+consent；只传元数据；replay 默认不上云 |
+| T4-2 真实 ESP32 上云/网页读云端 | ⏳ 未完成 | 需设备 + 网页接入云端视图 |
+| T5-0 网页四页审计与 IA 方案 | ✅ 完成 | `docs/audit/web_pages.md` |
+| T5-1 网页 P0 真实化 | ✅ 完成（浏览器 25/25） | 来源横幅、去假控件、来源徽标、错误态、待确认确认/拒绝、首页“今天” |
+| T5-2 四页 IA 重构（今天/物品库/查找/日志/设置） | ⏳ 未开始 | 需按 web_pages.md §6 拆页；不能只改样式 |
+| T6-1 集成验收 | ⏳ 未开始 | 依赖 2/3/4/5 |
 
-## 2. 已完成任务（本轮）
+## 2. 已完成任务（本日 10:00–12:22）
 
-- 阶段 0 全部核查项；产出 4 份审计 + 1 份汇总 + 路线图 + 本检查点。
-- 数据集基础设施真实落地（12 张真实图、manifest/splits/cardinality、防泄漏、temporal re-ID、评估、标注工具）。
-- 云端最小可运行服务（设备认证/绑定/授权/上报/档案/时间线/删除/幂等，41 测试）。
-- 真实视觉基线：协议 B 重复出现 10 检出 → matched 5 / ambiguous 2 / new 3，新建 5 track；笔记本 4 track/1 实物；阈值调整无法修复。
-- 契约缺陷 F1 修复并加回归测试。
-- **身份关联 v2（`dd37b4a`）**：灰区不再建 track、top-2 margin、类别组解耦、merge 合并原型、pending 确认/拒绝 API、track_events、疑似重复轨迹提示、数量查询口径修正；新增 10 项测试。
-- 全量 `pytest tests -q` = **145 passed**。
+1. 身份 v2 真实抓拍回归（`6436e1d`）：`new_tracks_on_known` 4→2、笔记本碎片 4→2、跨物品误匹配 0；同时 matched 5→2（灰区显式挂起），不宣称精度改善。
+2. 抓拍质量门控（`4b87f9f`）：Laplacian/过曝/欠曝/亮度/分辨率评估；只跳过明确不可用帧；DB/API/UI 全链路；真实 12 张验证与旧 0 检测帧一致。
+3. 本地→云端观测同步桥（`ec6f003`）：默认关闭、显式 consent、只传元数据、replay 不上云、发件箱重试、`/api/status.cloud`、`/api/cloud/flush`；与真实 cloud 服务端到端测试通过。
+4. 网页 P0（`ceee565`）：来源横幅、去“全部设备/最近发现/最近优先/自定义时间”假控件、物品来源徽标、observe 错误态、items 待确认确认/拒绝。
+5. 首页“今天”（`9e13080`）：`GET /api/summary/today` + 首页真实统计/最新物品/最近事件。
+6. observe 质量徽标（`837a462`）。
 
-## 3. 未完成任务
+## 3. 未完成任务（按优先级）
 
-1. **身份 v2 回归复测（最高优先）**：非高峰时段跑 `tools/vision_baseline.py --mode all`，记录协议 B `round2_counts / round2_new_track_count / new_tracks_on_known`，与旧基线（新建 5、new_tracks_on_known 4）对比；据实写入 `docs/audit/identity_v2_results.md`。
-2. **人工 GT 标注**（6 张 AI 初标待复核 + 6 张待补标）。
-3. **身份 v2 剩余**：`track_switches` 事件（ID switch 记录）、session/生命周期、match_margin 按类别校准。
-4. **验收判据 D6**：有 GT 后把“同一真实物品只有 1 个 track”加入验收/回归门槛。
-5. **视觉问题 A**：质量门控、ROI/分块/多尺度、低置信处理、超分辨率对照实验。
-6. **网页 P0 真实化**（来源横幅/删假控件/错误态/去重）。
-7. **云端真实链路**：ESP32 上报客户端 → 云端 → 网页。
-8. **固件可靠性**：Wi-Fi 退避、相机自恢复、并发锁、boot_id、真机长稳。
+1. **身份 v2 剩余**：灰区自动/半自动落定（后续更强证据或用户确认后多原型）、session/生命周期、`track_switches`、按类别校准 margin。
+2. **视觉问题 A 下一块**：ROI 裁剪/分块检测/多尺度、超分辨率对照实验（必须用真实 ESP32 图，比较原图/ROI/增强 + 耗时）。
+3. **人工 GT**：复核 6 张 AI 初标 + 补标 6 张，跑首次真实检测 P/R/mAP。
+4. **网页 IA 重构**（阶段 5 P1）：按任务拆页、去重复列表、系统事件 vs 用户日志、物品建档/上传/日志。
+5. **云端真实链路**：ESP32 真机 → 本地 → 云端 → 网页读取；TLS/令牌轮换/授权 UI。
+6. **固件可靠性**：Wi-Fi 退避、相机自恢复、并发锁、boot_id、真机长稳（阻塞：设备未上电）。
+7. **移动端复验**（390×844）与可访问性。
 
 ## 4. 测试结果（最近一次）
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **145 passed**（13.9s，含身份 v2 10 项） |
-| 云端 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 数据集 | `pytest tests/test_dataset_manifest.py tests/test_dataset_eval.py -q` | **27 passed** |
-| 数据集完整性 | `python tools/dataset_manifest.py --check` | OK（与磁盘一致） |
-| 数据集评估 | `python tools/eval_dataset.py --check` | `integrity=VERIFIED detection=NOT_VERIFIED` |
-| 视觉基线（旧实现） | `python tools/vision_baseline.py --mode all` | 12 帧 / 20 检出；协议 B 新建 5 track |
-| 视觉基线（身份 v2 首次复测，**未完成**） | `python tools/vision_baseline.py --mode all` | 协议 B 已跑到：gallery 5 / matched 2 / ambiguous 4 / new 4 / 新建 4 / pending 4；**rescore+analyze 因高峰暂停被中断，new_tracks_on_known 未产出** |
-| 真实设备 | —— | **NOT VERIFIED（本轮无设备上电）** |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **165 passed** |
+| 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **25/25 PASS**（含来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标） |
+| 真实抓拍身份回归 | `python tools/vision_baseline.py --mode all` | 协议 B：matched 2 / ambiguous 4 / new 4；new_tracks_on_known **2**（旧 4） |
+| 真实图像质量 | `python tools/image_quality_report.py --dir data/acceptance_workbench/real_20261029_122456/images` | 12 张：可用 9、不可用 3、过曝 2 |
+| 真实设备 | —— | **NOT VERIFIED（设备未上电）** |
 
 ## 5. 当前阻塞
 
 | 阻塞 | 说明 | 解除条件 |
 |---|---|---|
-| **API 高峰时段（用户要求）** | 8:00–12:00、14:00–18:00 不工作 | 非高峰时段恢复（已建一次性恢复任务） |
-| 真实 ESP32 不在手/未上电 | F2–F5、N1–N9、固件改造验收都无法做 | 用户确认设备上电并给出 IP，或允许会话内探测 |
-| 无人工 GT | 精度/re-ID 指标只能 NOT_VERIFIED | 用 `tools/label_tool.py` 人工标注/复核 |
-| 调研历史已在 origin/main | 远端仍有 8 份资料历史版本 | 用户明确授权 rewrite + force push |
-| 固件仓库无 remote | 固件改造无法备份/协作 | 用户决定是否建远端/如何管理 |
+| **API 高峰时段（用户要求）** | 08:00–12:00、14:00–18:00 不工作 | 非高峰窗口恢复；当前窗口到 13:50 前须暂停 |
+| 真实 ESP32 不在手/未上电 | 阶段 2/3/4 真机验收无法做 | 用户确认设备上电并给出 IP |
+| 无人工 GT | 检测/身份精度只能 NOT_VERIFIED | 用 `tools/label_tool.py` 人工标注/复核 |
+| 调研历史已在 origin/main | 远端仍有 8 份资料历史版本 | 用户授权 rewrite + force push |
+| 固件仓库无 remote | 固件改造无法备份/协作 | 用户决定远端管理方式 |
 
-## 6. 已知缺陷（本轮发现，按优先级）
+## 6. 已知缺陷（仍未修复）
 
-- **D1** 身份候选池被检测类别硬切分 → **v2 已修**（类别组解耦）。
-- **D2** ambiguous 也新建 track，无 margin → **v2 已修**（挂起 + margin）。
-- **D3** 阈值全局、不可校准（调阈值不能修复碎片化）→ **部分**（margin/类别因子已配置化；按类别校准未做）。
-- **D4** merge 不合并原型且无 UI 入口 → **后端已修**（原型/颜色/时间合并）；UI 入口未做。
-- **D5** feedback 无闭环 → **部分**（pending 确认/拒绝已闭环到原型；feedback 表仍未反哺）。
-- **D6** 验收判据无法发现同一物品多 track → **已加碎片化警告**，判据升级待 GT。
-- **D7** 无 session/生命周期 → 未修。
-- **D8** recency 用 `utc_now()` 而非观测时间 → 未修。
-- **D9** 生产未复用 `pick_best`（测试覆盖死代码）→ 未修（v2 逻辑内联在 pipeline）。
-- **D10** 查询“数量”直接数 track → **v2 已修**（轨迹数 + 外观去重推断 + 挂起数）。
-- F2–F5 固件/画质缺陷见 `firmware_baseline.md`。
-- 网页假数据/重复问题见 `web_pages.md` §0。
+- D3 阈值全局、未按类别/视图校准（v2 只加了 margin/类别组）。
+- D5 feedback 表未反哺（pending 确认/拒绝已闭环到原型，但 feedback 表仍未用于学习）。
+- D7 无 session/生命周期；track 永远 active，重复/陈旧 track 只增不减。
+- D8 recency 用 `utc_now()` 而非观测时间。
+- D9 生产路径未复用 `pick_best`（内联逻辑），测试覆盖死代码。
+- D6 验收判据未升级（只加了碎片化警告，未改 PASS 判据；需要 GT）。
+- 视觉问题 A 的 ROI/分块/多尺度/超分未做。
+- 固件 F2–F5（画质/重连/相机恢复/鉴权 TLS）未改。
+- 网页四页 IA 未重构（列表重复仍在）。
 
-## 7. 下一步具体执行（非高峰恢复后即做）
+## 7. 下一步具体执行（18:05 恢复后）
 
 ```powershell
-# 0) 环境确认
+# 0) 环境/状态确认
 cd <repo>
 git status -sb
-git log --oneline -8
-.\.venv314\Scripts\python.exe -m pytest tests -q   # 期望 145 passed
+git log --oneline -12
+.\.venv314\Scripts\python.exe -m pytest tests -q        # 期望 165 passed
+.\.venv314\Scripts\python.exe -m pytest cloud/tests -q  # 期望 41 passed
 
-# 1) 身份 v2 回归复测（P0，最高优先）：
+# 1) 身份 v2 继续（P0）：灰区自动落定 / session 生命周期 / track_switches
+#    - 候选：后续帧强证据自动确认 pending（保守阈值 + 可审计 track_events）
+#    - 或先做 session_id + track 过期/dormant，避免陈旧 track 无限参与
+#    - 每次改动配 tests/test_identity_v3.py，并重跑：
 .\.venv314\Scripts\python.exe -X utf8 tools\vision_baseline.py --mode all
-#    读取 .tmp/vision_baseline/results_protocolB.json 的 round2_counts/new_track_count
-#    与 instance_analysis.json 的 new_tracks_on_known；据实写入
-#    docs/audit/identity_v2_results.md（旧基线：新建 5、new_tracks_on_known 4；不造假）
-# 2) 若 new_tracks_on_known 未达 0：继续按 docs/audit/vision_baseline.md §8 P0 改造
-#    （top-2 margin 调参、按类别校准、session/生命周期、track_switches）
-# 3) 真实标注（需人工/用户配合）：
-.\.venv314\Scripts\python.exe tools\label_tool.py    # http://127.0.0.1:8777
-# 4) 网页 P0（按 docs/audit/web_pages.md §8.2 检查清单）：
-#    来源横幅、删除假控件、错误态、去重、items 来源/合并入口
+#    目标：new_tracks_on_known 2→0（允许真实波动，不得造假）
+
+# 2) 视觉问题 A（P1）：ROI/分块/多尺度对照实验（真实抓拍图；记录耗时）
+# 3) 人工标注：.\.venv314\Scripts\python.exe tools\label_tool.py  (127.0.0.1:8777)
+# 4) 网页 IA 重构（P1）：按 docs/audit/web_pages.md §6 拆页并去重
+# 5) 云端真实链路：设备在线后 ESP32→本地→云端→网页
 ```
 
 ## 7.1 高峰时段暂停/恢复机制（用户 2026-11-16 要求）
 
 - **不工作时段（Asia/Shanghai）**：08:00–12:00、14:00–18:00；其余时间继续研发。
-- 现在（10:07）处于高峰，已按规则暂停：停止后台高成本任务、提交代码（`dd37b4a`）、更新本检查点。
-- 已创建**一次性**恢复任务（非循环）：12:05、18:05 各一次，交付到本会话；恢复时先读本文件，不要重新开始。
-- 12:05 恢复后，须在 13:50 前再次保存检查点并停止（14:00 进入高峰）；18:05 之后同理在次日 07:50 前暂停，并创建新的非高峰恢复任务。
-- API 调度能力已实际验证：`schedule_create` / `schedule_list` / `schedule_edit` 可用（支持一次性 COUNT=1、暂停/恢复需重设 rrule）。若投递失败，以本检查点手动恢复。
+- 本窗口（12:05 起）必须在 **13:50 前**保存检查点、提交代码、调用 `update_goal action=pause` 并停止。
+- **18:05 的一次性恢复任务已存在**（`schedule-20424fba-da49-4dd7-a3b4-0cdb8c922846`），提示词包含：
+  先 `update_goal resume`（若仍 paused，自动续轮不可用则直接开始工作并说明）、读本检查点、从 §7 继续。
+- 18:05 之后请在**次日 07:50 前**再次暂停并创建下一次 12:05 一次性任务；不要创建循环/重叠定时任务。
+- 调度能力实测：`schedule_create/list/edit` 可用（一次性 COUNT=1），`update_goal pause/resume` 只在直接人类回合可用；自动续轮期间无法 pause，因此依赖定时消息驱动。
 
 ## 8. 恢复方式（压缩/中断后）
 
-1. 读本文件 + `docs/BASELINE_AUDIT.md` + `docs/long_term_roadmap.md`。
-2. `git log --oneline -8` 确认在 `dev/esp32-mainline`；`git status` 确认无意外改动。
-3. 看 `docs/audit/*.md` 对应章节，不要重复已完成审计。
-4. 从 §7 第 1 步继续；遵循“PASS/FAIL/NOT VERIFIED/DEMO_SIMULATED”语义，禁止虚假 PASS。
-5. 未经用户明确允许：不 push、不合并 main、不恢复树莓派研发。
+1. 读本文件 + `docs/BASELINE_AUDIT.md` + `docs/long_term_roadmap.md`；不要重复已完成审计。
+2. `git log --oneline -12` 确认在 `dev/esp32-mainline`；`git status` 确认无意外改动。
+3. 从 §7 第 1 步继续；遵循 PASS/FAIL/NOT VERIFIED/DEMO_SIMULATED 语义，禁止虚假 PASS。
+4. 未经用户明确允许：不 push、不合并 main、不恢复树莓派研发。
 
 ## 9. 隐私与分支红线（当前仍有效）
 
 - 不提交 `data/`、`models/`、用户图像、数据集原始文件、Wi-Fi 凭据、`.tmp*`。
+- 云端同步默认关闭、只传元数据、replay 默认不上云；网页读云端尚未实现。
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
