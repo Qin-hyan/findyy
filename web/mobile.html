@@ -315,11 +315,19 @@
     });
 
     $("mc-pause").addEventListener("click", () => {
+      if (state.paused) {
+        state.paused = false;
+        $("mc-pause").textContent = "暂停采集";
+        $("mc-file").disabled = false;
+        $("mc-upload").disabled = !state.lastBlob;
+        setStatus("已恢复采集：可以继续拍照并上传。", true);
+        return;
+      }
       state.paused = true;
-      $("mc-pause").disabled = true;
+      $("mc-pause").textContent = "恢复采集";
       $("mc-upload").disabled = true;
       $("mc-file").disabled = true;
-      setStatus("已暂停：不会继续拍照或上传；点击“退出采集”可结束。", true);
+      setStatus("已暂停：不会继续拍照或上传；点击“恢复采集”继续。", true);
       stopLive();
     });
 
@@ -330,6 +338,7 @@
       $("mc-file").disabled = true;
       $("mc-upload").disabled = true;
       $("mc-pause").disabled = true;
+      $("mc-pause").textContent = "暂停采集";
       stopLive();
       setStatus("已退出采集；关闭页面即可。可重新打开页面开始新的采集。", true);
     });
