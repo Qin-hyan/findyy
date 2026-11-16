@@ -115,6 +115,7 @@
 - [x] T8-4 根据真实 benchmark 给出质量/速度/费用与性价比推荐（当前不做虚假排名）
 - [x] T9-1 Android 手机采集页（浏览器、系统相机/相册、压缩上传、暂停/退出；13/13 模拟验收）
 - [x] T9-2 统一观测协议 `source_type=android` + `device_id` + `captures.device_id`（2 tests）
+- [x] T9-6 本地设备登记清单（`devices` 表 + API；仅登记、非认证；3 tests）
 - [ ] T9-3 真实 Android 手机型号/Android 版本/相机能力核实（P0，当前 NOT VERIFIED）
 - [ ] T9-4 真实手机拍摄/上传验收 + ESP32 vs Android 同条件对照
 - [ ] T9-5 后台定时采集/功耗（P2；需原生 App，当前不实现）

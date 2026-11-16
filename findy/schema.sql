@@ -309,3 +309,15 @@ CREATE TABLE IF NOT EXISTS memory_storage_config (
 );
 
 PRAGMA user_version = 5;
+
+-- 采集设备登记（本地清单；不是认证）
+CREATE TABLE IF NOT EXISTS devices (
+  id             INTEGER PRIMARY KEY,
+  device_id      TEXT NOT NULL UNIQUE,
+  label          TEXT,
+  source_type    TEXT NOT NULL,                 -- android | esp32 | upload | webcam
+  created_at_utc TEXT NOT NULL,
+  last_seen_utc  TEXT,
+  status         TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_utc DESC);
