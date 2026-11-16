@@ -1568,6 +1568,109 @@ function closeItemDetail() {
   if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
 }
 
+function renderItemMoves(moves) {
+  if (!moves || !moves.length) {
+    return '<li class="timeline-detail-empty">还没有确认的位置变化</li>';
+  }
+  return moves
+    .map((event) => {
+      const gap = event.gap_days != null ? ` · 距上次移动 ${Math.round(event.gap_days)} 天` : "";
+      const longTerm = event.is_long_term ? '<span class="item-move-long">长期记忆</span>' : "";
+      return `<li class="item-move">
+        <span class="item-move-copy">
+          <strong>${escapeHtml(event.from_region_name || "未知")} → ${escapeHtml(event.to_region_name || "未知")}</strong>
+          <span>${escapeHtml(isoUtcLocalLabel(event.moved_at_utc))}${escapeHtml(gap)}</span>
+        </span>${longTerm}
+      </li>`;
+    })
+    .join("");
+}
+
+function renderItemLogs(logs) {
+  if (!logs || !logs.length) {
+    return '<p class="empty-note">还没有日志；你可以记录这件物品的来历、存放习惯或某次移动</p>';
+  }
+  return logs
+    .map(
+      (log) => `<article class="item-log" data-log-id="${log.id}">
+        ${log.image_url ? `<img class="item-log-thumb" src="${escapeHtml(log.image_url)}" alt="日志图片" loading="lazy" />` : ""}
+        <div class="item-log-copy">
+          ${log.title ? `<strong>${escapeHtml(log.title)}</strong>` : ""}
+          <p>${escapeHtml(log.body || "")}</p>
+          <span class="item-log-time">${escapeHtml(isoUtcLocalLabel(log.created_at_utc))}${log.is_pinned ? " · 固定" : ""}</span>
+        </div>
+        <div class="item-log-actions">
+          <button type="button" data-log-edit="${log.id}">编辑</button>
+          <button type="button" data-log-delete="${log.id}">删除</button>
+        </div>
+      </article>`
+    )
+    .join("");
+}
+
+function bindItemLogPanel(trackId) {
+  const form = $("item-log-form");
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = "1";
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const bodyEl = $("log-body");
+      const body = (bodyEl?.value || "").trim();
+      if (!body) {
+        toast("日志内容不能为空");
+        return;
+      }
+      const data = new FormData();
+      data.append("body", body);
+      const file = $("log-image")?.files?.[0];
+      if (file) data.append("image", file);
+      const resp = await fetch(`/api/objects/${trackId}/logs`, { method: "POST", body: data });
+      if (!resp.ok) {
+        toast("保存日志失败");
+        return;
+      }
+      toast("日志已保存（默认私密）", true);
+      await openItemDetail(trackId, state.itemDetailReturnFocus);
+    });
+  }
+  const panel = $("item-logs");
+  if (panel && !panel.dataset.bound) {
+    panel.dataset.bound = "1";
+    panel.addEventListener("click", async (event) => {
+      const editBtn = event.target.closest("[data-log-edit]");
+      const delBtn = event.target.closest("[data-log-delete]");
+      if (editBtn) {
+        const id = editBtn.dataset.logEdit;
+        const card = editBtn.closest(".item-log");
+        const current = card?.querySelector(".item-log-copy p")?.textContent || "";
+        const next = window.prompt("编辑日志内容", current);
+        if (next == null) return;
+        const resp = await api(`/api/logs/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: next }),
+        });
+        if (!resp || !resp.ok) {
+          toast("编辑失败");
+          return;
+        }
+        await openItemDetail(trackId, state.itemDetailReturnFocus);
+        return;
+      }
+      if (delBtn) {
+        if (!window.confirm("删除这条日志？（图片若存在也会保留在软删除记录中）")) return;
+        const id = delBtn.dataset.logDelete;
+        const resp = await api(`/api/logs/${id}`, { method: "DELETE" });
+        if (!resp || !resp.ok) {
+          toast("删除失败");
+          return;
+        }
+        await openItemDetail(trackId, state.itemDetailReturnFocus);
+      }
+    });
+  }
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -1646,7 +1749,24 @@ async function openItemDetail(trackId, origin) {
         <ul class="item-history">${history || '<li class="timeline-detail-empty">还没有观测记录</li>'}</ul>
         <p class="item-history-title">身份变更记录</p>
         <ul class="item-events">${identityEvents || '<li class="timeline-detail-empty">还没有身份变更记录</li>'}</ul>
+        <p class="item-history-title">位置变化</p>
+        <ul class="item-moves">${renderItemMoves(track.move_events)}</ul>
+        <div class="item-logs-head">
+          <p class="item-history-title">物品日志</p>
+          <a href="/settings" class="muted small">存储设置</a>
+        </div>
+        <div class="item-logs" id="item-logs">${renderItemLogs(track.logs)}</div>
+        <form class="item-log-form" id="item-log-form">
+          <textarea id="log-body" maxlength="4000" rows="2" placeholder="给这件物品留一条日志（默认私密，可附图片）"></textarea>
+          <div class="item-log-form-actions">
+            <label class="item-log-file">附加图片
+              <input id="log-image" type="file" accept="image/jpeg,image/png" />
+            </label>
+            <button type="submit" class="pending-btn is-primary">保存日志</button>
+          </div>
+        </form>
       </div>`;
+    bindItemLogPanel(trackId);
     const title = $("item-dialog-title");
     if (title) title.setAttribute("tabindex", "-1");
   } catch (error) {
@@ -2045,6 +2165,71 @@ async function loadTodaySummary() {
   renderTodayEvents(data);
 }
 
+async function loadLongTermMemory() {
+  const box = $("home-memory-list");
+  if (!box) return;
+  let data;
+  try {
+    data = await api("/api/memory/events/long-term?limit=5");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    box.innerHTML = '<p class="empty-note">读取长期记忆失败：本地服务不可用</p>';
+    return;
+  }
+  const events = data.events || [];
+  if (!events.length) {
+    box.innerHTML =
+      '<p class="empty-note">还没有长期记忆：同一件物品两次确认移动的间隔超过阈值后，会出现在这里</p>';
+    return;
+  }
+  box.innerHTML = events
+    .map((event) => {
+      const gap = Math.round(Number(event.gap_days || 0));
+      const current = localDateLabel(event.moved_at_utc);
+      const previous = event.gap_days
+        ? localDateLabel(new Date(new Date(event.moved_at_utc).getTime() - event.gap_days * 86400000).toISOString())
+        : "上次移动时间未知";
+      const image = event.crop_url || event.image_url || "";
+      const media = image
+        ? `<img class="home-memory-thumb" src="${escapeHtml(image)}" alt="${escapeHtml(event.object_label || "物品")} 的观察证据" loading="lazy" data-fallback-class="home-memory-thumb-broken" data-fallback-text="无图" />`
+        : '<span class="home-memory-thumb-broken">无图</span>';
+      const preview = (event.preview_logs || [])[0];
+      const logHtml = preview
+        ? `<p class="home-memory-log">旧日志：${escapeHtml(preview.body || "")}${preview.link_kind === "time_window_near_previous_move" ? "（仅时间接近，未确认关联）" : ""}</p>`
+        : "";
+      return `
+        <article class="home-memory-card" data-memory-event-id="${event.id}">
+          ${media}
+          <div class="home-memory-copy">
+            <h3>时隔 ${gap} 天，${escapeHtml(event.object_label || "这件物品")}再次移动了</h3>
+            <p class="home-memory-dates">上次移动：${escapeHtml(previous)} · 本次移动：${escapeHtml(current)}</p>
+            <p class="home-memory-location">当前位置：${escapeHtml(event.to_region_name || "未知")}</p>
+            ${logHtml}
+            <div class="home-memory-actions">
+              <a class="primary-link" href="/items?track=${event.object_id}">查看物品档案 →</a>
+              <button type="button" class="memory-dismiss" data-memory-dismiss="${event.id}">不再提醒</button>
+            </div>
+          </div>
+        </article>`;
+    })
+    .join("");
+  box.querySelectorAll("[data-memory-dismiss]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.memoryDismiss;
+      button.disabled = true;
+      const resp = await api(`/api/memory/events/${id}/dismiss`, { method: "POST" });
+      if (!resp || !resp.ok) {
+        button.disabled = false;
+        toast("关闭提醒失败");
+        return;
+      }
+      await loadLongTermMemory();
+    });
+  });
+}
+
 async function loadHome() {
   const form = $("home-search-form");
   const input = $("home-search-input");
@@ -2058,7 +2243,7 @@ async function loadHome() {
     });
   }
   initHeroCarousel();
-  await loadTodaySummary();
+  await Promise.all([loadTodaySummary(), loadLongTermMemory()]);
 }
 
 // ---------------- 最近观察 · 历史列表 ----------------
@@ -2554,6 +2739,107 @@ window.addEventListener("pageshow", (event) => {
   if (PAGE === "items") animateGridRows();
 });
 
+// ---------------- 存储与记忆设置 ----------------
+function formatBytes(value) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = Math.max(0, Number(value) || 0);
+  for (const unit of units) {
+    if (size < 1024 || unit === units[units.length - 1]) {
+      return unit === "B" ? `${Math.round(size)} B` : `${size.toFixed(1)} ${unit}`;
+    }
+    size /= 1024;
+  }
+  return `${size.toFixed(1)} GB`;
+}
+
+async function loadStorageSettings() {
+  const usage = $("storage-usage");
+  let data;
+  try {
+    data = await api("/api/memory/storage");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    if (usage) usage.textContent = "读取存储设置失败：本地服务不可用";
+    return;
+  }
+  const storage = data.storage || {};
+  const percent = Math.max(0, Math.min(1, Number(storage.percent_used) || 0));
+  setText("storage-used", formatBytes(storage.used_storage_bytes));
+  setText("storage-max", formatBytes(storage.max_storage_bytes));
+  setText("storage-left", formatBytes(storage.remaining_storage_bytes));
+  setText("storage-samples", String(storage.sample_count ?? "—"));
+  if (usage) {
+    usage.textContent = storage.over_quota
+      ? `已超出额度：当前保留的样本仍可查看，但新的位置学习样本会更快淘汰旧样本`
+      : `位置学习正在使用 ${formatBytes(storage.used_storage_bytes)} / ${formatBytes(storage.max_storage_bytes)}（${Math.round(percent * 100)}%）`;
+  }
+  const fill = $("storage-bar-fill");
+  if (fill) fill.style.width = `${Math.min(100, percent * 100)}%`;
+  const warning = $("storage-warning");
+  if (warning) {
+    warning.hidden = !storage.warning;
+    warning.textContent = storage.over_quota ? "已超出额度" : "接近上限";
+  }
+  const input = $("storage-mb");
+  if (input) input.value = String(Math.round((storage.max_storage_bytes || 0) / (1024 * 1024)));
+  const note = $("storage-note");
+  if (note && storage.warning) {
+    note.textContent =
+      "已接近或超过位置学习额度：系统会按 FIFO 淘汰最早的位置学习样本；物品档案、用户日志、日志图片和最后一次确认证据不会被清理";
+  }
+}
+
+function initSettings() {
+  const form = $("storage-form");
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = "1";
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const mb = Number.parseInt($("storage-mb")?.value || "", 10);
+      if (!Number.isFinite(mb) || mb < 1) {
+        toast("额度至少 1 MB");
+        return;
+      }
+      const resp = await api("/api/memory/storage", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max_storage_bytes: mb * 1024 * 1024 }),
+      });
+      if (!resp || !resp.ok) {
+        toast(`保存失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast(`额度已设置为 ${mb} MB`, true);
+      await loadStorageSettings();
+    });
+  }
+  const reset = $("storage-reset");
+  if (reset && !reset.dataset.bound) {
+    reset.dataset.bound = "1";
+    reset.addEventListener("click", async () => {
+      const current = await api("/api/memory/storage");
+      const defaultBytes = current?.storage?.default_storage_bytes;
+      if (!defaultBytes) {
+        toast("读取默认额度失败");
+        return;
+      }
+      const resp = await api("/api/memory/storage", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max_storage_bytes: defaultBytes }),
+      });
+      if (!resp || !resp.ok) {
+        toast("恢复默认额度失败");
+        return;
+      }
+      toast("已恢复默认额度", true);
+      await loadStorageSettings();
+    });
+  }
+}
+
 async function loadPageData() {
   if (PAGE === "home") {
     await loadHome();
@@ -2585,6 +2871,15 @@ async function loadPageData() {
   }
   if (PAGE === "items") {
     await loadObjects();
+    const params = new URLSearchParams(location.search);
+    const trackId = Number.parseInt(params.get("track") || "", 10);
+    if (Number.isFinite(trackId) && trackId > 0) {
+      await openItemDetail(trackId, document.body);
+    }
+    return;
+  }
+  if (PAGE === "settings") {
+    await loadStorageSettings();
     return;
   }
   if (PAGE === "timeline") {
@@ -2614,12 +2909,14 @@ async function initPage() {
   if (PAGE === "observe") initObserve();
   if (PAGE === "search") initSearch();
   if (PAGE === "items") initItems();
+  if (PAGE === "settings") initSettings();
   await loadStatus();
   await loadPageData();
 
   setInterval(async () => {
     await loadStatus();
     if (PAGE === "home") await loadTodaySummary();
+    if (PAGE === "home") await loadLongTermMemory();
     if (PAGE === "items") await loadObjects();
     if (!state.autoRunning) return;
     if (PAGE === "observe") {
