@@ -21,6 +21,18 @@ from .zones import Region
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
+def _min_iso(a: str | None, b: str | None) -> str | None:
+    """较早的 ISO 时间（None 视为未知，不参与比较）。"""
+    values = [v for v in (a, b) if v]
+    return min(values) if values else None
+
+
+def _max_iso(a: str | None, b: str | None) -> str | None:
+    """较晚的 ISO 时间（None 视为未知，不参与比较）。"""
+    values = [v for v in (a, b) if v]
+    return max(values) if values else None
+
+
 class Database:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -54,6 +66,7 @@ class Database:
             self._ensure_column(conn, "captures", "process_ms", "INTEGER")
             self._ensure_column(conn, "captures", "detect_error", "TEXT")
             self._ensure_column(conn, "captures", "device_seq_raw", "INTEGER")
+            self._ensure_column(conn, "detections", "color_hist", "BLOB")
             conn.execute(
                 "UPDATE captures SET device_seq_raw = device_seq"
                 " WHERE device_seq_raw IS NULL AND device_seq IS NOT NULL"
@@ -71,7 +84,7 @@ class Database:
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
-        if table not in {"tracks", "captures"}:
+        if table not in {"tracks", "captures", "detections"}:
             raise ValueError(f"不允许迁移未知表: {table}")
         cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in cols:
@@ -262,7 +275,7 @@ class Database:
     def add_detection(self, record: dict[str, Any]) -> int:
         cols = [
             "capture_id", "track_id", "class_id", "region_id", "region_name", "bbox_norm",
-            "bbox_px", "conf", "crop_path", "embedding", "color_hex", "link_score",
+            "bbox_px", "conf", "crop_path", "embedding", "color_hist", "color_hex", "link_score",
             "link_method", "link_status", "captured_at_utc", "created_at_utc",
         ]
         values = [record.get(c) for c in cols]
@@ -298,6 +311,127 @@ class Database:
                 (detection_id,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---------------- 灰区挂起 / 身份事件 ----------------
+    def add_pending_link(
+        self,
+        detection_id: int,
+        capture_id: int,
+        class_id: int,
+        best_track_id: int | None,
+        best_score: float,
+        second_score: float | None,
+        margin: float | None,
+        reason: str,
+    ) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO pending_links(detection_id, capture_id, class_id, best_track_id,"
+                " best_score, second_score, margin, reason, status, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?,'pending',?)",
+                (
+                    detection_id, capture_id, class_id, best_track_id, float(best_score),
+                    None if second_score is None else float(second_score),
+                    None if margin is None else float(margin), reason, utc_now_iso(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_pending_link(self, pending_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT p.*, oc.name_zh, c.source_kind AS source_kind"
+                " FROM pending_links p JOIN object_classes oc ON oc.id=p.class_id"
+                " JOIN captures c ON c.id=p.capture_id WHERE p.id=?",
+                (pending_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def pending_link_for_detection(self, detection_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM pending_links WHERE detection_id=?", (detection_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_pending_links(self, limit: int = 50, status: str = "pending") -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT p.*, oc.name_zh, c.captured_at_local, c.source_kind AS source_kind,"
+                " c.file_path AS capture_file_path"
+                " FROM pending_links p JOIN object_classes oc ON oc.id=p.class_id"
+                " JOIN captures c ON c.id=p.capture_id"
+                " WHERE p.status=? ORDER BY p.id DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def resolve_pending_link(
+        self,
+        pending_id: int,
+        status: str,
+        resolved_track_id: int | None = None,
+    ) -> None:
+        if status not in {"confirmed", "rejected"}:
+            raise ValueError(f"非法的挂起状态: {status}")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE pending_links SET status=?, resolved_track_id=?, resolved_at_utc=?"
+                " WHERE id=? AND status='pending'",
+                (status, resolved_track_id, utc_now_iso(), pending_id),
+            )
+
+    def add_track_event(
+        self,
+        kind: str,
+        track_id: int | None = None,
+        detection_id: int | None = None,
+        capture_id: int | None = None,
+        from_track_id: int | None = None,
+        to_track_id: int | None = None,
+        score: float | None = None,
+        detail: dict | None = None,
+    ) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO track_events(track_id, detection_id, capture_id, kind,"
+                " from_track_id, to_track_id, score, detail_json, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    track_id, detection_id, capture_id, kind, from_track_id, to_track_id,
+                    None if score is None else float(score),
+                    json.dumps(detail, ensure_ascii=False) if detail else None,
+                    utc_now_iso(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def track_events(self, track_id: int, limit: int = 50) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM track_events WHERE track_id=? ORDER BY id DESC LIMIT ?",
+                (track_id, limit),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            if item.get("detail_json"):
+                try:
+                    item["detail"] = json.loads(item["detail_json"])
+                except Exception:
+                    item["detail"] = None
+            item.pop("detail_json", None)
+            out.append(item)
+        return out
+
+    def get_detection(self, detection_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT d.*, oc.name_zh, oc.name_en FROM detections d"
+                " JOIN object_classes oc ON oc.id=d.class_id WHERE d.id=?",
+                (detection_id,),
+            ).fetchone()
+        return dict(row) if row else None
 
     def detections_for_capture(self, capture_id: int) -> list[dict]:
         with self.connect() as conn:
@@ -424,6 +558,19 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def active_tracks_for_classes(self, class_ids: list[int]) -> list[dict]:
+        """身份关联候选池：可同时包含多个可混淆类别（类别只降权，不硬切）。"""
+        if not class_ids:
+            return []
+        placeholders = ",".join("?" * len(class_ids))
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT t.* FROM tracks t WHERE t.class_id IN ({placeholders}) AND t.status='active'"
+                " ORDER BY COALESCE(t.last_seen_utc, t.created_at_utc) DESC",
+                list(class_ids),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def update_track_label(self, track_id: int, label: str | None, user_confirmed: bool = True) -> None:
         with self.connect() as conn:
             conn.execute(
@@ -451,18 +598,132 @@ class Database:
         return [dict(r) for r in rows]
 
     def merge_tracks(self, source_track_id: int, target_track_id: int) -> int:
-        """人工确认关联：把 source 的观测并入 target，source 标记 merged。"""
+        """人工确认关联：把 source 的观测并入 target，并合并原型/颜色/时间。
+
+        旧实现只改 detections.track_id 与 source.status，target 的 prototype 仍是旧的，
+        合并后新观测依旧匹配不上（缺陷 D4）。这里按 prototype_n 加权合并并 L2 归一化，
+        同时合并颜色直方图、first_seen/last_seen，写 track_events 审计。
+        """
         if source_track_id == target_track_id:
             return target_track_id
         with self.connect() as conn:
+            source = conn.execute("SELECT * FROM tracks WHERE id=?", (source_track_id,)).fetchone()
+            target = conn.execute("SELECT * FROM tracks WHERE id=?", (target_track_id,)).fetchone()
+            if source is None or target is None:
+                raise KeyError("track 不存在")
             conn.execute(
                 "UPDATE detections SET track_id=? WHERE track_id=?",
                 (target_track_id, source_track_id),
             )
             conn.execute(
-                "UPDATE tracks SET status='merged' WHERE id=?", (source_track_id,)
+                "UPDATE link_candidates SET candidate_track_id=? WHERE candidate_track_id=?",
+                (target_track_id, source_track_id),
+            )
+
+            s_proto = (
+                np.frombuffer(source["prototype"], dtype=np.float32) if source["prototype"] else None
+            )
+            t_proto = (
+                np.frombuffer(target["prototype"], dtype=np.float32) if target["prototype"] else None
+            )
+            s_n = int(source["prototype_n"] or 0)
+            t_n = int(target["prototype_n"] or 0)
+            if s_proto is not None and t_proto is not None and s_proto.size == t_proto.size:
+                total_n = max(1, s_n + t_n)
+                merged = (s_proto.astype(np.float32) * s_n + t_proto.astype(np.float32) * t_n) / total_n
+                norm = float(np.linalg.norm(merged))
+                if norm > 0:
+                    merged = merged / norm
+                proto_blob = merged.tobytes()
+                proto_n = total_n
+            else:
+                proto_blob = target["prototype"]
+                proto_n = t_n
+
+            s_hist = (
+                np.frombuffer(source["color_hist"], dtype=np.float32) if source["color_hist"] else None
+            )
+            t_hist = (
+                np.frombuffer(target["color_hist"], dtype=np.float32) if target["color_hist"] else None
+            )
+            if s_hist is not None and t_hist is not None and s_hist.size == t_hist.size:
+                total_n = max(1, s_n + t_n)
+                hist_blob = (
+                    (s_hist.astype(np.float32) * s_n + t_hist.astype(np.float32) * t_n) / total_n
+                ).tobytes()
+            else:
+                hist_blob = target["color_hist"]
+
+            first_seen = _min_iso(source["first_seen_utc"], target["first_seen_utc"])
+            last_seen = _max_iso(source["last_seen_utc"], target["last_seen_utc"])
+            conn.execute(
+                "UPDATE tracks SET prototype=?, color_hist=?, prototype_n=?, first_seen_utc=?,"
+                " last_seen_utc=? WHERE id=?",
+                (proto_blob, hist_blob, proto_n, first_seen, last_seen, target_track_id),
+            )
+            conn.execute("UPDATE tracks SET status='merged' WHERE id=?", (source_track_id,))
+            conn.execute(
+                "INSERT INTO track_events(track_id, kind, from_track_id, to_track_id, detail_json, created_at_utc)"
+                " VALUES (?,?,?,?,?,?)",
+                (
+                    target_track_id, "merged", source_track_id, target_track_id,
+                    json.dumps(
+                        {"source_prototype_n": s_n, "target_prototype_n": t_n, "merged_prototype_n": proto_n},
+                        ensure_ascii=False,
+                    ),
+                    utc_now_iso(),
+                ),
             )
             return target_track_id
+
+    def duplicate_track_suspects(
+        self, threshold: float = 0.92, class_id: int | None = None
+    ) -> list[dict]:
+        """找出外观高度相似但被拆成多条 active track 的疑似重复身份（验收/UI 提示用）。
+
+        不做自动合并：只报告证据，避免把“同款多件”错误合并。阈值应在有 GT 后校准。
+        """
+        with self.connect() as conn:
+            if class_id is None:
+                rows = conn.execute(
+                    "SELECT t.id, t.class_id, t.label, t.prototype, oc.name_zh"
+                    " FROM tracks t JOIN object_classes oc ON oc.id=t.class_id"
+                    " WHERE t.status='active' AND t.prototype IS NOT NULL ORDER BY t.class_id, t.id"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT t.id, t.class_id, t.label, t.prototype, oc.name_zh"
+                    " FROM tracks t JOIN object_classes oc ON oc.id=t.class_id"
+                    " WHERE t.status='active' AND t.prototype IS NOT NULL AND t.class_id=? ORDER BY t.id",
+                    (class_id,),
+                ).fetchall()
+        by_class: dict[int, list[dict]] = {}
+        for row in rows:
+            by_class.setdefault(int(row["class_id"]), []).append(dict(row))
+        suspects: list[dict] = []
+        for cid, items in by_class.items():
+            vecs = [np.frombuffer(i["prototype"], dtype=np.float32) for i in items]
+            for i in range(len(items)):
+                for j in range(i + 1, len(items)):
+                    a, b = vecs[i], vecs[j]
+                    if a is None or b is None or a.size != b.size or a.size == 0:
+                        continue
+                    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+                    if na == 0 or nb == 0:
+                        continue
+                    sim = float(np.clip(np.dot(a, b) / (na * nb), -1.0, 1.0))
+                    if sim >= threshold:
+                        suspects.append(
+                            {
+                                "class_zh": items[i]["name_zh"],
+                                "track_a": int(items[i]["id"]),
+                                "track_b": int(items[j]["id"]),
+                                "label_a": items[i]["label"],
+                                "label_b": items[j]["label"],
+                                "similarity": round(sim, 4),
+                            }
+                        )
+        return suspects
 
     # ---------------- 查询日志 / 反馈 / 统计 ----------------
     def log_query(
@@ -586,6 +847,9 @@ class Database:
             ambiguous = conn.execute(
                 "SELECT COUNT(*) AS n FROM detections WHERE link_status='ambiguous'"
             ).fetchone()["n"]
+            pending = conn.execute(
+                "SELECT COUNT(*) AS n FROM pending_links WHERE status='pending'"
+            ).fetchone()["n"]
             last = conn.execute(
                 "SELECT COALESCE(captured_at_utc, received_at_utc) AS t FROM captures ORDER BY id DESC LIMIT 1"
             ).fetchone()
@@ -601,6 +865,7 @@ class Database:
             "detections": int(detections),
             "active_tracks": int(tracks),
             "ambiguous_links": int(ambiguous),
+            "pending_links": int(pending),
             "unsynced_captures": int(unsynced),
             "last_capture_at": last["t"] if last else None,
             "captures_by_source": {str(r["k"]): int(r["n"]) for r in source_rows},

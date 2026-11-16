@@ -127,7 +127,8 @@ def test_list_and_count_queries(pipeline, config, catalog, regions):
     assert "杯子" in listed["answer"] and "手机" in listed["answer"]
     counted = answer(pipeline.db, config, catalog, regions, "杯子有几个？")
     assert counted["status"] == "found"
-    assert "1 个" in counted["answer"]
+    # 数量口径改为“轨迹数 + 外观去重后的推断件数”，单条轨迹时应明确给出 1 条轨迹
+    assert "1 条" in counted["answer"]
 
 
 def test_history_prefers_latest_events(pipeline, config, catalog, regions):

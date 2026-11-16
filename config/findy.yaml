@@ -43,6 +43,15 @@ embedder:
 matching:
   accept_threshold: 0.82
   uncertain_threshold: 0.70
+  # top1-top2 最小间距：多个候选分数太接近时不下"匹配"结论（灰区挂起，不强行匹配）
+  match_margin: 0.04
+  # 可混淆类别组：组内允许身份匹配（类别只降权，不硬切候选池）
+  class_groups:
+    - [键盘, 笔记本电脑]
+    - [手机, 充电器]
+  cross_class_factor: 0.92
+  # 疑似重复轨迹提示阈值（只提示、不自动合并；有 GT 后再校准）
+  duplicate_suspect_threshold: 0.92
   weights:
     embedding: 0.70
     color: 0.15

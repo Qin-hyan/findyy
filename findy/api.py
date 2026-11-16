@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -74,6 +76,18 @@ class ConnectRequest(BaseModel):
 
 class AcceptanceStartRequest(BaseModel):
     mode: Literal["real_device", "replay_demo"]
+
+
+class PendingConfirmRequest(BaseModel):
+    """确认灰区挂起观测：track_id 为空时用它自己的最优候选。"""
+
+    track_id: int | None = None
+
+
+class PendingRejectRequest(BaseModel):
+    """拒绝灰区关联：默认把该观测落成新物品档案（用户断言这不是历史物品）。"""
+
+    create_new: bool = True
 
 
 def create_app(config_path: str | None = None) -> FastAPI:
@@ -222,6 +236,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "app": {"name": "Findy", "version": "0.1.0", "time": to_iso(utc_now())},
             "config": cfg.public_dict(),
             "pipeline": pipe,
+            "identity": {
+                "pending_links": (pipe.get("stats") or {}).get("pending_links", 0),
+                "duplicate_suspects": db.duplicate_track_suspects(
+                    float(cfg.matching.duplicate_suspect_threshold)
+                ),
+                "match_margin": cfg.matching.match_margin,
+                "class_groups": cfg.matching.class_groups,
+            },
             "service": service.state.to_dict(),
             "source": {
                 "type": cfg.capture.source,
@@ -366,10 +388,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
                 "image_url": f"/api/captures/{d['capture_id']}/image",
                 "crop_url": f"/api/detections/{d['id']}/crop",
-                "candidates": db.link_candidates(d["id"])
-                if d.get("link_status") == "ambiguous"
+                "candidates": db.link_candidates(d["id"]),
+                "track_events": db.track_events(int(d["track_id"]), limit=20)
+                if d.get("track_id")
                 else [],
             }
+            pending = db.pending_link_for_detection(int(d["id"]))
+            if pending is not None:
+                row["pending_link_id"] = pending["id"]
             det_rows.append(row)
         source_kinds = sorted({str(r["source_kind"]) for r in det_rows})
         return {
@@ -386,6 +412,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "region_history": db.track_region_history(track_id),
                 "source_kinds": source_kinds,
                 "mixed_sources": len(source_kinds) > 1,
+                "events": db.track_events(track_id, limit=50),
             },
             "detections": det_rows,
         }
@@ -411,6 +438,159 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="未知反馈类型")
         fid = db.add_feedback(req.detection_id, req.track_id, req.action, req.payload)
         return {"ok": True, "feedback_id": fid}
+
+    # ---------------- 灰区挂起（身份关联待确认） ----------------
+    def _pending_view(row: dict) -> dict:
+        det = db.get_detection(int(row["detection_id"])) or {}
+        return {
+            "pending_link_id": row["id"],
+            "detection_id": row["detection_id"],
+            "capture_id": row["capture_id"],
+            "class_zh": row.get("name_zh"),
+            "status": row["status"],
+            "best_track_id": row.get("best_track_id"),
+            "best_score": row.get("best_score"),
+            "second_score": row.get("second_score"),
+            "margin": row.get("margin"),
+            "reason": row.get("reason"),
+            "created_at_utc": row.get("created_at_utc"),
+            "source_kind": row.get("source_kind") or "unknown",
+            "captured_at_local": row.get("captured_at_local"),
+            "confidence": det.get("conf"),
+            "bbox_norm": [float(v) for v in str(det.get("bbox_norm") or "0,0,1,1").split(",")],
+            "crop_url": f"/api/detections/{row['detection_id']}/crop",
+            "image_url": f"/api/captures/{row['capture_id']}/image",
+            "candidates": db.link_candidates(int(row["detection_id"])),
+        }
+
+    def _attach_detection_to_track(det: dict, track_id: int, method: str) -> None:
+        """把一条已存在的观测挂到指定物品，并用它的外观更新物品原型。"""
+        emb = (
+            np.frombuffer(det["embedding"], dtype=np.float32) if det.get("embedding") else None
+        )
+        hist = (
+            np.frombuffer(det["color_hist"], dtype=np.float32) if det.get("color_hist") else None
+        )
+        if emb is not None and hist is not None and emb.size > 0:
+            db.update_track(
+                track_id,
+                emb,
+                hist,
+                None,
+                det.get("color_hex"),
+                det.get("captured_at_utc"),
+                int(det["capture_id"]),
+                det.get("region_id"),
+                bbox_norm=det.get("bbox_norm"),
+            )
+        db.attach_detection(
+            int(det["id"]), track_id, float(det.get("link_score") or 0.0), method, "manual"
+        )
+
+    @app.get("/api/links/pending")
+    def pending_links(limit: int = 50):
+        rows = db.list_pending_links(limit=limit, status="pending")
+        return {"ok": True, "pending": [_pending_view(r) for r in rows], "count": len(rows)}
+
+    @app.post("/api/links/{pending_id}/confirm")
+    def confirm_pending(pending_id: int, req: PendingConfirmRequest):
+        row = db.get_pending_link(pending_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="待确认关联不存在")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail=f"该关联已处理（{row['status']}）")
+        track_id = req.track_id if req.track_id is not None else row.get("best_track_id")
+        if track_id is None:
+            raise HTTPException(status_code=400, detail="没有可确认的候选物品，请指定 track_id")
+        track_id = int(track_id)
+        if db.get_track(track_id) is None:
+            raise HTTPException(status_code=404, detail="目标物品不存在")
+        det = db.get_detection(int(row["detection_id"]))
+        if det is None:
+            raise HTTPException(status_code=404, detail="观测记录不存在")
+        _attach_detection_to_track(det, track_id, "pending_confirm")
+        db.resolve_pending_link(pending_id, "confirmed", track_id)
+        db.add_track_event(
+            "link_confirmed",
+            track_id=track_id,
+            detection_id=int(row["detection_id"]),
+            capture_id=int(row["capture_id"]),
+            score=row.get("best_score"),
+            detail={"pending_link_id": pending_id, "method": "user_confirm"},
+        )
+        return {
+            "ok": True,
+            "pending_link_id": pending_id,
+            "track_id": track_id,
+            "status": "confirmed",
+        }
+
+    @app.post("/api/links/{pending_id}/reject")
+    def reject_pending(pending_id: int, req: PendingRejectRequest):
+        row = db.get_pending_link(pending_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="待确认关联不存在")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail=f"该关联已处理（{row['status']}）")
+        det = db.get_detection(int(row["detection_id"]))
+        if det is None:
+            raise HTTPException(status_code=404, detail="观测记录不存在")
+        new_track_id: int | None = None
+        if req.create_new:
+            emb = (
+                np.frombuffer(det["embedding"], dtype=np.float32) if det.get("embedding") else None
+            )
+            hist = (
+                np.frombuffer(det["color_hist"], dtype=np.float32)
+                if det.get("color_hist")
+                else np.zeros(0, dtype=np.float32)
+            )
+            if emb is None or emb.size == 0:
+                raise HTTPException(status_code=409, detail="该观测缺少外观特征，无法建立物品档案")
+            label = det.get("name_zh") or "物品"
+            new_track_id = db.create_track(
+                class_id=int(det["class_id"]),
+                label=label,
+                color=None,
+                color_hex=det.get("color_hex"),
+                prototype=emb,
+                color_hist=hist,
+                seen_iso=det.get("captured_at_utc"),
+                capture_id=int(det["capture_id"]),
+                region_id=det.get("region_id"),
+                bbox_norm=det.get("bbox_norm"),
+                user_confirmed=True,
+            )
+            db.attach_detection(
+                int(det["id"]),
+                new_track_id,
+                float(det.get("link_score") or 0.0),
+                "pending_reject_new",
+                "manual",
+            )
+            db.add_track_event(
+                "created",
+                track_id=new_track_id,
+                detection_id=int(det["id"]),
+                capture_id=int(det["capture_id"]),
+                score=0.0,
+                detail={"source": "pending_reject", "pending_link_id": pending_id},
+            )
+        db.resolve_pending_link(pending_id, "rejected", new_track_id)
+        db.add_track_event(
+            "link_rejected",
+            track_id=new_track_id,
+            detection_id=int(det["id"]),
+            capture_id=int(det["capture_id"]),
+            score=row.get("best_score"),
+            detail={"pending_link_id": pending_id, "create_new": req.create_new},
+        )
+        return {
+            "ok": True,
+            "pending_link_id": pending_id,
+            "status": "rejected",
+            "new_track_id": new_track_id,
+        }
 
     @app.get("/api/queries")
     def queries(limit: int = 10):
@@ -478,6 +658,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 {
                     "detection_id": d["id"],
                     "track_id": d.get("track_id"),
+                    "pending_link_id": (db.pending_link_for_detection(int(d["id"])) or {}).get("id"),
                     "class_zh": d.get("name_zh"),
                     "confidence": d.get("conf"),
                     "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
@@ -485,6 +666,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "link_status": d.get("link_status"),
                     "link_score": d.get("link_score"),
                     "link_method": d.get("link_method"),
+                    "candidates": db.link_candidates(int(d["id"])),
                     "source_kind": d.get("source_kind") or "unknown",
                     "crop_url": f"/api/detections/{d['id']}/crop",
                 }

@@ -95,7 +95,7 @@ CREATE INDEX IF NOT EXISTS idx_tracks_class ON tracks(class_id, last_seen_utc DE
 CREATE TABLE IF NOT EXISTS detections (
   id              INTEGER PRIMARY KEY,
   capture_id      INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
-  track_id        INTEGER REFERENCES tracks(id),
+  track_id        INTEGER REFERENCES tracks(id),   -- NULL = 灰区挂起（pending_links），尚未归属物品
   class_id        INTEGER NOT NULL REFERENCES object_classes(id),
   region_id       INTEGER REFERENCES regions(id),
   region_name     TEXT,
@@ -104,10 +104,11 @@ CREATE TABLE IF NOT EXISTS detections (
   conf            REAL NOT NULL DEFAULT 0,
   crop_path       TEXT,
   embedding       BLOB,
+  color_hist      BLOB,                          -- float32 HSV 颜色直方图（挂起观测确认/拒绝建档案时需要）
   color_hex       TEXT,
   link_score      REAL,
-  link_method     TEXT,                          -- new | prototype | ambiguous | manual
-  link_status     TEXT,                          -- matched | new | ambiguous
+  link_method     TEXT,                          -- new | prototype | ambiguous | pending | manual
+  link_status     TEXT,                          -- matched | new | ambiguous | manual
   captured_at_utc TEXT,
   created_at_utc  TEXT NOT NULL
 );
@@ -124,6 +125,41 @@ CREATE TABLE IF NOT EXISTS link_candidates (
   created_at_utc  TEXT NOT NULL,
   UNIQUE (detection_id, candidate_track_id)
 );
+
+-- 灰区挂起：新观测与历史物品相似度处于灰区时，不新建物品档案、也不强行匹配。
+-- 由下一帧更强证据或用户确认/拒绝来落定（D2 修复）。
+CREATE TABLE IF NOT EXISTS pending_links (
+  id              INTEGER PRIMARY KEY,
+  detection_id    INTEGER NOT NULL UNIQUE REFERENCES detections(id) ON DELETE CASCADE,
+  capture_id      INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+  class_id        INTEGER NOT NULL REFERENCES object_classes(id),
+  best_track_id   INTEGER REFERENCES tracks(id),
+  best_score      REAL NOT NULL DEFAULT 0,
+  second_score    REAL,
+  margin          REAL,
+  reason          TEXT,
+  status          TEXT NOT NULL DEFAULT 'pending',   -- pending | confirmed | rejected
+  resolved_track_id INTEGER REFERENCES tracks(id),
+  created_at_utc  TEXT NOT NULL,
+  resolved_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pending_status ON pending_links(status, id DESC);
+
+-- 身份事件日志：创建/匹配/挂起/确认/拒绝/合并。用于审计、ID switch 分析与验收证据。
+CREATE TABLE IF NOT EXISTS track_events (
+  id              INTEGER PRIMARY KEY,
+  track_id        INTEGER REFERENCES tracks(id),
+  detection_id    INTEGER REFERENCES detections(id),
+  capture_id      INTEGER REFERENCES captures(id),
+  kind            TEXT NOT NULL,                    -- created | matched | pending | link_confirmed | link_rejected | merged
+  from_track_id   INTEGER,
+  to_track_id     INTEGER,
+  score           REAL,
+  detail_json     TEXT,
+  created_at_utc  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_track_events_track ON track_events(track_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_track_events_kind ON track_events(kind, id DESC);
 
 CREATE TABLE IF NOT EXISTS feedback (
   id              INTEGER PRIMARY KEY,
@@ -177,4 +213,4 @@ CREATE TABLE IF NOT EXISTS acceptance_events (
 );
 CREATE INDEX IF NOT EXISTS idx_acceptance_events_run ON acceptance_events(run_id, id);
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

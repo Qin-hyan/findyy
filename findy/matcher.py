@@ -114,6 +114,28 @@ def decide(score: float, accept_threshold: float = 0.82, uncertain_threshold: fl
     return "new"
 
 
+def decide_with_margin(
+    best_score: float,
+    second_score: float | None = None,
+    accept_threshold: float = 0.82,
+    uncertain_threshold: float = 0.70,
+    margin: float = 0.04,
+) -> str:
+    """带 top-2 间距判据的三态判定。
+
+    当存在两个或更多候选、且 top1 与 top2 的分数差小于 margin 时，不强行选 top1，
+    而是判为 ambiguous（灰区挂起）。这是同款多件/近邻误匹配的关键保护：
+    仅靠 accept 阈值无法区分"确实是 A"和"A、B 谁都有可能"。
+    """
+    if best_score < uncertain_threshold:
+        return "new"
+    if best_score < accept_threshold:
+        return "ambiguous"
+    if second_score is not None and best_score - second_score < margin:
+        return "ambiguous"
+    return "matched"
+
+
 def pick_best(
     scored: list[tuple[int, float, str]],
     accept_threshold: float = 0.82,
