@@ -1862,6 +1862,101 @@ function initHeroCarousel() {
   start();
 }
 
+// ---------------- 首页 · 今天 ----------------
+const EVENT_KIND_LABEL = {
+  created: "新建物品",
+  matched: "关联到已有物品",
+  pending: "灰区挂起待确认",
+  link_confirmed: "确认关联",
+  link_rejected: "拒绝关联并新建",
+  merged: "合并物品",
+};
+
+function renderTodayStats(summary) {
+  const box = $("home-today-stats");
+  if (!box) return;
+  const stats = [
+    ["今日入库", summary.captures || 0, "帧抓拍"],
+    ["见过物品", summary.items_seen || 0, "件"],
+    ["新物品", summary.new_items || 0, "件"],
+    ["待确认", summary.pending_links || 0, "次关联"],
+  ];
+  box.innerHTML = stats
+    .map(
+      ([label, value, unit]) => `
+      <div class="home-today-stat">
+        <span class="home-today-stat-label">${label}</span>
+        <strong>${value}</strong>
+        <span class="home-today-stat-unit">${unit}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function renderTodayItems(summary) {
+  const box = $("home-today-items");
+  if (!box) return;
+  const items = summary.latest_items || [];
+  if (!items.length) {
+    box.innerHTML = '<p class="empty-note">今天还没有处理过带物品的抓拍</p>';
+    return;
+  }
+  box.innerHTML = items
+    .map(
+      (item) => `
+      <a class="home-today-item" href="/items">
+        <img alt="${escapeHtml(item.label || "物品")}" loading="lazy" decoding="async"
+             src="${escapeHtml(item.crop_url)}" data-fallback-class="today-thumb-broken" data-fallback-text="无图" />
+        <span class="home-today-item-copy">
+          <strong>${escapeHtml(item.label || "物品")}</strong>
+          <span>${escapeHtml(item.time_local || "时间未知")} · ${sourceBadge(item.source_kind)}</span>
+        </span>
+      </a>`
+    )
+    .join("");
+}
+
+function renderTodayEvents(summary) {
+  const box = $("home-today-events");
+  if (!box) return;
+  const events = summary.recent_events || [];
+  if (!events.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = events
+    .map(
+      (event) => `
+      <li class="home-today-event">
+        <span class="home-today-event-kind">${escapeHtml(EVENT_KIND_LABEL[event.kind] || event.kind)}</span>
+        <span>${escapeHtml(event.label || event.class_zh || "物品")}</span>
+      </li>`
+    )
+    .join("");
+}
+
+async function loadTodaySummary() {
+  const note = $("home-today-note");
+  const dateEl = $("home-today-date");
+  let data;
+  try {
+    data = await api("/api/summary/today");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    if (note) note.textContent = "读取今天的记录失败：本地服务不可用";
+    return;
+  }
+  if (dateEl) dateEl.textContent = `（${data.date_local}）`;
+  if (note) note.textContent = data.note || "按入库时间统计今天处理过的观察";
+  renderTodayStats(data);
+  renderTodayItems(data);
+  renderTodayEvents(data);
+}
+
 async function loadHome() {
   const form = $("home-search-form");
   const input = $("home-search-input");
@@ -1875,6 +1970,7 @@ async function loadHome() {
     });
   }
   initHeroCarousel();
+  await loadTodaySummary();
 }
 
 // ---------------- 最近观察 · 历史列表 ----------------
@@ -2435,6 +2531,7 @@ async function initPage() {
 
   setInterval(async () => {
     await loadStatus();
+    if (PAGE === "home") await loadTodaySummary();
     if (PAGE === "items") await loadObjects();
     if (!state.autoRunning) return;
     if (PAGE === "observe") {

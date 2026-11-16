@@ -3,8 +3,8 @@
 - 日期：2026-11-16（Asia/Shanghai，非高峰窗口）
 - 依据：`docs/audit/web_pages.md` §0.2 / §7 / §8.2（P0 清单）
 - 改动：`web/static/app.js`、`web/static/warm.css`、5 个产品页 HTML（仅文案/来源展示，未改信息架构）
-- 验证：Playwright + Chromium 实机浏览器检查 **19/19 PASS**；`pytest tests` = 162 passed；`node --check app.js` OK
-- 证据截图：`docs/evidence/web-p0/observe-provenance-banner.png`、`docs/evidence/web-p0/items-source-badges.png`、`docs/evidence/web-p0/items-pending-confirm.png`
+- 验证：Playwright + Chromium 实机浏览器检查 **23/23 PASS**；`pytest tests` = 165 passed（含 `tests/test_summary_today.py` 3 项）；`node --check app.js` OK
+- 证据截图：`docs/evidence/web-p0/observe-provenance-banner.png`、`docs/evidence/web-p0/items-source-badges.png`、`docs/evidence/web-p0/items-pending-confirm.png`、`docs/evidence/web-p0/home-today.png`
 
 ## 1. 本次修掉的不真实点
 
@@ -17,6 +17,7 @@
 | 物品卡片无来源 badge，回放与真机不可区分 | 每个物品卡渲染 `source-badge`（数据来自 `/api/objects[].source_kind`，取该物品最近一次观测来源） |
 | `/observe` 读取最近抓拍失败被伪装成“还没有抓拍记录” | `loadLatestCapture()` 区分失败与空：失败时显示“读取最近抓拍失败：本地服务不可用，页面数据可能过期”，并写 `capture-status` / `capture-summary` |
 | 身份 v2 灰区挂起只有 API，用户无法在页面确认 | `/items` 新增“待确认关联”区：展示裁图、类别、置信度、来源、候选物品与相似度；提供“确认是同一件 / 不是同一件（新建档案）”，调用 `/api/links/{id}/confirm|reject`，处理成功后刷新物品库与待确认列表 |
+| 首页完全没有产品数据（web_pages.md §0.2 第 2 条） | 新增 `GET /api/summary/today`（按**入库时间**统计今日抓拍/见过物品/新物品/待确认/最新物品/最近身份事件）；首页新增“今天”区展示真实统计、最新 3 件物品、最近事件，并在文案中明确“回放数据拍摄时间可能是历史时间” |
 
 ## 2. 浏览器实测（隔离实例，非 8765）
 
@@ -43,18 +44,23 @@
 | 17 | 待确认区计数为 1 | PASS |
 | 18 | 待确认卡片有拒绝按钮 | PASS |
 | 19 | 点击“不是同一件（新建档案）”后待确认区消失（真实调用 reject API） | PASS |
+| 20 | 首页“今天”有 4 项统计 | PASS |
+| 21 | 今日入库计数为 2（真实抓拍 2 帧） | PASS |
+| 22 | 文案标注入库时间口径 | PASS |
+| 23 | 首页“今天”展示最新物品 | PASS |
 
 截图可见：回放横幅 + “图片回放” pill + 卡片“回放”徽标；页面不再把回放数据说成真实设备。图片内容为仓库既有 COCO 公开演示图（`data/demo_frames`，DEMO_SIMULATED），不含用户真实桌面。
 
 ## 3. 仍存在的 P0/P1 问题（未做，不要当成已完成）
 
-1. **四页信息架构尚未重构**：本次只做“真实化/去假控件”，`/` 首页仍无产品数据、`/observe` 与 `/timeline` 仍然重复、`/search` 默认仍展示全库列表（web_pages.md §6 方案未实施）。
+1. **四页信息架构尚未重构**：本次只做“真实化/去假控件 + 首页今天”，“/”仍以品牌 Hero 为主、`/observe` 与 `/timeline` 仍重复、`/search` 默认仍展示全库列表（web_pages.md §6 方案未实施）。
 2. **pending 确认入口已接入 `/items`**（确认/拒绝可用），但尚未在 `/observe`/`/search` 暴露，也没有批量确认与候选二选一 UI；物品库合并入口仍未接。
 3. **物品详情仍未展示 quality / 处理耗时 / 来源混合警告的完整字段**（API 已提供）。
 4. **“最近观测排序”是静态说明**，没有实现可切换排序；属于文案诚实化，不是功能。
-5. 首页顶部没有数据状态（本次靠横幅兜底），下一步应把“今天/待确认”做成首页真实内容。
-6. 未做移动端截图复验（上轮审计有移动端截图；本次改动在 1440×900 验证，移动端布局沿用原响应式规则；待确认卡片有移动端降级样式但未实机验证）。
+5. 首页“今天”按**入库时间**统计（不是拍摄时间）；回放演示的拍摄时间可能旧，文案已如实说明，不能当作“今天真实看到”。
+6. 未做移动端截图复验（上轮审计有移动端截图；本次改动在 1440×900 验证，移动端布局沿用原响应式规则；待确认卡片/今日统计有移动端降级样式但未实机验证）。
 7. 浏览器验收中的 pending 记录是**为 UI 验证构造的数据**（直接写本地隔离 DB），真实“灰区→确认/拒绝”链路由 `tests/test_identity_v2.py` 的 API 测试覆盖；不能把该 UI 检查当作真实采集流程证据。
+8. 身份事件（track_events）只在身份 v2 之后产生；旧库历史事件为空，首页“最近事件”会隐藏而不是伪造。
 
 ## 4. 下一步（阶段 5 P0/P1）
 
