@@ -132,6 +132,19 @@ class CloudConfig:
 
 
 @dataclass
+class MemoryConfig:
+    """位置学习循环存储与长期记忆（默认额度来自真实数据实测，见 docs/design/position_memory.md）。"""
+
+    default_storage_bytes: int = 268435456  # 256 MB；实测约 21KB/样本，约 1.2 万样本
+    warning_threshold: float = 0.9
+    eviction_policy: str = "FIFO"
+    long_gap_threshold_days: float = 180.0
+    log_link_window_days: float = 14.0
+    fifo_enabled: bool = True
+    record_observations: bool = True  # 关闭时 pipeline 不写位置样本/移动事件（测试/隔离用）
+
+
+@dataclass
 class FilesConfig:
     objects: str = "config/objects.yaml"
     zones: str = "config/zones.yaml"
@@ -146,6 +159,7 @@ class Config:
     matching: MatchingConfig = field(default_factory=MatchingConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -283,6 +297,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         matching=_from_dict(MatchingConfig, merged.get("matching", {})),
         quality=_from_dict(QualityConfig, merged.get("quality", {})),
         cloud=_from_dict(CloudConfig, merged.get("cloud", {})),
+        memory=_from_dict(MemoryConfig, merged.get("memory", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )

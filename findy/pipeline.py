@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import time
@@ -26,6 +27,8 @@ from .imaging import (
     save_bytes,
 )
 from .matcher import bbox_iou, combined_score, decide_with_margin, recency_score, zone_prior
+from .memory_events import MemoryEventTracker
+from .position_memory import PositionMemoryStore
 from .sources import CaptureMeta
 from .util import fmt_bbox, parse_bbox, sha256_bytes, to_iso, utc_now, utc_now_iso
 from .zones import Region, assign_region
@@ -62,6 +65,16 @@ def _parse_quality(raw: str | None) -> dict | None:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else None
     except (TypeError, ValueError):
+        return None
+
+
+def _crop_bytes(crop) -> bytes | None:
+    """把裁剪图编码为 JPEG 字节（位置学习样本归本模块所有，可被 FIFO 清理）。"""
+    try:
+        buf = io.BytesIO()
+        crop.convert("RGB").save(buf, format="JPEG", quality=88)
+        return buf.getvalue()
+    except Exception:
         return None
 
 
@@ -110,6 +123,8 @@ class FindyPipeline:
         self.class_ids: dict[str, int] = {}
         self.class_group_ids: dict[str, list[int]] = {}
         self.model_errors: list[str] = []
+        self.memory_events = MemoryEventTracker(db, cfg)
+        self.position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
 
     # ---------------- 初始化 ----------------
     def initialize(self) -> None:
@@ -488,6 +503,17 @@ class FindyPipeline:
                     warnings.append(
                         f"已用本次强匹配自动确认 {corroborated} 条灰区挂起观测（可在物品详情审计）"
                     )
+                self.record_confirmed_observation(
+                    track_id=int(best_id),
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    region_id=region_id,
+                    region_name=region_name,
+                    observed_at_utc=meta.captured_at_utc,
+                    confidence=det.confidence,
+                    roi_image=_crop_bytes(crop),
+                    feature_bytes=int(emb.nbytes),
+                )
             else:
                 self.db.add_track_event(
                     "created",
@@ -496,6 +522,17 @@ class FindyPipeline:
                     capture_id=capture_id,
                     score=best_score,
                     detail={"class_zh": det.class_zh},
+                )
+                self.record_confirmed_observation(
+                    track_id=int(best_id),
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    region_id=region_id,
+                    region_name=region_name,
+                    observed_at_utc=meta.captured_at_utc,
+                    confidence=det.confidence,
+                    roi_image=_crop_bytes(crop),
+                    feature_bytes=int(emb.nbytes),
                 )
 
             results.append(
@@ -539,6 +576,53 @@ class FindyPipeline:
             warnings=warnings,
             quality=quality.to_dict() if quality else None,
         )
+
+    def record_confirmed_observation(
+        self,
+        *,
+        track_id: int,
+        detection_id: int | None,
+        capture_id: int | None,
+        region_id: int | None,
+        region_name: str | None,
+        observed_at_utc: str | None,
+        confidence: float | None,
+        roi_image: bytes | None = None,
+        feature_bytes: int = 0,
+    ) -> dict | None:
+        """把一次“已确认身份”的观测写入位置学习样本与长期移动事件。
+
+        仅由 matched / new / 用户确认触发；ambiguous/pending 不调用。
+        任何异常只记录日志，不影响抓拍主流程。
+        """
+        if not getattr(self.cfg.memory, "record_observations", True):
+            return None
+        try:
+            self.position_memory.record_sample(
+                object_id=int(track_id),
+                detection_id=detection_id,
+                capture_id=capture_id,
+                region_id=region_id,
+                region_name=region_name,
+                observed_at_utc=observed_at_utc,
+                roi_image=roi_image,
+                feature_bytes=int(feature_bytes),
+            )
+        except Exception:
+            log.exception("写入位置学习样本失败（已忽略，不影响抓拍）")
+        try:
+            return self.memory_events.on_confirmed_observation(
+                object_id=int(track_id),
+                detection_id=detection_id,
+                capture_id=capture_id,
+                region_id=region_id,
+                region_name=region_name,
+                observed_at_utc=observed_at_utc,
+                confidence=confidence,
+            )
+        except Exception:
+            log.exception("写入长期移动事件失败（已忽略，不影响抓拍）")
+            return None
 
     def _corroborate_pending(self, track_id: int, score: float) -> int:
         """灰区自动落定（保守）：本次强匹配同一物品后，确认该物品名下同类的挂起观测。
