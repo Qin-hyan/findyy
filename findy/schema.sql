@@ -214,4 +214,18 @@ CREATE TABLE IF NOT EXISTS acceptance_events (
 );
 CREATE INDEX IF NOT EXISTS idx_acceptance_events_run ON acceptance_events(run_id, id);
 
-PRAGMA user_version = 3;
+-- 云端同步发件箱：本地观测元数据（不含图像）待上传/已上传/失败。
+CREATE TABLE IF NOT EXISTS cloud_outbox (
+  id              INTEGER PRIMARY KEY,
+  capture_id      INTEGER REFERENCES captures(id) ON DELETE CASCADE,
+  client_event_id TEXT NOT NULL UNIQUE,
+  payload_json    TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending',  -- pending | sent | failed
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  created_at_utc  TEXT NOT NULL,
+  updated_at_utc  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_outbox_status ON cloud_outbox(status, id);
+
+PRAGMA user_version = 4;
