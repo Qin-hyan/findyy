@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>存储与记忆设置 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261116-9" />
+  <link rel="stylesheet" href="/static/main.css?v=20261116-9" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
+</head>
+<body class="app-main" data-page="settings">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/search" data-nav="search">找找物品</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/timeline" data-nav="timeline">观察时间线</a>
+      </nav>
+      <div class="app-header-actions">
+        <a class="filter-pill" href="/items">返回物品库</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-page settings-page" id="settings-page">
+    <header class="page-heading wm-enter" style="--enter-delay: 0ms">
+      <div>
+        <h1>存储与记忆设置</h1>
+        <p class="muted">位置学习使用可回收的循环存储；物品档案、用户日志与日志图片永不被清理</p>
+      </div>
+    </header>
+
+    <section class="storage-card wm-enter" id="storage-card" style="--enter-delay: 80ms" aria-label="位置学习存储额度">
+      <div class="storage-head">
+        <h2>位置学习存储额度</h2>
+        <span class="source-badge" id="storage-warning" hidden>接近上限</span>
+      </div>
+      <p class="storage-usage" id="storage-usage">正在读取存储使用量…</p>
+      <div class="storage-bar" role="progressbar" aria-label="位置学习存储使用量" aria-valuemin="0" aria-valuemax="100">
+        <span id="storage-bar-fill"></span>
+      </div>
+      <dl class="storage-facts">
+        <div><dt>已使用</dt><dd id="storage-used">—</dd></div>
+        <div><dt>额度</dt><dd id="storage-max">—</dd></div>
+        <div><dt>剩余</dt><dd id="storage-left">—</dd></div>
+        <div><dt>样本数</dt><dd id="storage-samples">—</dd></div>
+      </dl>
+      <form class="storage-form" id="storage-form">
+        <label for="storage-mb">设置额度（MB）</label>
+        <input id="storage-mb" name="storage-mb" type="number" min="1" max="65536" step="1" />
+        <button type="submit" class="pending-btn is-primary">保存额度</button>
+        <button type="button" class="pending-btn" id="storage-reset">恢复默认</button>
+      </form>
+      <p class="storage-note" id="storage-note">
+        淘汰策略：FIFO（最早的位置学习样本先被淘汰）。淘汰会删除对应 ROI 副本与特征缓存，
+        并立即用剩余样本重算位置频次、时间段分布与转移统计；样本不足时不会给出确定结论。
+      </p>
+      <p class="storage-note">
+        受保护、永不清理：物品档案、最小长期状态摘要、每件物品最后一次确认出现的证据截图、
+        用户日志及日志图片、用户固定内容。
+      </p>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
+  </footer>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/app.js?v=20261116-9"></script>
+</body>
+</html>

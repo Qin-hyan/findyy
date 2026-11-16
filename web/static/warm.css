@@ -4725,3 +4725,307 @@ body.app-main .search-guidance p {
 body.app-main .search-guidance p:last-child {
   margin-bottom: 0;
 }
+
+/* ===== 首页长期记忆卡片 ===== */
+body.app-main .home-memory {
+  width: min(var(--site-max, 1500px), calc(100% - 32px));
+  margin: 18px auto 32px;
+  padding: 22px 24px;
+  border: 1px solid var(--site-line);
+  border-radius: 18px;
+  background: rgba(248, 243, 234, 0.82);
+}
+body.app-main .home-memory-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+body.app-main .home-memory-head h2 {
+  margin: 0;
+  font-size: 1.16rem;
+}
+body.app-main .home-memory-note {
+  margin: 5px 0 0;
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.82rem;
+}
+body.app-main .home-memory-list {
+  display: grid;
+  gap: 12px;
+}
+body.app-main .home-memory-card {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--site-line);
+  border-radius: 14px;
+  background: #fff;
+}
+body.app-main .home-memory-thumb,
+body.app-main .home-memory-thumb-broken {
+  width: 132px;
+  height: 104px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.06);
+}
+body.app-main .home-memory-thumb-broken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  color: var(--site-ink-soft, #4a4a44);
+}
+body.app-main .home-memory-copy h3 {
+  margin: 0 0 6px;
+  font-size: 1.02rem;
+}
+body.app-main .home-memory-copy p {
+  margin: 0 0 4px;
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.84rem;
+}
+body.app-main .home-memory-log {
+  color: #6b5a3e !important;
+  background: rgba(250, 240, 222, 0.55);
+  border-radius: 8px;
+  padding: 6px 9px;
+  margin-top: 6px !important;
+}
+body.app-main .home-memory-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+body.app-main .home-memory-actions .primary-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+body.app-main .memory-dismiss {
+  border: 1px solid var(--site-line);
+  border-radius: 999px;
+  background: #fff;
+  color: inherit;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+body.app-main .memory-dismiss:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+@media (max-width: 720px) {
+  body.app-main .home-memory-card { grid-template-columns: 1fr; }
+  body.app-main .home-memory-thumb,
+  body.app-main .home-memory-thumb-broken { width: 100%; height: 160px; }
+}
+
+/* ===== 存储与记忆设置页 ===== */
+body.app-main .settings-page {
+  max-width: 980px;
+}
+body.app-main .storage-card {
+  margin-top: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--site-line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.86);
+}
+body.app-main .storage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+body.app-main .storage-head h2 {
+  margin: 0;
+  font-size: 1.06rem;
+}
+body.app-main .storage-usage {
+  margin: 10px 0 8px;
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.88rem;
+}
+body.app-main .storage-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+body.app-main .storage-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7b8f5d, #a6a15b);
+  transition: width 0.3s ease;
+}
+body.app-main .storage-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+body.app-main .storage-facts div {
+  padding: 10px 12px;
+  border: 1px solid var(--site-line);
+  border-radius: 12px;
+  background: rgba(248, 245, 238, 0.8);
+}
+body.app-main .storage-facts dt {
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.76rem;
+}
+body.app-main .storage-facts dd {
+  margin: 4px 0 0;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+body.app-main .storage-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0 14px;
+}
+body.app-main .storage-form label {
+  font-size: 0.86rem;
+}
+body.app-main .storage-form input {
+  width: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+body.app-main .storage-note {
+  margin: 8px 0 0;
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+@media (max-width: 720px) {
+  body.app-main .storage-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ===== 物品详情：位置变化 / 用户日志 ===== */
+body.app-main .item-moves {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+body.app-main .item-move {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: rgba(248, 245, 238, 0.72);
+  font-size: 0.8rem;
+}
+body.app-main .item-move-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+body.app-main .item-move-copy span {
+  color: var(--site-ink-soft, #4a4a44);
+}
+body.app-main .item-move-long {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(250, 240, 222, 0.9);
+  color: #8a5b16;
+  font-size: 0.72rem;
+}
+body.app-main .item-logs-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+body.app-main .item-logs {
+  display: grid;
+  gap: 8px;
+}
+body.app-main .item-log {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: #fff;
+}
+body.app-main .item-log-thumb {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+body.app-main .item-log-copy p {
+  margin: 2px 0;
+  font-size: 0.84rem;
+  white-space: pre-wrap;
+}
+body.app-main .item-log-time {
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.72rem;
+}
+body.app-main .item-log-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+body.app-main .item-log-actions button {
+  padding: 3px 8px;
+  border: 1px solid var(--site-line);
+  border-radius: 999px;
+  background: #fff;
+  color: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+body.app-main .item-log-form {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+body.app-main .item-log-form textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+body.app-main .item-log-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+body.app-main .item-log-file {
+  font-size: 0.78rem;
+  color: var(--site-ink-soft, #4a4a44);
+}
+body.app-main .item-log-file input {
+  margin-left: 6px;
+  font-size: 0.76rem;
+}

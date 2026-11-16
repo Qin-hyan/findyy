@@ -15,7 +15,7 @@
   <title>Findy · 记住你的物品</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261116-8" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
 </head>
 <body class="app-main home-page" data-page="home">
   <header class="app-header">
@@ -74,6 +74,17 @@
       <div class="home-today-items" id="home-today-items"></div>
       <ul class="home-today-events" id="home-today-events"></ul>
     </section>
+
+    <section class="home-memory wm-enter" id="home-memory" style="--enter-delay: 160ms" aria-label="被重新唤起的记忆">
+      <div class="home-memory-head">
+        <div>
+          <h2>被重新唤起的记忆</h2>
+          <p class="home-memory-note">同一件物品很久以后再次移动时，Findy 会把这次变化与上次移动和旧日志放在一起</p>
+        </div>
+        <a class="home-today-link" href="/settings">存储设置 →</a>
+      </div>
+      <div class="home-memory-list" id="home-memory-list"></div>
+    </section>
   </main>
 
   <footer class="app-footer">
@@ -82,6 +93,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261116-8"></script>
+  <script src="/static/app.js?v=20261116-9"></script>
 </body>
 </html>
