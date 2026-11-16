@@ -26,7 +26,14 @@ from .imaging import (
     load_image,
     save_bytes,
 )
-from .matcher import bbox_iou, combined_score, decide_with_margin, recency_score, zone_prior
+from .matcher import (
+    bbox_iou,
+    combined_score,
+    decide_with_margin,
+    decide_with_small_object_protection,
+    recency_score,
+    zone_prior,
+)
 from .memory_events import MemoryEventTracker
 from .position_memory import PositionMemoryStore
 from .sources import CaptureMeta
@@ -375,13 +382,17 @@ class FindyPipeline:
             best_score = ranked[0][1] if ranked else 0.0
             second_score = ranked[1][1] if len(ranked) > 1 else None
             best_reason = ranked[0][2] if ranked else "没有同类历史物品"
+            area_ratio = bbox_area_ratio(det.bbox_px, width, height)
             status = (
-                decide_with_margin(
+                decide_with_small_object_protection(
                     best_score,
                     second_score,
-                    self.cfg.matching.accept_threshold,
-                    self.cfg.matching.uncertain_threshold,
-                    self.cfg.matching.match_margin,
+                    accept_threshold=self.cfg.matching.accept_threshold,
+                    uncertain_threshold=self.cfg.matching.uncertain_threshold,
+                    margin=self.cfg.matching.match_margin,
+                    area_ratio=area_ratio,
+                    small_area_ratio=self.cfg.matching.small_object_area_ratio,
+                    small_uncertain_threshold=self.cfg.matching.small_object_uncertain_threshold,
                 )
                 if ranked
                 else "new"

@@ -44,7 +44,21 @@ matched 阈值 0.82；若直接把阈值降到 0.6，会把同款不同物品（
 `POST /api/tracks/merge`（来源档案归档、观测/原型并入目标，写 track_events 审计）。
 浏览器实测：同照片登记两件物品 → 面板出现 → 确认合并 → 候选减少（48/48 PASS）。
 
-## 5. 限制 / NOT VERIFIED
+## 5. 小目标保护（2026-11-17 新增，已用真机验证）
+
+真实小物品（手表/钥匙/鼠标）的外观分数只有 0.53–0.62，低于 `uncertain=0.70` 时会被判为 new
+并新建档案。直接降低全局阈值会误合并同款大物品，因此只对**小面积目标**加保护：
+
+- 配置：`matching.small_object_area_ratio=0.02`、`small_object_uncertain_threshold=0.50`；
+- 规则：本会判为 `new`、且 bbox 面积占比 ≤2%、best_score ≥0.50 时，改判 `ambiguous`
+  （灰区挂起，`track_id=NULL`，进入待确认，不新建档案、不自动合并）；
+- 不影响 matched/ambiguous 的既有判定，也不影响大面积物品。
+
+真机第 5 次抓拍（2026-11-17 01:00 左右）：7 个检测中 **4 matched / 2 ambiguous / 1 new**
+（此前重启后同场景为 6 matched / 7 new / 1 ambiguous）；手表与耳机进入 pending，
+不再新建手表/钥匙档案；仍有一件“黑色手机”因类别外观差异新建（track 21），需用户确认合并。
+
+## 6. 限制 / NOT VERIFIED
 
 - 候选质量依赖视觉特征；没有人工 GT，无法给出误报率/漏报率。
 - 仅同类别内比较；跨类别错误（如把手表当鼠标）不在此处理。
