@@ -167,6 +167,12 @@ function localShortDate(value) {
   return `${parts.month}月${parts.day}日`;
 }
 
+function isoUtcLocalLabel(value) {
+  const date = new Date(String(value || ""));
+  if (Number.isNaN(date.getTime())) return "时间未知";
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
 function categoryFor(item) {
   if (!item) return "其他";
   if (item.class_zh) return item.class_zh;
@@ -1570,6 +1576,27 @@ async function openItemDetail(trackId, origin) {
     const latest = detections[0] || {};
     const image = latest.crop_url || latest.image_url || "";
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
+    const events = (track.events || []).slice(0, 6);
+    const identityEvents = events
+      .map((event) => {
+        const kind = EVENT_KIND_LABEL[event.kind] || event.kind;
+        const method =
+          event.detail && event.detail.method === "auto_corroborated"
+            ? " · 强证据自动确认"
+            : event.detail && event.detail.method === "user_confirm"
+              ? " · 用户确认"
+              : "";
+        const showScore =
+          event.kind !== "created" &&
+          Number.isFinite(Number(event.score)) &&
+          Number(event.score) > 0;
+        const score = showScore ? ` · 相似度 ${Number(event.score).toFixed(2)}` : "";
+        return `<li>
+          <span class="item-event-kind">${escapeHtml(kind)}</span>
+          <span class="item-event-copy">${escapeHtml(isoUtcLocalLabel(event.created_at_utc))}${escapeHtml(method + score)}</span>
+        </li>`;
+      })
+      .join("");
     const history = detections
       .slice(0, 8)
       .map((detection) => {
@@ -1604,6 +1631,8 @@ async function openItemDetail(trackId, origin) {
         </div>
         <p class="item-history-title">最近观测记录</p>
         <ul class="item-history">${history || '<li class="timeline-detail-empty">还没有观测记录</li>'}</ul>
+        <p class="item-history-title">身份变更记录</p>
+        <ul class="item-events">${identityEvents || '<li class="timeline-detail-empty">还没有身份变更记录</li>'}</ul>
       </div>`;
     const title = $("item-dialog-title");
     if (title) title.setAttribute("tabindex", "-1");

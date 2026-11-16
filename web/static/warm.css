@@ -4684,3 +4684,30 @@ body.app-main .stage-badge.stage-quality.is-bad {
   border-color: rgba(155, 60, 50, 0.45);
   background: rgba(250, 232, 228, 0.94);
 }
+
+/* ===== 物品详情 · 身份变更记录 ===== */
+body.app-main .item-events {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+body.app-main .item-events li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: rgba(250, 246, 238, 0.7);
+  font-size: 0.8rem;
+}
+body.app-main .item-event-kind {
+  color: #8a5b16;
+  flex: none;
+}
+body.app-main .item-event-copy {
+  color: var(--site-ink-soft, #4a4a44);
+  text-align: right;
+}
