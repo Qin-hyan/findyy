@@ -2,12 +2,14 @@
 
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
-- 最近更新时间：2026-11-16 12:35（Asia/Shanghai；当前非高峰窗口，13:50 前需再次暂停）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控完成，ROI/分块实验进行中**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
+- 最近更新时间：2026-11-16 12:50（Asia/Shanghai；本窗口工作到此为止，14:00 起为高峰；下次恢复见 §7.1）
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI/分块对照实验完成，精度结论待 GT**；**阶段 4 本地→云端观测桥完成（真实设备未接）**；**阶段 5 网页 P0 真实化完成（IA 重构未做）**；阶段 3 阻塞（设备未上电）
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 最近提交（新→旧）：
+  - `d42843e` feat(web): 查找页默认不再展示全库列表
+  - `66ea473` feat(eval): 真实 12 帧 ROI/2×2 分块对照实验
   - `66a5cf4` feat(web): 物品详情显示身份变更记录
-  - `c0a91e6` feat(identity): 灰区强证据自动落定（v3，实际抓拍无可见收益，如实记录）
+  - `c0a91e6` feat(identity): 灰区强证据自动落定（v3，真实协议 B 无可见收益，如实记录）
   - `1f28663` docs: 检查点/路线图更新
   - `837a462` feat(web): observe 质量徽标
   - `9e13080` feat(home): 首页“今天”真实摘要
@@ -46,7 +48,9 @@
 3. 本地→云端观测同步桥（`ec6f003`）：默认关闭、显式 consent、只传元数据、replay 不上云、发件箱重试、`/api/status.cloud`、`/api/cloud/flush`；与真实 cloud 服务端到端测试通过。
 4. 网页 P0（`ceee565`）：来源横幅、去“全部设备/最近发现/最近优先/自定义时间”假控件、物品来源徽标、observe 错误态、items 待确认确认/拒绝。
 5. 首页“今天”（`9e13080`）：`GET /api/summary/today` + 首页真实统计/最新物品/最近事件。
-6. observe 质量徽标（`837a462`）。
+6. observe 质量徽标（`837a462`）；物品详情身份变更记录（`66a5cf4`）；查找页默认不再展示全库（`d42843e`）。
+7. 身份 v3 灰区自动落定（`c0a91e6`）：实现+5 测试；真实协议 B 无自动确认（指标不变），协议 A 触发 1 次，如实记录。
+8. ROI/2×2 分块对照实验（`66ea473`）：20→44 检出、小目标 0→2、耗时 4.85s→18.2s；无 GT，不宣称召回提升。
 
 ## 3. 未完成任务（按优先级）
 
@@ -64,7 +68,7 @@
 |---|---|---|
 | 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **170 passed** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **27/27 PASS**（来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标、物品详情身份事件） |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **29/29 PASS**（来源横幅、假控件、待确认确认/拒绝、首页今天、质量徽标、物品详情身份事件、查找默认引导） |
 | 真实抓拍身份回归 | `python tools/vision_baseline.py --mode all` | 协议 B：matched 2 / ambiguous 4 / new 4；new_tracks_on_known **2**（v2 亦 2；v3 自动落定在协议 B 触发 0 次，协议 A 1 次） |
 | ROI/分块实验 | `python tools/roi_multiscale_experiment.py`（真实 12 帧，全图 vs 2×2） | 结果见 `.tmp_store/roi_experiment/roi_multiscale.json` 与路线图/报告（无 GT，accuracy NOT VERIFIED） |
 | 真实图像质量 | `python tools/image_quality_report.py --dir data/acceptance_workbench/real_20261029_122456/images` | 12 张：可用 9、不可用 3、过曝 2 |
