@@ -1893,6 +1893,64 @@ function setItemsMode(mode) {
   state.itemsSwitchTimer = window.setTimeout(finish, 165);
 }
 
+async function loadDuplicateCandidates() {
+  const panel = $("duplicate-panel");
+  const list = $("duplicate-list");
+  if (!panel || !list) return;
+  const data = await api("/api/objects/duplicates?limit=10");
+  const pairs = data && data.ok ? data.pairs || [] : [];
+  if (!pairs.length) {
+    panel.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  const levelText = { high: "高", medium: "中", low: "低" };
+  list.innerHTML = pairs
+    .map((pair) => {
+      const a = pair.a || {};
+      const b = pair.b || {};
+      const side = (item) => `<div class="duplicate-side">
+        ${item.crop_url ? `<img src="${escapeHtml(item.crop_url)}" alt="${escapeHtml(item.label || "")}" loading="lazy" />` : '<span class="tile-no-image">无图</span>'}
+        <strong>${escapeHtml(item.label || "物品")}</strong>
+        <span>${item.sightings || 0} 次观测</span>
+      </div>`;
+      return `<article class="duplicate-pair">
+        ${side(a)}
+        <div class="duplicate-mid">
+          <span class="duplicate-score">相似度 ${Number(pair.score || 0).toFixed(2)} · ${levelText[pair.level] || "低"}</span>
+          <span>颜色 ${Number(pair.color_similarity || 0).toFixed(2)} · 位置重叠 ${Number(pair.bbox_iou || 0).toFixed(2)}</span>
+        </div>
+        ${side(b)}
+        <div class="duplicate-actions">
+          <button type="button" data-merge-source="${a.track_id}" data-merge-target="${b.track_id}">把左边并入右边</button>
+          <button type="button" data-merge-source="${b.track_id}" data-merge-target="${a.track_id}">把右边并入左边</button>
+        </div>
+      </article>`;
+    })
+    .join("");
+  list.querySelectorAll("[data-merge-source]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const source = Number(button.dataset.mergeSource);
+      const target = Number(button.dataset.mergeTarget);
+      if (!window.confirm("确认是同一件物品？合并后来源档案会归档，观测会归到目标档案")) return;
+      button.disabled = true;
+      const resp = await api("/api/tracks/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_track_id: source, target_track_id: target }),
+      });
+      if (!resp || !resp.ok) {
+        button.disabled = false;
+        toast("合并失败");
+        return;
+      }
+      toast("已合并为同一件物品", true);
+      await Promise.all([loadObjects(), loadDuplicateCandidates()]);
+    });
+  });
+}
+
 function initObjectCreate() {
   const form = $("object-create-form");
   if (!form || form.dataset.bound) return;
@@ -1942,6 +2000,7 @@ function initObjectCreate() {
     toast("物品档案已保存", true);
     form.reset();
     await loadObjects();
+    await loadDuplicateCandidates();
   });
 }
 
@@ -3005,6 +3064,7 @@ async function loadPageData() {
   }
   if (PAGE === "items") {
     await loadObjects();
+    await loadDuplicateCandidates();
     const params = new URLSearchParams(location.search);
     const trackId = Number.parseInt(params.get("track") || "", 10);
     if (Number.isFinite(trackId) && trackId > 0) {
