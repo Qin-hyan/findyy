@@ -15,7 +15,7 @@
   <title>观察时间线 · Findy</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261109-3" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-3" />
 </head>
 <body class="app-main" data-page="timeline">
   <header class="app-header">
@@ -43,10 +43,7 @@
       <div>
         <h1>观察时间线</h1>
       </div>
-      <span class="filter-pill">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><circle cx="12" cy="12.5" r="3"/><path d="M8 6l1.2-2h5.6L16 6"/></svg>
-        全部设备
-      </span>
+      <span class="filter-pill" id="source-pill" title="当前采集源（由 /api/status 实时读取）">采集源读取中…</span>
     </header>
 
     <section class="timeline-board" aria-label="观察活动时间线">
@@ -63,6 +60,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261109-3"></script>
+  <script src="/static/app.js?v=20261116-3"></script>
 </body>
 </html>

@@ -28,6 +28,7 @@ const state = {
   searchQuery: "",
   itemDetailTrackId: null,
   itemDetailReturnFocus: null,
+  pendingLinks: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -101,6 +102,51 @@ function sourceName(kind) {
     webcam: "本机摄像头",
     unknown: "未知来源",
   }[kind] || "未知来源";
+}
+
+// ---------------- 数据来源横幅（防止把回放/模拟当真实设备） ----------------
+function ensureProvenanceBanner() {
+  let el = document.getElementById("provenance-banner");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "provenance-banner";
+  el.className = "provenance-banner";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  const main = document.querySelector("main");
+  if (main) main.prepend(el);
+  else document.body.prepend(el);
+  return el;
+}
+
+function renderProvenanceBanner(src, statusOk) {
+  const el = ensureProvenanceBanner();
+  if (!statusOk) {
+    el.hidden = false;
+    el.className = "provenance-banner is-bad";
+    el.innerHTML = "<strong>本地服务不可用</strong>：页面数据可能过期，抓拍与查询暂不可用";
+    return;
+  }
+  const type = src?.type || "unknown";
+  const remaining = src?.replay_remaining;
+  el.hidden = false;
+  if (type === "esp32") {
+    el.className = "provenance-banner is-real";
+    el.innerHTML =
+      "<strong>真实设备采集</strong> · ESP32-S3-EYE（来自本机服务）";
+  } else if (type === "replay") {
+    el.className = "provenance-banner is-simulated";
+    el.innerHTML =
+      `<strong>图片回放演示（DEMO_SIMULATED）</strong> · 当前数据来自回放帧，不是真实设备画面` +
+      (remaining != null ? ` · 剩余 ${remaining} 张` : "") +
+      '；真机验收请到 <a href="/workbench">端到端验收工作台</a>';
+  } else if (type === "upload") {
+    el.className = "provenance-banner is-other";
+    el.innerHTML = "<strong>用户上传图片</strong> · 非实时采集画面";
+  } else {
+    el.className = "provenance-banner is-other";
+    el.innerHTML = "<strong>未知采集来源</strong> · 请检查采集配置";
+  }
 }
 
 function splitLocalTime(value) {
@@ -263,6 +309,8 @@ async function loadStatus() {
     } else {
       setPill("pill-source", `采集源 · ${src.type || "未知"}`, "");
     }
+    renderProvenanceBanner(src, true);
+    setText("source-pill", src.type === "esp32" ? "ESP32 真机" : sourceName(src.type));
 
     setPill("pill-auto", `自动采集 · ${state.autoRunning ? "运行中" : "停止"}`, state.autoRunning ? "ok" : "");
 
@@ -285,6 +333,7 @@ async function loadStatus() {
     }
   } catch (err) {
     setPill("pill-db", "服务不可用", "bad");
+    renderProvenanceBanner(null, false);
   }
 }
 
@@ -523,9 +572,23 @@ async function showCapture(captureId) {
 }
 
 async function loadLatestCapture() {
-  const data = await api("/api/captures?limit=1");
-  if (!data.ok) {
-    showEmptyCapture();
+  let data;
+  try {
+    data = await api("/api/captures?limit=1");
+  } catch (error) {
+    data = { ok: false, error: String(error) };
+  }
+  if (!data || !data.ok) {
+    const message = "读取最近抓拍失败：本地服务不可用，页面数据可能过期";
+    state.currentCapture = null;
+    const placeholder = $("viewport-placeholder");
+    if (placeholder) {
+      placeholder.classList.remove("hidden");
+      const p = placeholder.querySelector("p");
+      if (p) p.textContent = message;
+    }
+    setText("capture-status", message);
+    setText("capture-summary", message);
     return;
   }
   const captures = data.captures || [];
@@ -1361,6 +1424,7 @@ function renderObjectGrid(objects) {
         <span class="tile-copy">
           <span class="tile-name">${escapeHtml(label)}</span>
           <span class="tile-time">${escapeHtml(when)} · ${sightings} 次观测</span>
+          <span class="tile-source">${sourceBadge(o.source_kind)}</span>
         </span>
         <span class="tile-chevron" aria-hidden="true">›</span>
       </span>`;
@@ -1588,6 +1652,7 @@ function initItems() {
     });
   }
   if (stage) state.itemsOrb = createItemsOrb(stage);
+  initPendingLinks();
   document.querySelectorAll(".items-mode-btn").forEach((button) => {
     button.addEventListener("click", () => setItemsMode(button.dataset.itemsMode));
   });
@@ -1605,6 +1670,107 @@ function initItems() {
       el.classList.remove("wm-enter");
     });
   }, 850);
+}
+
+// ---------------- 待确认关联（灰区挂起，身份 v2） ----------------
+function pendingCandidateLabel(candidate) {
+  const label = candidate?.class_zh || "已有物品";
+  return `#${candidate?.track_id ?? "?"} ${label}（相似度 ${Number(candidate?.score || 0).toFixed(2)}）`;
+}
+
+function renderPendingLinks(items) {
+  const section = $("pending-links");
+  const list = $("pending-list");
+  if (!section || !list) return;
+  setText("pending-count", `（${items.length}）`);
+  if (!items.length) {
+    section.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  section.hidden = false;
+  list.innerHTML = items
+    .map((item) => {
+      const best = (item.candidates || [])[0];
+      const candidateText = best
+        ? `可能与已有物品重复：${escapeHtml(pendingCandidateLabel(best))}`
+        : "暂无可比对的历史物品";
+      const when = escapeHtml(item.captured_at_local || "时间未知");
+      return `
+        <article class="pending-card" data-pending-id="${item.pending_link_id}">
+          <img class="pending-thumb" alt="${escapeHtml(item.class_zh || "观测")}" loading="lazy"
+               src="${escapeHtml(item.crop_url || item.image_url || "")}" data-fallback-class="pending-thumb-broken" data-fallback-text="无图" />
+          <div class="pending-copy">
+            <strong>${escapeHtml(item.class_zh || "未知物品")}</strong>
+            <span>${when} · 置信度 ${Number(item.confidence || 0).toFixed(2)} · ${escapeHtml(item.source_kind === "replay" ? "回放演示" : item.source_kind || "未知来源")}</span>
+            <span class="pending-reason">${candidateText}</span>
+          </div>
+          <div class="pending-actions">
+            <button type="button" class="pending-btn is-primary" data-pending-action="confirm"
+                    data-track-id="${best ? best.track_id : ""}">确认是同一件</button>
+            <button type="button" class="pending-btn" data-pending-action="reject">不是同一件（新建档案）</button>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
+async function loadPendingLinks() {
+  const section = $("pending-links");
+  if (!section) return;
+  let data;
+  try {
+    data = await api("/api/links/pending?limit=20");
+  } catch (error) {
+    return; // 服务不可用时由来源横幅提示，不伪装成“没有待确认”
+  }
+  if (!data || !data.ok) return;
+  state.pendingLinks = data.pending || [];
+  renderPendingLinks(state.pendingLinks);
+}
+
+async function resolvePendingLink(pendingId, action, trackId) {
+  const path =
+    action === "confirm"
+      ? `/api/links/${pendingId}/confirm`
+      : `/api/links/${pendingId}/reject`;
+  const body = action === "confirm" ? { track_id: trackId || null } : { create_new: true };
+  const data = await api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!data || !data.ok) {
+    toast(`处理失败：${data?.detail || data?.error || "未知错误"}`);
+    return;
+  }
+  toast(action === "confirm" ? "已确认是同一件，观测已归入该物品" : "已按新物品建立档案", true);
+  await Promise.all([loadObjects(), loadStatus()]);
+}
+
+function initPendingLinks() {
+  const list = $("pending-list");
+  if (!list || list.dataset.bound) return;
+  list.dataset.bound = "1";
+  list.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-pending-action]");
+    if (!btn) return;
+    const card = btn.closest("[data-pending-id]");
+    if (!card) return;
+    const pendingId = Number.parseInt(card.dataset.pendingId, 10);
+    if (!Number.isFinite(pendingId)) return;
+    btn.disabled = true;
+    try {
+      await resolvePendingLink(
+        pendingId,
+        btn.dataset.pendingAction,
+        Number.parseInt(btn.dataset.trackId || "", 10)
+      );
+      await loadPendingLinks();
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 async function loadObjects() {
@@ -1642,6 +1808,7 @@ async function loadObjects() {
   renderOrb(objects);
   renderObjectGrid(objects);
   requestAnimationFrame(() => requestAnimationFrame(animateGridRows));
+  await loadPendingLinks();
 }
 
 // ---------------- 首页 ----------------

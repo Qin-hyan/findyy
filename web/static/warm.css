@@ -4398,3 +4398,144 @@ body.app-main .timeline-event.is-entering {
     transition: none !important;
   }
 }
+/* ===== 数据来源横幅 + 物品卡来源徽标（2026-11-16） ===== */
+body.app-main .provenance-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: min(var(--site-max, 1500px), calc(100% - 32px));
+  margin: 18px auto 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--site-line);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+body.app-main .provenance-banner strong { color: var(--site-ink, #1f1f1c); }
+body.app-main .provenance-banner a { color: inherit; text-decoration: underline; }
+body.app-main .provenance-banner.is-real {
+  border-color: rgba(79, 98, 57, 0.28);
+  background: rgba(233, 240, 226, 0.8);
+}
+body.app-main .provenance-banner.is-simulated {
+  border-color: rgba(166, 116, 44, 0.3);
+  background: rgba(250, 240, 222, 0.85);
+}
+body.app-main .provenance-banner.is-bad {
+  border-color: rgba(155, 60, 50, 0.35);
+  background: rgba(250, 232, 228, 0.85);
+}
+body.app-main .tile-source {
+  display: inline-flex;
+  margin-top: 4px;
+}
+body.app-main .tile-source .source-badge {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+}
+@media (max-width: 640px) {
+  body.app-main .provenance-banner {
+    width: calc(100% - 24px);
+    margin-top: 12px;
+    font-size: 0.8rem;
+  }
+}
+
+/* ===== 待确认关联（身份 v2 灰区挂起） ===== */
+body.app-main .pending-links {
+  width: min(var(--site-max, 1500px), calc(100% - 32px));
+  margin: 18px auto 0;
+  padding: 18px 20px;
+  border: 1px solid rgba(166, 116, 44, 0.32);
+  border-radius: 16px;
+  background: rgba(250, 240, 222, 0.72);
+}
+body.app-main .pending-head h2 {
+  margin: 0 0 4px;
+  font-size: 1.02rem;
+}
+body.app-main .pending-note {
+  margin: 0 0 12px;
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.84rem;
+}
+body.app-main .pending-list {
+  display: grid;
+  gap: 10px;
+}
+body.app-main .pending-card {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--site-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.86);
+}
+body.app-main .pending-thumb {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.06);
+}
+body.app-main .pending-thumb-broken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.72rem;
+}
+body.app-main .pending-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+body.app-main .pending-copy span {
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.82rem;
+}
+body.app-main .pending-reason {
+  color: #8a5b16 !important;
+}
+body.app-main .pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+body.app-main .pending-btn {
+  padding: 8px 12px;
+  border: 1px solid var(--site-line);
+  border-radius: 999px;
+  background: #fff;
+  color: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+body.app-main .pending-btn.is-primary {
+  border-color: rgba(79, 98, 57, 0.4);
+  background: #eef4e6;
+}
+body.app-main .pending-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+@media (max-width: 760px) {
+  body.app-main .pending-card {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-areas: "thumb copy" "actions actions";
+  }
+  body.app-main .pending-thumb { width: 56px; height: 56px; grid-area: thumb; }
+  body.app-main .pending-copy { grid-area: copy; }
+  body.app-main .pending-actions { grid-area: actions; justify-content: flex-start; }
+}

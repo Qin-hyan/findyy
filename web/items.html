@@ -15,7 +15,7 @@
   <title>我的物品 · Findy</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261109-3" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-3" />
 </head>
 <body class="app-main" data-page="items">
   <header class="app-header">
@@ -55,6 +55,16 @@
       </div>
     </header>
 
+    <section class="pending-links" id="pending-links" hidden aria-label="待确认关联">
+      <div class="pending-head">
+        <div>
+          <h2>待确认关联 <span id="pending-count">（—）</span></h2>
+          <p class="pending-note">这些观测看起来像已有物品，但相似度处于灰区；先不新建物品档案，等你确认</p>
+        </div>
+      </div>
+      <div class="pending-list" id="pending-list"></div>
+    </section>
+
     <section class="orb-view wm-enter" id="orb-view" style="--enter-delay: 80ms" aria-label="物品球体">
       <div class="orb-stage" id="orb-stage" role="group" aria-roledescription="可拖动物品球" tabindex="0"
            aria-label="可拖动物品图片球" aria-describedby="orb-hint">
@@ -73,7 +83,7 @@
         <div class="items-toolbar-copy">
           <h2>全部物品 <span id="grid-count">（—）</span></h2>
         </div>
-        <span class="sort-pill">最近发现 <span aria-hidden="true">⌄</span></span>
+        <span class="sort-pill" title="物品按最近一次观测时间排序">按最近观测排序</span>
       </div>
       <div class="object-grid" id="objects">
         <p class="empty-note">正在读取本地物品库…</p>
@@ -97,6 +107,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261109-3"></script>
+  <script src="/static/app.js?v=20261116-3"></script>
 </body>
 </html>
