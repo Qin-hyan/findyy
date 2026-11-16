@@ -1011,15 +1011,27 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
                     known["new_tracks_on_known"] += 1
                 rec2 = instance_query.setdefault(
                     inst,
-                    {"instance": inst, "detections": 0, "tracks": set(), "status": {}},
+                    {
+                        "instance": inst,
+                        "detections": 0,
+                        "tracks": set(),
+                        "pending": 0,
+                        "status": {},
+                    },
                 )
                 rec2["detections"] += 1
-                rec2["tracks"].add(tid)
+                if tid is not None:
+                    rec2["tracks"].add(tid)
+                else:
+                    rec2["pending"] += 1
                 rec2["status"][st] = rec2["status"].get(st, 0) + 1
             elif inst:
                 unknown["detections"] += 1
                 unknown[st] = unknown.get(st, 0) + 1
-                unknown["tracks"].add(tid)
+                if tid is not None:
+                    unknown["tracks"].add(tid)
+                else:
+                    unknown["pending"] = unknown.get("pending", 0) + 1
 
     all_instance_query = {}
     for inst, rec in sorted(instance_query.items()):
@@ -1030,6 +1042,7 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
             "gallery_tracks": sorted(gallery_t),
             "query_tracks": sorted(rec["tracks"]),
             "query_new_tracks": sorted(t for t in rec["tracks"] if t not in gallery_t),
+            "query_pending": rec.get("pending", 0),
             "all_tracks": sorted(all_tracks),
             "track_fragmentation": len(all_tracks),
             "query_detections": rec["detections"],
