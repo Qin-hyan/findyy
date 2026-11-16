@@ -3,7 +3,7 @@
 - 日期：2026-11-17
 - 定位：Android 是统一采集架构中的另一种图像来源，不另建识别/身份系统。
 - 代码：`web/mobile.html`（手机前台采集页）、`findy/api.py`（`/api/observe` 接受 `source_type`/`device_id`、`/mobile` 页面）、`findy/schema.sql`/`findy/db.py`（`captures.device_id`）、`findy/pipeline.py`（统一处理链路）。
-- 测试：`tests/test_android_capture.py`（2 项）；手机页面浏览器验收 **14/14 PASS**（Android 412×915 模拟，非真实手机）。截图：`docs/evidence/android/mobile_capture_emulated.png`（模拟数据，标 DEMO_SIMULATED）。
+- 测试：`tests/test_android_capture.py`（3 项）；手机页面浏览器验收 **16/16 PASS**（Android 412×915 模拟，非真实手机）。截图：`docs/evidence/android/mobile_capture_emulated.png`（模拟数据，标 DEMO_SIMULATED）。
 
 ## 1. P0 设备核实结果（诚实）
 
@@ -62,7 +62,7 @@
 | 不影响手机日常使用 | 设计上满足（浏览器、无安装） | 仍需真实手机确认 |
 | 后台采集 | **NOT VERIFIED / 未实现** | Android 限制，不伪造 |
 
-手机页面浏览器验收：页面加载、设备 ID、压缩预览、上传成功、来源 android、暂停、后端字段/尺寸、网页来源徽标等 14/14。
+手机页面浏览器验收：页面加载、设备 ID、压缩预览、上传成功、来源 android、暂停/恢复、后端字段/尺寸、网页来源徽标等 16/16。
 
 ## 5. 与 ESP32 对照（未完成，不得提前下结论）
 
