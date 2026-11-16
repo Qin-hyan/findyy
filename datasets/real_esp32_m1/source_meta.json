@@ -1,0 +1,55 @@
+{
+  "dataset_id": "real_esp32_m1",
+  "dataset_version": "v0.1.0",
+  "defaults": {
+    "conditions": {
+      "distance": "unknown",
+      "lighting": "unknown",
+      "occlusion": "unknown"
+    },
+    "license_status": "local_only",
+    "session_id": "esp32m1_20261029_122456",
+    "source": "esp32"
+  },
+  "images": {
+    "2026/10/29/20261029T042541Z_e5a16551.jpg": {
+      "captured_at": "2026-10-29T04:25:41Z"
+    },
+    "2026/10/29/20261029T050838Z_52d46b68.jpg": {
+      "captured_at": "2026-10-29T05:08:38Z"
+    },
+    "2026/10/29/20261029T052320Z_c5796f32.jpg": {
+      "captured_at": "2026-10-29T05:23:20Z"
+    },
+    "2026/10/29/20261029T052427Z_ca934bd4.jpg": {
+      "captured_at": "2026-10-29T05:24:27Z"
+    },
+    "2026/10/29/20261029T052442Z_40427e9e.jpg": {
+      "captured_at": "2026-10-29T05:24:42Z"
+    },
+    "2026/10/29/20261029T054721Z_e71d9acc.jpg": {
+      "captured_at": "2026-10-29T05:47:21Z"
+    },
+    "2026/10/29/20261029T054735Z_3a54f51b.jpg": {
+      "captured_at": "2026-10-29T05:47:35Z"
+    },
+    "2026/10/29/20261029T054746Z_d50f2c32.jpg": {
+      "captured_at": "2026-10-29T05:47:46Z"
+    },
+    "2026/10/29/20261029T055352Z_9018d44b.jpg": {
+      "captured_at": "2026-10-29T05:53:52Z"
+    },
+    "2026/10/29/20261029T055954Z_39c1ba5c.jpg": {
+      "captured_at": "2026-10-29T05:59:54Z"
+    },
+    "2026/10/29/20261029T060034Z_2b023c7f.jpg": {
+      "captured_at": "2026-10-29T06:00:34Z"
+    },
+    "2026/10/29/20261029T172030Z_93f8fe2f.jpg": {
+      "captured_at": "2026-10-29T17:20:30Z"
+    }
+  },
+  "privacy_note": "原始图像仅保存在 data/datasets/（.gitignore 忽略），不提交 git；本文件只含文本元数据，不含图像内容或绝对路径。",
+  "schema_version": "1.0",
+  "source_description": "Findy ESP32-S3-EYE M1 真机抓拍（800x600 OV2640），同一桌面、同一 session 不同时刻，共 12 张。图像由验收工作台的 captures 目录复制而来，逐字节保留。"
+}
