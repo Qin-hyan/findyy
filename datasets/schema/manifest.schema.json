@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://findy.local/schema/manifest.schema.json",
+  "title": "Findy dataset manifest record (manifest.jsonl, one JSON object per line)",
+  "description": "数据集清单记录。只允许相对 dataset 的路径；禁止绝对路径与图像内容。sha256 用于锁定原始图像不可变。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image_id",
+    "rel_path",
+    "sha256",
+    "bytes",
+    "width",
+    "height",
+    "captured_at",
+    "captured_at_source",
+    "source",
+    "session_id",
+    "license_status",
+    "conditions",
+    "burst_id",
+    "split",
+    "labeled",
+    "label_file",
+    "label_sha256",
+    "label_version",
+    "annotator",
+    "verified",
+    "instance_count",
+    "class_counts"
+  ],
+  "properties": {
+    "image_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "稳定图像 ID，默认取文件名 stem；标注文件名为 <image_id>.json"
+    },
+    "rel_path": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*\\.\\.)(?!.*[A-Za-z]:).+",
+      "description": "相对原始图像根目录（data/datasets/<id>/raw）的 POSIX 路径"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "原始图像字节的 sha256；用于不可变校验与 --check 漂移检测"
+    },
+    "bytes": { "type": "integer", "minimum": 1 },
+    "width": { "type": "integer", "minimum": 1 },
+    "height": { "type": "integer", "minimum": 1 },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "采集时间（UTC ISO8601，秒精度）；来自文件名或文件 mtime"
+    },
+    "captured_at_source": {
+      "type": "string",
+      "enum": ["filename", "file_mtime", "unknown"],
+      "description": "采集时间的来源；file_mtime 只表示文件时间，不保证等于设备采集时间"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["esp32", "replay", "upload", "unknown"]
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "采集 session（一次上电/一次连续抓拍），burst 只在 session 内聚合"
+    },
+    "license_status": {
+      "type": "string",
+      "enum": ["local_only", "user_approved"],
+      "description": "local_only：仅本地使用，不提交/不上传；user_approved：已获用户授权"
+    },
+    "conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lighting", "occlusion", "distance"],
+      "properties": {
+        "lighting": { "enum": ["bright", "normal", "dim", "backlit", "unknown"] },
+        "occlusion": { "enum": ["none", "partial", "heavy", "unknown"] },
+        "distance": { "enum": ["near", "mid", "far", "unknown"] }
+      },
+      "description": "现场条件；unknown 表示未记录，禁止为了好看伪造为 normal/bright"
+    },
+    "burst_id": {
+      "type": "string",
+      "pattern": "^b_[0-9a-f]{10}$",
+      "description": "同一 session 内相邻抓拍间隔 <=90s 聚为一个 burst；split 以 burst 为最小不可拆分单元"
+    },
+    "split": { "type": "string", "enum": ["train", "val", "test"] },
+    "labeled": { "type": "boolean" },
+    "label_file": {
+      "type": ["string", "null"],
+      "pattern": "^labels/[A-Za-z0-9][A-Za-z0-9._-]*\\.json$"
+    },
+    "label_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "label_version": { "type": ["integer", "null"], "minimum": 1 },
+    "annotator": {
+      "type": ["string", "null"],
+      "description": "human / ai_assisted / 具名标注者；null 表示未标注"
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "是否人工复核。verified=false 的标注只能作为初标，不能当作已确认 ground truth"
+    },
+    "instance_count": { "type": "integer", "minimum": 0 },
+    "class_counts": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    }
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://findy.local/schema/label.schema.json",
+  "title": "Findy dataset label (labels/<image_id>.json)",
+  "description": "单张图像标注。class_zh 是类别，instance_id 是物理实例，identity_id 是跨时段稳定身份。禁止写入图像内容或绝对路径。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "image_id",
+    "image_sha256",
+    "width",
+    "height",
+    "captured_at",
+    "label_version",
+    "annotator",
+    "verified",
+    "conditions",
+    "instances",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "image_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "image_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "必须与原始图像 sha256 一致；不一致说明标注过期或图像被替换，校验会失败"
+    },
+    "width": { "type": "integer", "minimum": 1 },
+    "height": { "type": "integer", "minimum": 1 },
+    "captured_at": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "label_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "每次保存递增；初始 AI 辅助初标为 1"
+    },
+    "annotator": {
+      "type": "string",
+      "minLength": 1,
+      "description": "human / ai_assisted / 具名标注者"
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "人工复核通过才为 true；AI 辅助初标必须为 false"
+    },
+    "conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lighting", "occlusion", "distance"],
+      "properties": {
+        "lighting": { "enum": ["bright", "normal", "dim", "backlit", "unknown"] },
+        "occlusion": { "enum": ["none", "partial", "heavy", "unknown"] },
+        "distance": { "enum": ["near", "mid", "far", "unknown"] }
+      }
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class_zh",
+          "class_en",
+          "instance_id",
+          "identity_id",
+          "bbox_px",
+          "occlusion",
+          "truncated",
+          "source"
+        ],
+        "properties": {
+          "class_zh": {
+            "type": "string",
+            "minLength": 1,
+            "description": "必须存在于 config/objects.yaml 且不是 context_only 类别"
+          },
+          "class_en": { "type": "string", "minLength": 1 },
+          "instance_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$",
+            "description": "物理实例，例如 keyboard_desk_01；同一图像内唯一"
+          },
+          "identity_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$",
+            "description": "跨时段稳定身份，例如 identity_track_02；temporal re-ID 划分依据"
+          },
+          "bbox_px": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" },
+            "description": "[x1,y1,x2,y2] 像素坐标，必须满足 0<=x1<x2<=width、0<=y1<y2<=height（geometry 约束由工具校验）"
+          },
+          "occlusion": { "enum": ["none", "partial", "heavy", "unknown"] },
+          "truncated": { "type": "boolean" },
+          "score": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "AI 初标的模型分数；人工标注为 null"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["human", "owlv2", "ai_assisted", "other"]
+          }
+        }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "annotator": "ai_assisted",
+  "captured_at": "2026-10-29T17:20:30Z",
+  "conditions": {
+    "distance": "unknown",
+    "lighting": "unknown",
+    "occlusion": "unknown"
+  },
+  "height": 600,
+  "image_id": "20261029T172030Z_93f8fe2f",
+  "image_sha256": "93f8fe2f075b1758f24e7cb82131b3b63e83d39ec780472e0cc299d3ecd1dc1c",
+  "instances": [
+    {
+      "bbox_px": [
+        305.77,
+        168.53,
+        712.63,
+        510.92
+      ],
+      "class_en": "laptop",
+      "class_zh": "笔记本电脑",
+      "identity_id": "identity_track_11",
+      "instance_id": "laptop_track_11",
+      "occlusion": "unknown",
+      "score": 0.318254,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        0.0,
+        106.82,
+        432.44,
+        416.96
+      ],
+      "class_en": "keyboard",
+      "class_zh": "键盘",
+      "identity_id": "identity_track_02",
+      "instance_id": "keyboard_track_02",
+      "occlusion": "unknown",
+      "score": 0.783596,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        426.99,
+        316.83,
+        519.32,
+        452.04
+      ],
+      "class_en": "computer mouse",
+      "class_zh": "鼠标",
+      "identity_id": "identity_track_12",
+      "instance_id": "computer_mouse_track_12",
+      "occlusion": "unknown",
+      "score": 0.553396,
+      "source": "owlv2",
+      "truncated": false
+    }
+  ],
+  "label_version": 1,
+  "notes": "AI 辅助初标：由 Findy 验收数据库中的 OWLv2 检测结果（capture_id=10）导出，bbox 已裁剪到图像边界；待人工复核，尚未人工复核前禁止当作已验证 ground truth 使用。",
+  "schema_version": "1.0",
+  "verified": false,
+  "width": 800
+}
