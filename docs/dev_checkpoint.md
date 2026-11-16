@@ -3,8 +3,9 @@
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
 - 最近更新时间：2026-11-17 00:45（Asia/Shanghai；当前非高峰，08:00 前可继续；08:00–12:00 不工作）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 阻塞（设备未上电）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 P0 + 首页长期记忆 + 物品日志 + 存储设置**；**新增：位置学习 FIFO 存储（阶段 B）+ 长期移动事件（C）+ 国内 VLM Adapter（D，真实调用 NOT VERIFIED）**
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 真机在线（短时）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 + 长期记忆 + 物品日志 + 存储设置 + 用户建档 + 备份**；**阶段 6 真机短链路已跑通（3 抓拍/26 检测/网页展示），长稳/断网/云端未验证**
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
+- 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
   - `8f930f3` feat(backup): 本地备份/恢复 + 设置页按钮
   - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
@@ -74,6 +75,7 @@
 |---|---|---|
 | 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **233 passed**（新增本地备份 5 项） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
+| 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640，3 次抓拍 | **PASS（短时）**：26 检测 / 12 matched / 13 new / 1 pending；网页显示“真机”；长稳/断网/云端 NOT VERIFIED（见 `docs/audit/real_device_20261117.md`） |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **42/42 PASS**（长期记忆/日志 CRUD/存储设置/用户登记物品/本地备份） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
@@ -156,13 +158,11 @@ git log --oneline -12
 - 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
 
 ### 未完成 / 下一步（按优先级）
-1. **真实 VLM Benchmark 阻塞**：需用户提供 API Key、充值并明确授权第三方图像上传；无 Key 前不产生真实延迟/费用/质量数字，不做虚假排名。需补齐多图 pair 任务（同一物品判定、两次观察位置变化）后再做 9 项统一 Benchmark。
-2. **真实 ESP32 真机**：阶段 3/4/6 真机长稳、断线恢复、设备上云仍未验证（设备未上电）。
-3. **人工 GT**：0 张 verified；检测/身份/长期事件精度只能 NOT VERIFIED。
-4. 身份 v3 之后：session/生命周期、track_switches、按类别 margin 校准。
-5. 网页 IA 重构（四页去重/日志页/设置并入主导航）。
-6. 用户日志云端同步（遵守独立授权；图片默认不上云）。
-7. FIFO 真实长期运行观察（真机 + 大样本）与备份演练。
+1. **真实 ESP32 长稳/断网/重启/云端**：真机已在线，下一步做 30–60 分钟长稳、Wi‑Fi 重连、重启后 seq/身份连续性；再开 cloud.enabled 做真机→云端→网页链路。
+2. **同一物品重复建档缺陷**：3 帧产生 13 个档案（手表/鼠标/钥匙重复），需基于真机图像调匹配阈值/会话/区域先验；不能再靠回放调参。
+3. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字，不做虚假排名。
+4. **人工 GT**：0 张 verified；检测/身份精度只能 NOT VERIFIED。
+5. 网页 IA 重构、档案编辑/归档（API/UI 已实现，待补浏览器验收）、日志云同步。
 
 ### 本轮验证命令
 ```powershell

@@ -103,6 +103,12 @@ class MemoryStorageRequest(BaseModel):
     max_storage_bytes: int
 
 
+class ObjectUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    class_zh: str | None = None
+
+
 class LogUpdateRequest(BaseModel):
     title: str | None = None
     body: str | None = None
@@ -520,6 +526,76 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "user_created": True,
             },
         }
+
+    @app.patch("/api/objects/{object_id}")
+    def update_object(object_id: int, req: ObjectUpdateRequest):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        sets: list[str] = []
+        params: list[object] = []
+        changes: dict[str, object] = {}
+        if req.name is not None:
+            name = req.name.strip()
+            if not name or len(name) > 60:
+                raise HTTPException(status_code=400, detail="名称不能为空且最多 60 字")
+            sets.append("label=?")
+            params.append(name)
+            changes["name"] = name
+        if req.description is not None:
+            description = req.description.strip()
+            if len(description) > 1000:
+                raise HTTPException(status_code=400, detail="描述最多 1000 字")
+            sets.append("description=?")
+            params.append(description or None)
+            changes["description"] = description or None
+        if req.class_zh is not None:
+            class_id = pipeline.class_ids.get(req.class_zh.strip())
+            if class_id is None:
+                raise HTTPException(status_code=400, detail="不支持的类别")
+            sets.append("class_id=?")
+            params.append(class_id)
+            changes["class_zh"] = req.class_zh.strip()
+        if not sets:
+            return {"ok": True, "object": {"track_id": object_id}}
+        params.append(int(object_id))
+        with db.connect() as conn:
+            conn.execute(f"UPDATE tracks SET {','.join(sets)} WHERE id=?", params)
+        db.add_track_event("edited", track_id=object_id, detail={"fields": list(changes)})
+        track = db.get_track(object_id) or {}
+        return {
+            "ok": True,
+            "object": {
+                "track_id": object_id,
+                "label": track.get("label"),
+                "description": track.get("description"),
+                "class_zh": track.get("name_zh"),
+                "cover_url": _cover_url(track),
+                "status": track.get("status"),
+            },
+        }
+
+    @app.delete("/api/objects/{object_id}")
+    def archive_object(object_id: int):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        if track.get("status") != "archived":
+            with db.connect() as conn:
+                conn.execute("UPDATE tracks SET status='archived' WHERE id=?", (int(object_id),))
+            db.add_track_event("archived", track_id=object_id, detail={"from": track.get("status")})
+        return {"ok": True, "object_id": object_id, "status": "archived"}
+
+    @app.post("/api/objects/{object_id}/restore")
+    def restore_object(object_id: int):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        if track.get("status") != "active":
+            with db.connect() as conn:
+                conn.execute("UPDATE tracks SET status='active' WHERE id=?", (int(object_id),))
+            db.add_track_event("restored", track_id=object_id, detail={"from": track.get("status")})
+        return {"ok": True, "object_id": object_id, "status": "active"}
 
     @app.get("/api/objects/{object_id}/cover")
     def object_cover(object_id: int):

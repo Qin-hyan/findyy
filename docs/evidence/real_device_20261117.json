@@ -1,0 +1,382 @@
+{
+  "verified_at_local": "2026-11-17 00:38",
+  "device": {
+    "model": "ESP32-S3-EYE v2.2 + OV2640",
+    "firmware": "findy-m1-camera (build Oct 26 2026 10:51:38)",
+    "ip_redacted": "<device-ip>",
+    "mac_redacted": "E0:72:A1:AF:**:**"
+  },
+  "totals": {
+    "captures": 3,
+    "detections": 26,
+    "tracks": 13,
+    "matched": 12,
+    "new": 13,
+    "ambiguous": 1,
+    "pending": 1
+  },
+  "captures": [
+    {
+      "id": 1,
+      "source_kind": "esp32",
+      "captured_at_local": "2026-11-17 00:36:21",
+      "time_synced": true,
+      "quality": {
+        "width": 800,
+        "height": 600,
+        "brightness": 86.86,
+        "overexposure_ratio": 0.1041,
+        "underexposure_ratio": 0.0238,
+        "laplacian_var": 832.93,
+        "saturation": 59.99,
+        "flags": [
+          "overexposed"
+        ],
+        "usable": true
+      }
+    },
+    {
+      "id": 2,
+      "source_kind": "esp32",
+      "captured_at_local": "2026-11-17 00:37:06",
+      "time_synced": true,
+      "quality": {
+        "width": 800,
+        "height": 600,
+        "brightness": 91.87,
+        "overexposure_ratio": 0.104,
+        "underexposure_ratio": 0.005,
+        "laplacian_var": 851.53,
+        "saturation": 67.64,
+        "flags": [
+          "overexposed"
+        ],
+        "usable": true
+      }
+    },
+    {
+      "id": 3,
+      "source_kind": "esp32",
+      "captured_at_local": "2026-11-17 00:37:54",
+      "time_synced": true,
+      "quality": {
+        "width": 800,
+        "height": 600,
+        "brightness": 85.48,
+        "overexposure_ratio": 0.1033,
+        "underexposure_ratio": 0.0488,
+        "laplacian_var": 815.93,
+        "saturation": 64.94,
+        "flags": [
+          "overexposed"
+        ],
+        "usable": true
+      }
+    }
+  ],
+  "detections": [
+    {
+      "id": 1,
+      "capture_id": 1,
+      "label": "棕色手机",
+      "class_zh": "手机",
+      "confidence": 0.5059,
+      "region": "桌面左侧",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 1
+    },
+    {
+      "id": 2,
+      "capture_id": 1,
+      "label": "红色手表",
+      "class_zh": "手表",
+      "confidence": 0.3642,
+      "region": "桌面右侧",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 2
+    },
+    {
+      "id": 3,
+      "capture_id": 1,
+      "label": "天蓝笔记本电脑",
+      "class_zh": "笔记本电脑",
+      "confidence": 0.5612,
+      "region": "桌面左侧",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 3
+    },
+    {
+      "id": 4,
+      "capture_id": 1,
+      "label": "棕色耳机",
+      "class_zh": "耳机",
+      "confidence": 0.3817,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 4
+    },
+    {
+      "id": 5,
+      "capture_id": 1,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.5275,
+      "region": "桌面左侧",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 5
+    },
+    {
+      "id": 6,
+      "capture_id": 1,
+      "label": "橙色键盘",
+      "class_zh": "键盘",
+      "confidence": 0.5047,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 6
+    },
+    {
+      "id": 7,
+      "capture_id": 1,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.4044,
+      "region": "桌面左侧",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 7
+    },
+    {
+      "id": 8,
+      "capture_id": 1,
+      "label": "红色鼠标",
+      "class_zh": "鼠标",
+      "confidence": 0.5807,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 8
+    },
+    {
+      "id": 9,
+      "capture_id": 2,
+      "label": "棕色手机",
+      "class_zh": "手机",
+      "confidence": 0.503,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 1
+    },
+    {
+      "id": 10,
+      "capture_id": 2,
+      "label": "红色手表",
+      "class_zh": "手表",
+      "confidence": 0.377,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.5328,
+      "track_id": 9
+    },
+    {
+      "id": 11,
+      "capture_id": 2,
+      "label": "天蓝笔记本电脑",
+      "class_zh": "笔记本电脑",
+      "confidence": 0.5531,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 3
+    },
+    {
+      "id": 12,
+      "capture_id": 2,
+      "label": "天蓝钥匙",
+      "class_zh": "钥匙",
+      "confidence": 0.2057,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 10
+    },
+    {
+      "id": 13,
+      "capture_id": 2,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.5192,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 5
+    },
+    {
+      "id": 14,
+      "capture_id": 2,
+      "label": "橙色键盘",
+      "class_zh": "键盘",
+      "confidence": 0.4313,
+      "region": "桌面中央",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 6
+    },
+    {
+      "id": 15,
+      "capture_id": 2,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.3968,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 0.9217,
+      "track_id": 7
+    },
+    {
+      "id": 16,
+      "capture_id": 2,
+      "label": "天蓝鼠标",
+      "class_zh": "鼠标",
+      "confidence": 0.6763,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.5905,
+      "track_id": 11
+    },
+    {
+      "id": 17,
+      "capture_id": 3,
+      "label": "天蓝手机",
+      "class_zh": "手机",
+      "confidence": 0.6515,
+      "region": "桌面右侧",
+      "link_status": "new",
+      "link_score": 0.315,
+      "track_id": 12
+    },
+    {
+      "id": 18,
+      "capture_id": 3,
+      "label": null,
+      "class_zh": "手表",
+      "confidence": 0.499,
+      "region": "桌面右侧",
+      "link_status": "ambiguous",
+      "link_score": 0.7398,
+      "track_id": null
+    },
+    {
+      "id": 19,
+      "capture_id": 3,
+      "label": "天蓝笔记本电脑",
+      "class_zh": "笔记本电脑",
+      "confidence": 0.5328,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 3
+    },
+    {
+      "id": 20,
+      "capture_id": 3,
+      "label": "棕色耳机",
+      "class_zh": "耳机",
+      "confidence": 0.4269,
+      "region": "桌面中央",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 4
+    },
+    {
+      "id": 21,
+      "capture_id": 3,
+      "label": "天蓝背包",
+      "class_zh": "背包",
+      "confidence": 0.3004,
+      "region": "桌面中央",
+      "link_status": "new",
+      "link_score": 0.0,
+      "track_id": 13
+    },
+    {
+      "id": 22,
+      "capture_id": 3,
+      "label": "天蓝钥匙",
+      "class_zh": "钥匙",
+      "confidence": 0.2017,
+      "region": "桌面中央",
+      "link_status": "matched",
+      "link_score": 0.9221,
+      "track_id": 10
+    },
+    {
+      "id": 23,
+      "capture_id": 3,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.5159,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 5
+    },
+    {
+      "id": 24,
+      "capture_id": 3,
+      "label": "橙色键盘",
+      "class_zh": "键盘",
+      "confidence": 0.4427,
+      "region": "桌面中央",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 6
+    },
+    {
+      "id": 25,
+      "capture_id": 3,
+      "label": "天蓝键盘",
+      "class_zh": "键盘",
+      "confidence": 0.3806,
+      "region": "桌面左侧",
+      "link_status": "matched",
+      "link_score": 0.9841,
+      "track_id": 7
+    },
+    {
+      "id": 26,
+      "capture_id": 3,
+      "label": "天蓝鼠标",
+      "class_zh": "鼠标",
+      "confidence": 0.6912,
+      "region": "桌面中央",
+      "link_status": "matched",
+      "link_score": 1.0,
+      "track_id": 11
+    }
+  ],
+  "pending_links": [
+    {
+      "detection_id": 18,
+      "best_track_id": 2,
+      "best_score": 0.7398,
+      "second_score": 0.5362,
+      "margin": 0.2036,
+      "reason": "外观 0.67 / 颜色 0.80 / 空间 0.00 / 区域 同区 / 时间 1.00",
+      "status": "pending"
+    }
+  ],
+  "notes": [
+    "3 real captures from ESP32-S3-EYE via HTTP; no replay/upload used",
+    "12 matched / 13 new / 1 ambiguous across 3 captures; duplicate tracks remain for small/moved objects",
+    "quality: latest capture flagged overexposed ~10.3% but usable",
+    "raw images and browser screenshots are local-only (private desk scene), not committed"
+  ]
+}
