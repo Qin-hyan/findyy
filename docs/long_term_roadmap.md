@@ -72,7 +72,7 @@
 - [x] T2-2 身份 v2 回归复测（`6436e1d`：new_tracks_on_known 4→2、matched 5→2、笔记本 4→2 track；不宣称精度改善）
 - [x] T2-3 抓拍质量门控（`4b87f9f`：评估/跳过不可用帧/DB+API+UI，7 测试；真实 12 张验证）
 - [~] T2-4 质量门控网页展示（`837a462`：observe 质量徽标；浏览器 25/25 已含）
-- [ ] T2-5 ROI/分块/多尺度/超分对照实验（下一步问题 A 主线）
+- [~] T2-5 ROI/分块/多尺度/超分对照实验（`docs/audit/roi_multiscale_experiment.md`：2×2 分块 20→44 检出但 3.75× 耗时、含重复视图；无 GT 不宣称召回提升）
 - [ ] T2-6 灰区自动落定 / session 生命周期 / track_switches
 - [ ] T2-7 验收判据升级（D6：需要人工 GT）
 
