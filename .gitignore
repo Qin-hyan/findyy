@@ -27,3 +27,22 @@ config/findy.local.yaml
 
 # 用户从工作台下载的验收导出（可能含真实设备/隐私信息，不提交）
 findy-acceptance-run-*.json
+
+# 用户调研资料（明确不推送远程 GitHub；本地文件必须保留，仅从 Git 索引移除）
+/Findyy_一页纸结论_2026-10.docx
+/Findyy_一页纸结论_2026-10.pdf
+/Findyy_市场调研报告_2026-10.docx
+/Findyy_市场调研报告_2026-10.pdf
+/Findyy_竞品对比矩阵_2026-10.xlsx
+/Findyy_需求证据台账_2026-10.xlsx
+/桌面记忆相机_竞品与市场数据_2026-10-22.md
+/调研_找不到东西_公开证据采集.md
+# 同类调研产物（2026-11 新增，同样仅本地保留）
+/Findy_Intelligent_Vision_Deep_Research_V1.md
+/Findy_智能视觉调研_执行摘要_V1.md
+/Findy_独立智能硬件产品架构调研报告_2026-11.docx
+/Findy_独立智能硬件产品架构调研报告_2026-11.md
+/Findy_独立智能硬件产品架构调研报告_2026-11.pdf
+
+# 本地数据集原始图像（隐私数据，不推送；清单/标注见 datasets/）
+/data/datasets/
