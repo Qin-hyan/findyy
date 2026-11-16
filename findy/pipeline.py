@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from .db import Database
 from .detector import Detection, Detector
 from .embedder import Embedder
 from .imaging import (
+    ImageQuality,
+    assess_image_quality,
     bbox_area_ratio,
     color_features,
     color_similarity,
@@ -29,6 +32,38 @@ from .zones import Region, assign_region
 
 log = logging.getLogger(__name__)
 
+_QUALITY_FLAG_ZH = {
+    "low_resolution": "分辨率不足",
+    "overexposed": "过曝",
+    "underexposed": "欠曝",
+    "too_dark": "画面偏暗",
+    "too_bright": "画面过亮",
+    "blurry": "画面模糊",
+    "covered_or_black_frame": "疑似完全遮挡/黑帧",
+}
+
+
+def _quality_warnings(quality: ImageQuality) -> list[str]:
+    """把质量 flags 变成对用户可读的提示（不改变检测结论）。"""
+    out: list[str] = []
+    for flag in quality.flags:
+        out.append(
+            f"抓拍质量提示：{_QUALITY_FLAG_ZH.get(flag, flag)}"
+            f"（亮度 {quality.brightness:.0f}，清晰度 {quality.laplacian_var:.0f}，"
+            f"过曝 {quality.overexposure_ratio * 100:.1f}%）"
+        )
+    return out
+
+
+def _parse_quality(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (TypeError, ValueError):
+        return None
+
 
 @dataclass
 class ObserveResult:
@@ -39,6 +74,7 @@ class ObserveResult:
     detections: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    quality: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -49,6 +85,7 @@ class ObserveResult:
             "detections": self.detections,
             "warnings": self.warnings,
             "error": self.error,
+            "quality": self.quality,
         }
 
 
@@ -130,6 +167,26 @@ class FindyPipeline:
         sha = sha256_bytes(jpeg)
         source_kind = meta.source if meta.source in {"esp32", "replay", "upload", "webcam"} else "unknown"
 
+        quality_cfg = getattr(self.cfg, "quality", None)
+        quality: ImageQuality | None = None
+        warnings: list[str] = []
+        if quality_cfg is not None and quality_cfg.enabled:
+            quality = assess_image_quality(
+                image,
+                blur_threshold=quality_cfg.blur_threshold,
+                overexposed_ratio=quality_cfg.overexposed_ratio,
+                underexposed_ratio=quality_cfg.underexposed_ratio,
+            )
+            warnings.extend(_quality_warnings(quality))
+        quality_flags = quality.flags if quality is not None else []
+        skip_unusable = bool(
+            quality_cfg is not None
+            and quality_cfg.enabled
+            and quality_cfg.skip_unusable
+            and quality is not None
+            and not quality.usable
+        )
+
         day = (meta.captured_at_utc or received)[:10].replace("-", "/")
         stamp = (meta.captured_at_utc or received).replace(":", "").replace("-", "")
         image_path = self.cfg.images_dir / day / f"{stamp}_{sha[:8]}.jpg"
@@ -153,7 +210,8 @@ class FindyPipeline:
                 "sha256": sha,
                 "source_ref": meta.source_ref,
                 "source_kind": source_kind,
-                "status": "ok",
+                "status": "low_quality" if skip_unusable else "ok",
+                "quality_json": json.dumps(quality.to_dict(), ensure_ascii=False) if quality else None,
             }
         )
         if not created:
@@ -166,6 +224,28 @@ class FindyPipeline:
                 capture=self._capture_view(existing, dets),
                 detections=[self._detection_view(d) for d in dets],
                 warnings=["同一设备 seq 的抓拍已存在，未重复入库（幂等）"],
+            )
+
+        if skip_unusable:
+            # 质量门控：明确不可用（疑似全遮挡/黑帧/低分辨率）时跳过重模型推理，节省算力，
+            # 如实把捕获标记为 low_quality；这不等于"画面上没有物品"。
+            process_ms = int((time.perf_counter() - started_at) * 1000)
+            self.db.set_capture_metrics(
+                capture_id,
+                detect_ms=0,
+                embed_ms=0,
+                process_ms=process_ms,
+                detect_error=None,
+            )
+            warnings.append("图像质量不可用（疑似完全遮挡/黑帧或分辨率不足），已跳过检测；不代表画面没有物品")
+            return ObserveResult(
+                ok=True,
+                capture_id=capture_id,
+                duplicate=False,
+                capture=self._capture_view(self.db.get_capture(capture_id) or {}, []),
+                detections=[],
+                warnings=warnings,
+                quality=quality.to_dict() if quality else None,
             )
 
         # 检测（真实计时，用于界面展示“处理耗时”，慢不等于失败）
@@ -211,7 +291,6 @@ class FindyPipeline:
         used_track_ids: set[int] = set()
         track_cache: dict[str, list[dict]] = {}
         results: list[dict] = []
-        warnings: list[str] = []
         pending_count = 0
         crop_dir = self.cfg.crops_dir / str(capture_id)
         crop_dir.mkdir(parents=True, exist_ok=True)
@@ -453,6 +532,7 @@ class FindyPipeline:
             capture=self._capture_view(capture, []),
             detections=results,
             warnings=warnings,
+            quality=quality.to_dict() if quality else None,
         )
 
     # ---------------- 视图辅助 ----------------
@@ -495,6 +575,7 @@ class FindyPipeline:
             "embed_ms": capture.get("embed_ms"),
             "process_ms": capture.get("process_ms"),
             "detect_error": capture.get("detect_error"),
+            "quality": _parse_quality(capture.get("quality_json")),
             "image_url": f"/api/captures/{cid}/image",
             "thumbnail_url": f"/api/captures/{cid}/image?thumb=1",
         }

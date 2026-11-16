@@ -66,6 +66,7 @@ class Database:
             self._ensure_column(conn, "captures", "process_ms", "INTEGER")
             self._ensure_column(conn, "captures", "detect_error", "TEXT")
             self._ensure_column(conn, "captures", "device_seq_raw", "INTEGER")
+            self._ensure_column(conn, "captures", "quality_json", "TEXT")
             self._ensure_column(conn, "detections", "color_hist", "BLOB")
             conn.execute(
                 "UPDATE captures SET device_seq_raw = device_seq"
@@ -197,7 +198,7 @@ class Database:
             "camera_id", "device_seq", "device_seq_raw", "captured_at_utc", "captured_at_local",
             "epoch_s", "time_synced", "time_source", "uptime_ms", "received_at_utc", "file_path",
             "image_width", "image_height", "image_bytes", "sha256", "source_ref", "source_kind",
-            "status", "detect_ms", "embed_ms", "process_ms", "detect_error",
+            "status", "detect_ms", "embed_ms", "process_ms", "detect_error", "quality_json",
         ]
         with self.connect() as conn:
             if record.get("device_seq") is not None:
