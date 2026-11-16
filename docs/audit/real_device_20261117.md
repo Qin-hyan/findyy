@@ -46,7 +46,32 @@
 - 真机取景长期固定、遮挡/夜间/同款多件等场景。
 - 身份匹配精度（无人工 GT；只有 matched/pending 行为证据）。
 
+## 稳定性 / 重启（2026-11-17 01:05，短时）
+
+- 采集/传输 soak：**8/8 成功，0 错误**，seq 6→13 单调；端到端（抓拍+下载+校验）中位 **1.02 s**，最大 4.03 s；
+  默认**不保存图像**（隐私），见 `docs/evidence/esp32_soak_20261117.json`。
+- 硬复位（esptool 触发 RTS reset）：设备自动重启，17 s 后 `/api/status` 显示 Wi‑Fi 已连接（RSSI −29），
+  `captures` 计数器归零；重启后抓拍 **2/2 成功**，seq 从 **1** 重新开始。说明固件开机自启动正常，
+  但 **seq 会复位**（服务端不能把 seq 当全局唯一键）。
+- 重启后再次跑 pipeline：4 次抓拍共 40 检测 / 20 tracks；最新帧 6 matched / 7 new / 1 ambiguous；
+  大物品（鼠标、键盘、笔记本）仍能匹配，小物品（手表、钥匙、钱包）继续新建。
+- **长稳 30–60 分钟、Wi‑Fi 断开/恢复、云端链路仍未验证**。
+
 ## 复现
+
+```powershell
+# soak（不保存图像，避免私人画面落盘）
+.\.venv314\Scripts\python.exe -X utf8 tools\esp32_soak.py --url http://<device-ip> --cycles 8 --interval 15
+# 硬复位后检查
+esptool.py -p COM10 chip_id
+```
+
+## 真机取景说明
+
+- 第一次抓拍（00:35:36）大部分为暗背景，仅左下角有物品；第二次（00:36:04）已对准桌面。
+  原始照片含私人桌面/人物，只保存在本机 `.tmp_store/device_check/`，未提交、未上传。
+
+## 复现（旧小节保留）
 
 ```powershell
 # 设备在线后（IP 会变；用 /api/status 的 wifi.ip 或串口日志确认）
