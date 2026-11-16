@@ -22,7 +22,7 @@ from .imaging import (
     load_image,
     save_bytes,
 )
-from .matcher import bbox_iou, combined_score, decide, recency_score, zone_prior
+from .matcher import bbox_iou, combined_score, decide_with_margin, recency_score, zone_prior
 from .sources import CaptureMeta
 from .util import fmt_bbox, parse_bbox, sha256_bytes, to_iso, utc_now, utc_now_iso
 from .zones import Region, assign_region
@@ -71,6 +71,7 @@ class FindyPipeline:
         self.camera_id = 0
         self.region_ids: dict[str, int] = {}
         self.class_ids: dict[str, int] = {}
+        self.class_group_ids: dict[str, list[int]] = {}
         self.model_errors: list[str] = []
 
     # ---------------- 初始化 ----------------
@@ -87,6 +88,18 @@ class FindyPipeline:
             tz_name=self.cfg.app.tz,
         )
         self.region_ids = self.db.sync_regions(self.camera_id, self.regions)
+        self._build_class_groups()
+
+    def _build_class_groups(self) -> None:
+        """构建身份关联候选池的类别组：默认每类只有自己，再按配置合并可混淆类别。"""
+        self.class_group_ids = {zh: [cid] for zh, cid in self.class_ids.items()}
+        for group in getattr(self.cfg.matching, "class_groups", None) or []:
+            ids = [self.class_ids[zh] for zh in group if zh in self.class_ids]
+            if len(ids) < 2:
+                continue
+            for zh in group:
+                if zh in self.class_ids:
+                    self.class_group_ids[zh] = ids
 
     def warmup(self) -> None:
         """提前加载模型；失败记录到 model_errors，由界面如实展示。"""
@@ -199,6 +212,7 @@ class FindyPipeline:
         track_cache: dict[str, list[dict]] = {}
         results: list[dict] = []
         warnings: list[str] = []
+        pending_count = 0
         crop_dir = self.cfg.crops_dir / str(capture_id)
         crop_dir.mkdir(parents=True, exist_ok=True)
 
@@ -214,7 +228,9 @@ class FindyPipeline:
 
             class_id = self.class_ids[det.class_zh]
             if det.class_zh not in track_cache:
-                track_cache[det.class_zh] = self.db.active_tracks_for_class(class_id)
+                # 候选池 = 同类 ∪ 可混淆类别组（类别只降权，不硬切身份候选池）
+                group_ids = self.class_group_ids.get(det.class_zh) or [class_id]
+                track_cache[det.class_zh] = self.db.active_tracks_for_classes(group_ids)
 
             scored: list[tuple[int, float, str]] = []
             for track in track_cache[det.class_zh]:
@@ -249,21 +265,33 @@ class FindyPipeline:
                     spatial_iou=spatial,
                     spatial_bonus=self.cfg.matching.spatial_bonus,
                 )
+                cross_class = int(track["class_id"]) != class_id
+                if cross_class:
+                    # 跨可混淆类别：允许匹配，但外观需要更强，避免类别抖动直接变成身份断裂
+                    score = min(1.0, score * float(self.cfg.matching.cross_class_factor))
                 reason = (
                     f"外观 {emb_sim:.2f} / 颜色 {c_sim:.2f} / 空间 {spatial:.2f} / "
-                    f"区域 {'同区' if z_prior == 1.0 else ('异区' if z_prior == 0.35 else '未知')} / 时间 {r_prior:.2f}"
+                    f"区域 {'同区' if z_prior == 1.0 else ('异区' if z_prior == 0.35 else '未知')} / "
+                    f"时间 {r_prior:.2f}" + (" / 跨类" if cross_class else "")
                 )
                 scored.append((int(track["id"]), score, reason))
 
             ranked = sorted(scored, key=lambda x: x[1], reverse=True)
             best_id: int | None = None
             best_score = ranked[0][1] if ranked else 0.0
+            second_score = ranked[1][1] if len(ranked) > 1 else None
             best_reason = ranked[0][2] if ranked else "没有同类历史物品"
-            status = decide(
-                best_score,
-                self.cfg.matching.accept_threshold,
-                self.cfg.matching.uncertain_threshold,
-            ) if ranked else "new"
+            status = (
+                decide_with_margin(
+                    best_score,
+                    second_score,
+                    self.cfg.matching.accept_threshold,
+                    self.cfg.matching.uncertain_threshold,
+                    self.cfg.matching.match_margin,
+                )
+                if ranked
+                else "new"
+            )
             candidates = [
                 {"track_id": int(tid), "score": round(float(s), 4)}
                 for tid, s, _ in ranked
@@ -273,6 +301,7 @@ class FindyPipeline:
             crop_path = crop_dir / f"d{idx:02d}_{det.class_zh}.jpg"
             crop.save(crop_path, format="JPEG", quality=90)
 
+            pending_link_id: int | None = None
             if status == "matched" and ranked:
                 best_id = ranked[0][0]
                 used_track_ids.add(best_id)
@@ -289,6 +318,10 @@ class FindyPipeline:
                     bbox_norm=cur_bbox_text,
                     alpha=self.cfg.matching.prototype_alpha,
                 )
+            elif status == "ambiguous" and ranked:
+                # 灰区：不新建物品、也不强行匹配。先落 detection（track_id=NULL），再挂起。
+                method, link_status = "pending", "ambiguous"
+                best_id = None
             else:
                 label = self._track_label(det.class_zh, color_name, class_id)
                 new_track_id = self.db.create_track(
@@ -306,12 +339,7 @@ class FindyPipeline:
                 track_cache.setdefault(det.class_zh, []).append(self.db.get_track(new_track_id) or {})
                 used_track_ids.add(new_track_id)
                 best_id = new_track_id
-                method = "new" if status == "new" else "ambiguous"
-                link_status = status
-                if candidates:
-                    warnings.append(
-                        f"{det.class_zh} 可能与已有物品重复（最高相似度 {best_score:.2f}），已标为待确认"
-                    )
+                method, link_status = "new", "new"
 
             detection_id = self.db.add_detection(
                 {
@@ -325,6 +353,7 @@ class FindyPipeline:
                     "conf": det.confidence,
                     "crop_path": str(crop_path),
                     "embedding": emb.astype(np.float32).tobytes(),
+                    "color_hist": color_hist.astype(np.float32).tobytes(),
                     "color_hex": color_hex,
                     "link_score": best_score,
                     "link_method": method,
@@ -333,14 +362,63 @@ class FindyPipeline:
                     "created_at_utc": received,
                 }
             )
-            if status == "ambiguous" and candidates:
+
+            if link_status == "ambiguous":
+                pending_count += 1
+                pending_link_id = self.db.add_pending_link(
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    class_id=class_id,
+                    best_track_id=ranked[0][0] if ranked else None,
+                    best_score=best_score,
+                    second_score=second_score,
+                    margin=round(best_score - second_score, 4) if second_score is not None else None,
+                    reason=best_reason,
+                )
                 for cand in candidates:
                     self.db.add_link_candidate(detection_id, int(cand["track_id"]), float(cand["score"]))
+                self.db.add_track_event(
+                    "pending",
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    score=best_score,
+                    detail={
+                        "class_zh": det.class_zh,
+                        "best_track_id": ranked[0][0] if ranked else None,
+                        "second_score": second_score,
+                        "pending_link_id": pending_link_id,
+                    },
+                )
+                warnings.append(
+                    f"{det.class_zh} 可能与已有物品重复（最高相似度 {best_score:.2f}），"
+                    "已挂起待确认，未新建物品"
+                )
+            elif link_status == "matched":
+                for cand in candidates[:2]:
+                    self.db.add_link_candidate(detection_id, int(cand["track_id"]), float(cand["score"]))
+                self.db.add_track_event(
+                    "matched",
+                    track_id=best_id,
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    score=best_score,
+                    detail={"class_zh": det.class_zh, "best_reason": best_reason},
+                )
+            else:
+                self.db.add_track_event(
+                    "created",
+                    track_id=best_id,
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    score=best_score,
+                    detail={"class_zh": det.class_zh},
+                )
 
             results.append(
                 {
                     "detection_id": detection_id,
                     "track_id": best_id,
+                    "pending_link_id": pending_link_id,
                     "class": det.class_zh,
                     "confidence": round(det.confidence, 4),
                     "bbox_norm": [round(v, 4) for v in det.bbox_norm(width, height)],

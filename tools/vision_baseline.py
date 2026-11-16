@@ -541,8 +541,14 @@ def protocol_summary(round1_rows: list[dict], round2_rows: list[dict], gallery_t
     new_track_frames: dict[int, set[int]] = {}
     for row in round2_rows:
         for d in row["detections"]:
-            if int(d["track_id"]) > max_gid:
+            if d.get("track_id") is not None and int(d["track_id"]) > max_gid:
                 new_track_frames.setdefault(int(d["track_id"]), set()).add(int(row["frame_index"]))
+    pending_count = sum(
+        1
+        for row in round2_rows
+        for d in row["detections"]
+        if d.get("link_status") == "ambiguous" and d.get("track_id") is None
+    )
     return {
         "round1_frames": [r["file"] for r in round1_rows],
         "round2_frames": [r["file"] for r in round2_rows],
@@ -551,6 +557,7 @@ def protocol_summary(round1_rows: list[dict], round2_rows: list[dict], gallery_t
         "round2_total_detections": sum(counts.values()),
         "round2_new_track_count": len(new_track_frames),
         "round2_new_track_ids": sorted(new_track_frames),
+        "round2_pending_count": pending_count,
         "round2_new_track_frames": {str(k): sorted(v) for k, v in sorted(new_track_frames.items())},
         "round2_details": [
             {
@@ -666,8 +673,14 @@ def occlusion_analysis(round1_rows: list[dict], frames: list[Path]) -> dict:
             gap = fi - prev - 1
             if gap <= 0:
                 continue
-            before = {int(d["track_id"]) for f in idxs[:pos] for d in by_frame[f]}
+            before = {
+                int(d["track_id"])
+                for f in idxs[:pos]
+                for d in by_frame[f]
+                if d.get("track_id") is not None
+            }
             for det in by_frame[fi]:
+                track_id = det.get("track_id")
                 events.append(
                     {
                         "class": cls,
@@ -677,8 +690,11 @@ def occlusion_analysis(round1_rows: list[dict], frames: list[Path]) -> dict:
                         "real_time_gap_minutes": round(
                             (real_times[fi] - real_times[prev]).total_seconds() / 60.0, 1
                         ),
-                        "track_id": det["track_id"],
-                        "track_existed_before_gap": int(det["track_id"]) in before,
+                        "track_id": track_id,
+                        "pending": track_id is None,
+                        "track_existed_before_gap": (
+                            int(track_id) in before if track_id is not None else False
+                        ),
                         "link_status": det["link_status"],
                         "link_method": det["link_method"],
                         "link_score": det["link_score"],
@@ -774,7 +790,7 @@ def do_rescore(args, cache: dict) -> dict:
         for row in det_payload["gallery"]:
             for di, d in enumerate(row["detections"]):
                 inst = label_map.get(f"f{row['frame_index']:02d}d{di:02d}")
-                if inst:
+                if inst and d.get("track_id") is not None:
                     owners.setdefault(int(d["track_id"]), set()).add(inst)
         gallery = []
         for t in proto_payload["gallery_tracks"]:
@@ -940,6 +956,8 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
         for di, d in enumerate(row["detections"]):
             key = f"f{row['frame_index']:02d}d{di:02d}"
             inst = label_map.get(key)
+            if d.get("track_id") is None:
+                continue
             tid = int(d["track_id"])
             gallery_tracks.add(tid)
             if inst:
@@ -963,7 +981,8 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
         for di, d in enumerate(row["detections"]):
             key = f"f{row['frame_index']:02d}d{di:02d}"
             inst = label_map.get(key)
-            tid = int(d["track_id"])
+            tid = d.get("track_id")
+            tid = int(tid) if tid is not None else None
             st = d.get("link_status") or "new"
             rec = {
                 "key": key,
@@ -972,6 +991,7 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
                 "class": d["class"],
                 "conf": d["confidence"],
                 "track_id": tid,
+                "pending": tid is None,
                 "status": st,
                 "score": d["link_score"],
                 "instance": inst,
@@ -980,14 +1000,14 @@ def analyze_protocol(payload: dict, det_payload: dict, label_map: dict[str, str]
             if inst and inst in gallery_instances:
                 known["detections"] += 1
                 known[st] = known.get(st, 0) + 1
-                owner = gallery_track_owner.get(tid)
+                owner = gallery_track_owner.get(tid) if tid is not None else None
                 if st == "matched":
                     if owner == inst:
                         known["matched_correct"] += 1
                     elif owner is not None:
                         known["matched_wrong_instance"] += 1
                         wrong_matches.append({**rec, "matched_to_instance": owner})
-                if tid > max_gallery_tid:
+                if tid is not None and tid > max_gallery_tid:
                     known["new_tracks_on_known"] += 1
                 rec2 = instance_query.setdefault(
                     inst,

@@ -354,6 +354,43 @@ def _answer_history(db: Database, cfg: Config, catalog: ObjectCatalog, plan: Que
     }
 
 
+def _cluster_similar_tracks(tracks: list[dict], threshold: float) -> list[list[dict]]:
+    """按外观原型把同一类别的轨迹聚类（贪心，只在相似度 >= threshold 时合并）。
+
+    用途：回答"有几个"时避免把同一实物因重复 track 而数成多个；聚类结果只作为
+    "按外观去重后的数量"，答案中必须同时保留原始轨迹数，避免把推断说成确认。
+    """
+    import numpy as np
+
+    clusters: list[list[dict]] = []
+    vectors: list[np.ndarray] = []
+    for track in tracks:
+        proto = (
+            np.frombuffer(track["prototype"], dtype=np.float32) if track.get("prototype") else None
+        )
+        if proto is None or proto.size == 0:
+            clusters.append([track])
+            vectors.append(np.zeros(0, dtype=np.float32))
+            continue
+        norm = float(np.linalg.norm(proto))
+        if norm > 0:
+            proto = proto / norm
+        best_idx = -1
+        best_sim = -1.0
+        for i, vec in enumerate(vectors):
+            if vec.size != proto.size or vec.size == 0:
+                continue
+            sim = float(np.clip(float(np.dot(vec, proto)), -1.0, 1.0))
+            if sim > best_sim:
+                best_sim, best_idx = sim, i
+        if best_idx >= 0 and best_sim >= threshold:
+            clusters[best_idx].append(track)
+        else:
+            clusters.append([track])
+            vectors.append(proto)
+    return clusters
+
+
 def _answer_count(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict:
     class_map = db.class_id_map()
     class_id = class_map.get(plan.class_zh or "")
@@ -370,15 +407,39 @@ def _answer_count(db: Database, cfg: Config, catalog: ObjectCatalog, plan: Query
         last = _last_detection(db, int(t["id"]))
         if last and last.get("link_status") == "ambiguous":
             ambiguous += 1
-    answer = f"已记录 {len(tracks)} 个「{plan.color or ''}{plan.class_zh}」实体，合计出现 {total_sightings} 次。"
+    clusters = _cluster_similar_tracks(
+        tracks, float(getattr(cfg.matching, "duplicate_suspect_threshold", 0.92))
+    )
+    deduped = len(clusters)
+    # 只统计"尚未被确认的灰区观测"；这类观测被挂起、不建新档案，单独提示。
+    pending_count = sum(
+        1
+        for d in db.list_pending_links(limit=200, status="pending")
+        if int(d.get("class_id") or 0) == int(class_id)
+    )
+    answer = f"已记录 {len(tracks)} 条「{plan.color or ''}{plan.class_zh}」物品轨迹，合计出现 {total_sightings} 次。"
+    if deduped != len(tracks):
+        answer += (
+            f"其中按外观相似度合并后约为 {deduped} 件（这是推断，不是人工确认；"
+            "可在物品详情中人工合并重复轨迹）。"
+        )
     if ambiguous:
-        answer += f"其中 {ambiguous} 个的关联还不确定（可能是同一件物品的重复记录），可在界面上确认。"
+        answer += f"另有 {ambiguous} 条轨迹的最后一次关联仍不确定。"
+    if pending_count:
+        answer += f"还有 {pending_count} 次灰区观测被挂起等待确认，未计入物品数。"
+    notes = []
+    if deduped != len(tracks):
+        notes.append(f"外观去重：{len(tracks)} 条轨迹 → 约 {deduped} 件（推断）")
+    if ambiguous:
+        notes.append(f"{ambiguous} 条轨迹的最近关联待确认")
+    if pending_count:
+        notes.append(f"{pending_count} 次灰区观测待确认（pending_links）")
     return {
         "ok": True,
         "status": "found",
         "answer": answer,
         "results": [],
-        "notes": [f"{ambiguous} 个实体为待确认关联"] if ambiguous else [],
+        "notes": notes,
         "suggestions": _suggestions(catalog),
     }
 
