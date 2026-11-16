@@ -1608,6 +1608,47 @@ function renderItemLogs(logs) {
     .join("");
 }
 
+function bindItemProfileActions(trackId, track) {
+  const edit = $("item-edit");
+  if (edit && !edit.dataset.bound) {
+    edit.dataset.bound = "1";
+    edit.addEventListener("click", async () => {
+      const currentName = track.label || track.class_zh || "物品";
+      const name = window.prompt("修改物品名称", currentName);
+      if (name == null) return;
+      const description = window.prompt("修改描述/备注（可留空）", track.description || "");
+      if (description == null) return;
+      const resp = await api(`/api/objects/${trackId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), description }),
+      });
+      if (!resp || !resp.ok) {
+        toast(`保存失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast("物品档案已更新", true);
+      await loadObjects();
+      await openItemDetail(trackId, state.itemDetailReturnFocus);
+    });
+  }
+  const archive = $("item-archive");
+  if (archive && !archive.dataset.bound) {
+    archive.dataset.bound = "1";
+    archive.addEventListener("click", async () => {
+      if (!window.confirm("归档这件物品？档案与日志会保留，可稍后恢复")) return;
+      const resp = await api(`/api/objects/${trackId}`, { method: "DELETE" });
+      if (!resp || !resp.ok) {
+        toast("归档失败");
+        return;
+      }
+      closeItemDetail();
+      toast("物品已归档", true);
+      await loadObjects();
+    });
+  }
+}
+
 function bindItemLogPanel(trackId) {
   const form = $("item-log-form");
   if (form && !form.dataset.bound) {
@@ -1745,6 +1786,8 @@ async function openItemDetail(trackId, origin) {
         <div class="item-detail-actions">
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
           <a href="/timeline">观察时间线</a>
+          <button type="button" class="item-profile-btn" id="item-edit">编辑档案</button>
+          <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
         <p class="item-history-title">最近观测记录</p>
         <ul class="item-history">${history || '<li class="timeline-detail-empty">还没有观测记录</li>'}</ul>
@@ -1768,6 +1811,7 @@ async function openItemDetail(trackId, origin) {
         </form>
       </div>`;
     bindItemLogPanel(trackId);
+    bindItemProfileActions(trackId, track);
     const title = $("item-dialog-title");
     if (title) title.setAttribute("tabindex", "-1");
   } catch (error) {
@@ -2132,6 +2176,9 @@ const EVENT_KIND_LABEL = {
   link_confirmed: "确认关联",
   link_rejected: "拒绝关联并新建",
   merged: "合并物品",
+  edited: "修改档案",
+  archived: "归档物品",
+  restored: "恢复物品",
 };
 
 function renderTodayStats(summary) {

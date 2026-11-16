@@ -5091,3 +5091,18 @@ body.app-main .item-detail-desc {
 @media (max-width: 720px) {
   body.app-main .object-create-form { grid-template-columns: 1fr; }
 }
+
+/* ===== 物品详情：档案编辑/归档 ===== */
+body.app-main .item-profile-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 999px;
+  background: #fff;
+  color: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+body.app-main .item-profile-danger {
+  color: #9c3b2e;
+  border-color: rgba(156, 59, 46, 0.35);
+}
