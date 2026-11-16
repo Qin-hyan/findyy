@@ -67,6 +67,7 @@ class Database:
             self._ensure_column(conn, "captures", "detect_error", "TEXT")
             self._ensure_column(conn, "captures", "device_seq_raw", "INTEGER")
             self._ensure_column(conn, "captures", "quality_json", "TEXT")
+            self._ensure_column(conn, "captures", "device_id", "TEXT")
             self._ensure_column(conn, "detections", "color_hist", "BLOB")
             # 位置记忆最小长期状态摘要（见 docs/design/position_memory.md）
             self._ensure_column(conn, "tracks", "last_confirmed_seen_at", "TEXT")
@@ -209,6 +210,7 @@ class Database:
             "camera_id", "device_seq", "device_seq_raw", "captured_at_utc", "captured_at_local",
             "epoch_s", "time_synced", "time_source", "uptime_ms", "received_at_utc", "file_path",
             "image_width", "image_height", "image_bytes", "sha256", "source_ref", "source_kind",
+            "device_id",
             "status", "detect_ms", "embed_ms", "process_ms", "detect_error", "quality_json",
         ]
         with self.connect() as conn:

@@ -84,13 +84,14 @@ function sourceLabel(kind) {
     esp32: "真机",
     replay: "回放",
     upload: "上传",
+    android: "手机",
     webcam: "摄像头",
     unknown: "未知",
   }[kind] || "未知";
 }
 
 function sourceBadge(kind) {
-  const key = ["esp32", "replay", "upload", "webcam"].includes(kind) ? kind : "unknown";
+  const key = ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
   return `<span class="source-badge src-${key}">${sourceLabel(key)}</span>`;
 }
 
@@ -99,6 +100,7 @@ function sourceName(kind) {
     esp32: "ESP32 真机",
     replay: "图片回放",
     upload: "上传图片",
+    android: "Android 手机",
     webcam: "本机摄像头",
     unknown: "未知来源",
   }[kind] || "未知来源";
@@ -245,7 +247,7 @@ function renderObserveFeature(cap, detections) {
   if (id) id.textContent = `#${cap.id}`;
   if (count) count.textContent = `${(detections || []).length} 个`;
   if (source) {
-    const kind = ["esp32", "replay", "upload", "webcam"].includes(cap.source_kind)
+    const kind = ["esp32", "replay", "upload", "android", "webcam"].includes(cap.source_kind)
       ? cap.source_kind
       : "unknown";
     source.className = `source-badge src-${kind}`;
@@ -610,7 +612,7 @@ async function showCapture(captureId) {
 
   const source = $("capture-source");
   if (source) {
-    const key = ["esp32", "replay", "upload", "webcam"].includes(cap.source_kind)
+    const key = ["esp32", "replay", "upload", "android", "webcam"].includes(cap.source_kind)
       ? cap.source_kind
       : "unknown";
     source.className = `source-badge src-${key}`;
@@ -2548,7 +2550,7 @@ function timelineClock(capture) {
 }
 
 function timelineSourceBadge(kind) {
-  const key = ["esp32", "replay", "upload", "webcam"].includes(kind) ? kind : "unknown";
+  const key = ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
   const text = {
     esp32: "来自 · ESP32",
     replay: "来自 · 图片回放",

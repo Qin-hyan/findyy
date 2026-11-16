@@ -187,7 +187,7 @@ class FindyPipeline:
         width, height = image.size
         received = utc_now_iso()
         sha = sha256_bytes(jpeg)
-        source_kind = meta.source if meta.source in {"esp32", "replay", "upload", "webcam"} else "unknown"
+        source_kind = meta.source if meta.source in {"esp32", "replay", "upload", "android", "webcam"} else "unknown"
 
         quality_cfg = getattr(self.cfg, "quality", None)
         quality: ImageQuality | None = None
@@ -232,6 +232,7 @@ class FindyPipeline:
                 "sha256": sha,
                 "source_ref": meta.source_ref,
                 "source_kind": source_kind,
+                "device_id": meta.device_id,
                 "status": "low_quality" if skip_unusable else "ok",
                 "quality_json": json.dumps(quality.to_dict(), ensure_ascii=False) if quality else None,
             }
@@ -735,6 +736,7 @@ class FindyPipeline:
             "detections_count": capture.get("detections_count", len(detections)),
             "source": capture.get("source_ref"),
             "source_kind": capture.get("source_kind") or "unknown",
+            "device_id": capture.get("device_id"),
             "device_seq": capture.get("device_seq"),
             "device_seq_raw": capture.get("device_seq_raw"),
             "status": capture.get("status"),

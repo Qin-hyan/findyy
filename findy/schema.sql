@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS captures (
   image_bytes     INTEGER NOT NULL,
   sha256          TEXT,
   source_ref      TEXT,
-  source_kind     TEXT,                          -- esp32 | replay | upload | webcam | unknown（数据来源凭据）
+  source_kind     TEXT,                          -- esp32 | replay | upload | android | webcam | unknown（数据来源凭据）
+  device_id       TEXT,                          -- 采集设备标识（Android device_id / ESP32 等）
   detections_count INTEGER NOT NULL DEFAULT 0,
   status          TEXT NOT NULL DEFAULT 'ok',
   detect_ms       INTEGER,                       -- OWLv2 检测耗时（毫秒）
