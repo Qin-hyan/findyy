@@ -4672,3 +4672,15 @@ body.app-main .home-today-event-kind {
   body.app-main .home-today-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body.app-main .home-today-items { grid-template-columns: 1fr; }
 }
+
+/* ===== 抓拍质量徽标（observe） ===== */
+body.app-main .stage-badge.stage-quality.is-warn {
+  color: #8a5b16;
+  border-color: rgba(166, 116, 44, 0.4);
+  background: rgba(250, 240, 222, 0.92);
+}
+body.app-main .stage-badge.stage-quality.is-bad {
+  color: #9b3c32;
+  border-color: rgba(155, 60, 50, 0.45);
+  background: rgba(250, 232, 228, 0.94);
+}

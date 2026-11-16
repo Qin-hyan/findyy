@@ -3,8 +3,8 @@
 - 日期：2026-11-16（Asia/Shanghai，非高峰窗口）
 - 依据：`docs/audit/web_pages.md` §0.2 / §7 / §8.2（P0 清单）
 - 改动：`web/static/app.js`、`web/static/warm.css`、5 个产品页 HTML（仅文案/来源展示，未改信息架构）
-- 验证：Playwright + Chromium 实机浏览器检查 **23/23 PASS**；`pytest tests` = 165 passed（含 `tests/test_summary_today.py` 3 项）；`node --check app.js` OK
-- 证据截图：`docs/evidence/web-p0/observe-provenance-banner.png`、`docs/evidence/web-p0/items-source-badges.png`、`docs/evidence/web-p0/items-pending-confirm.png`、`docs/evidence/web-p0/home-today.png`
+- 验证：Playwright + Chromium 实机浏览器检查 **25/25 PASS**；`pytest tests` = 165 passed（含 `tests/test_summary_today.py` 3 项）；`node --check app.js` OK
+- 证据截图：`docs/evidence/web-p0/observe-provenance-banner.png`、`docs/evidence/web-p0/items-source-badges.png`、`docs/evidence/web-p0/items-pending-confirm.png`、`docs/evidence/web-p0/home-today.png`、`docs/evidence/web-p0/observe-quality.png`
 
 ## 1. 本次修掉的不真实点
 
@@ -18,6 +18,7 @@
 | `/observe` 读取最近抓拍失败被伪装成“还没有抓拍记录” | `loadLatestCapture()` 区分失败与空：失败时显示“读取最近抓拍失败：本地服务不可用，页面数据可能过期”，并写 `capture-status` / `capture-summary` |
 | 身份 v2 灰区挂起只有 API，用户无法在页面确认 | `/items` 新增“待确认关联”区：展示裁图、类别、置信度、来源、候选物品与相似度；提供“确认是同一件 / 不是同一件（新建档案）”，调用 `/api/links/{id}/confirm|reject`，处理成功后刷新物品库与待确认列表 |
 | 首页完全没有产品数据（web_pages.md §0.2 第 2 条） | 新增 `GET /api/summary/today`（按**入库时间**统计今日抓拍/见过物品/新物品/待确认/最新物品/最近身份事件）；首页新增“今天”区展示真实统计、最新 3 件物品、最近事件，并在文案中明确“回放数据拍摄时间可能是历史时间” |
+| 抓拍质量门控结果只在 API 中，用户看不到低质量/跳过检测的原因 | `/observe` 新增质量徽标：不可用帧显示“质量不可用 · 已跳过检测”（红），过曝/模糊等提示“质量提示：过曝、模糊”（琥珀）；识别摘要文案同步说明质量原因，避免把“没检测到”误读为“没有物品” |
 
 ## 2. 浏览器实测（隔离实例，非 8765）
 
@@ -48,6 +49,8 @@
 | 21 | 今日入库计数为 2（真实抓拍 2 帧） | PASS |
 | 22 | 文案标注入库时间口径 | PASS |
 | 23 | 首页“今天”展示最新物品 | PASS |
+| 24 | 黑帧上传被质量门控判为不可用（真实 `/api/observe` + 质量评估） | PASS |
+| 25 | `/observe` 显示“质量不可用 · 已跳过检测”徽标 | PASS |
 
 截图可见：回放横幅 + “图片回放” pill + 卡片“回放”徽标；页面不再把回放数据说成真实设备。图片内容为仓库既有 COCO 公开演示图（`data/demo_frames`，DEMO_SIMULATED），不含用户真实桌面。
 

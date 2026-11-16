@@ -393,10 +393,33 @@ function renderDetectionList(detections, highlightId = null) {
   });
 }
 
+const QUALITY_FLAG_LABEL = {
+  overexposed: "过曝",
+  underexposed: "欠曝",
+  too_dark: "偏暗",
+  too_bright: "过亮",
+  blurry: "模糊",
+  low_resolution: "分辨率不足",
+  covered_or_black_frame: "遮挡/黑帧",
+};
+
+function qualityFlagLabels(quality) {
+  return ((quality && quality.flags) || []).map((flag) => QUALITY_FLAG_LABEL[flag] || flag);
+}
+
 function summarizeCapture(cap, detections) {
   const labels = [...new Set((detections || []).map((d) => d.class_zh).filter(Boolean))];
-  if (!labels.length) return "这一帧没有识别到词表内物品";
-  return `识别到 ${labels.length} 类物品：${labels.slice(0, 6).join("、")}${labels.length > 6 ? " 等" : ""}`;
+  const flags = qualityFlagLabels(cap && cap.quality);
+  if (cap && cap.status === "low_quality") {
+    return "图像质量不可用，已跳过检测（画面可能被遮挡或过暗）；这不代表没有物品";
+  }
+  if (!labels.length) {
+    return flags.length
+      ? `这一帧没有识别到词表内物品（图像质量提示：${flags.join("、")}）`
+      : "这一帧没有识别到词表内物品";
+  }
+  const base = `识别到 ${labels.length} 类物品：${labels.slice(0, 6).join("、")}${labels.length > 6 ? " 等" : ""}`;
+  return flags.length ? `${base}（图像质量提示：${flags.join("、")}）` : base;
 }
 
 function setSummaryOpen(open) {
@@ -511,6 +534,12 @@ function showEmptyCapture() {
   }
   clearOverlay();
   setText("capture-time", "—");
+  const qualityBadge = $("capture-quality");
+  if (qualityBadge) {
+    qualityBadge.hidden = true;
+    qualityBadge.textContent = "";
+    qualityBadge.classList.remove("is-bad", "is-warn");
+  }
   setStageCount(0);
   setText("capture-summary", "还没有抓拍记录");
   const source = $("capture-source");
@@ -553,6 +582,23 @@ async function showCapture(captureId) {
   }
 
   setText("capture-time", captureTime(cap));
+  const qualityBadge = $("capture-quality");
+  if (qualityBadge) {
+    const flags = qualityFlagLabels(cap.quality);
+    const skipped = cap.status === "low_quality";
+    if (skipped || flags.length) {
+      qualityBadge.hidden = false;
+      qualityBadge.textContent = skipped
+        ? "质量不可用 · 已跳过检测"
+        : `质量提示：${flags.join("、")}`;
+      qualityBadge.classList.toggle("is-bad", skipped);
+      qualityBadge.classList.toggle("is-warn", !skipped);
+    } else {
+      qualityBadge.hidden = true;
+      qualityBadge.textContent = "";
+      qualityBadge.classList.remove("is-bad", "is-warn");
+    }
+  }
   setStageCount(detections.length);
   setText("capture-summary", summarizeCapture(cap, detections));
 
