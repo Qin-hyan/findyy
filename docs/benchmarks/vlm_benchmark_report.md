@@ -29,11 +29,14 @@
 | 2 | 细粒度属性描述 | Prompt/schema 支持；NOT VERIFIED |
 | 3 | 小物品及遮挡场景 | 需要 ROI 裁剪工具链 + 真实调用；NOT VERIFIED |
 | 4 | 相似物品区分 | Prompt/schema 支持（candidate_matches）；NOT VERIFIED |
-| 5 | 两张图片是否同一件物品 | **未实现**：当前 Adapter 请求只发送 1 张图；多图请求与 pair 数据集为下一轮工作 → NOT VERIFIED |
-| 6 | 两次观察之间是否发生位置变化 | **未实现**：同上，需多图 + 后端事件时间；间隔由后端计算，不由 VLM 计算 |
+| 5 | 两张图片是否同一件物品 | **多图 pair Adapter + `pair_benchmark.py` 已实现（offline）**；真实调用 NOT VERIFIED |
+| 6 | 两次观察之间是否发生位置变化 | **多图 pair Adapter + `pair_benchmark.py` 已实现（offline）**；真实调用 NOT VERIFIED；事件时间差仍由后端计算 |
 | 7 | 位置区域描述 | Prompt/schema 支持；NOT VERIFIED |
 | 8 | 无效画面与物品缺失区分 | Prompt 支持空 detections + uncertainty；NOT VERIFIED |
 | 9 | JSON Schema 合规率 | 离线校验 PASS；真实模型合规率 NOT VERIFIED |
+
+**多图 pair 说明**：`VlmRequest` 支持 `image_bytes_b`；`findy/vlm/pair_benchmark.py` 读取 pair JSON（`a`/`b` 图片、可选 `gt_same_object`/`gt_position_changed`），
+dry-run 不发请求；真实调用需 Key 与授权，当前未执行。示例：`python -m findy.vlm.pair_benchmark --pairs config/vlm_pairs.example.json --dry-run`。
 
 **结论**：本轮不能交付“各候选模型真实 Benchmark 对比”。任何质量/速度/费用排名都会是编造，因此不提供。
 

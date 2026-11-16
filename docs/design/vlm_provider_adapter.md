@@ -240,7 +240,7 @@ dry-run 所有 provider 均为 `NOT_VERIFIED`，并在 stderr 明确打印 `NOT_
 | 各厂商真实价格/计费口径 | NOT VERIFIED | 配置留空，需以控制台为准 |
 | 各模型真实可用性/限流/区域限制 | NOT VERIFIED | 需控制台与实调确认 |
 | 完整桌面图上传合规结论 | NOT VERIFIED | 默认拒绝；需单独隐私评估 |
-| 多图 pair 任务（两张图是否同一物品 / 两次观察是否发生位置变化） | **未实现** | 当前 `VlmRequest` 只携带 1 张图；Adapter 多图请求与 pair 数据集为下一轮工作，不能声称已测试 |
+| 多图 pair 任务（两张图是否同一物品 / 两次观察是否发生位置变化） | **离线实现完成，真实调用 NOT VERIFIED** | `VlmRequest.image_bytes_b` + `findy/vlm/pair_benchmark.py`（pair JSON、GT 可选、dry-run 不发请求）；无 Key/授权，未做真实调用 |
 
 **本文件不提供任何真实费用、成功率、延迟或模型效果结论。**
 

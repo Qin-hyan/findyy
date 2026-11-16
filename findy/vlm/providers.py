@@ -70,6 +70,28 @@ JSON 必须严格包含以下字段：
 6. 不要输出解释性前后缀，不要输出 ``` 代码块。
 """
 
+VLM_PAIR_PROMPT = """你是 Findy 的物品观察助手。现在给你同一场景的两次观察（图 A、图 B）。只输出一个 JSON 对象，不要输出 JSON 以外的任何文字，不要使用 Markdown。
+
+JSON 必须严格包含以下字段：
+{
+  "detections": [],
+  "candidate_matches": [],
+  "event_hypothesis": "对可能发生事件的简短假设；没有则写 unknown",
+  "uncertainty": "low|medium|high",
+  "evidence_level": "direct_visual|weak_inference|unknown",
+  "same_object": true,
+  "position_changed": false
+}
+
+规则：
+1. same_object：两张图里要判断的物品是否是同一件实物；无法判断时写 null，不要猜。
+2. position_changed：两次观察之间该物品的位置是否发生可见变化；无法判断时写 null。
+3. detections/candidate_matches/event_hypothesis/uncertainty/evidence_level 仍按统一 schema 输出；没有检测到物品时 detections 为空数组 []。
+4. 你不能独立决定物品实例身份；same_object 只是可见证据建议，最终身份由本地 Findy 身份模块结合多帧、候选与用户确认决定。
+5. 不确定时提高 uncertainty 并写 null，不要编造。
+6. 不要输出解释性前后缀，不要输出 ``` 代码块。
+"""
+
 
 class VlmError(Exception):
     """VLM 适配层异常基类。异常消息中不得包含 API Key。"""
@@ -129,6 +151,8 @@ class VlmRequest:
 
     image_bytes: bytes
     image_mime: str = "image/jpeg"
+    image_bytes_b: bytes | None = None
+    image_mime_b: str = "image/jpeg"
     prompt: str = VLM_PROMPT
     estimated_cost_cny: float | None = None
 
@@ -269,6 +293,10 @@ def validate_vlm_payload(payload: Any) -> list[str]:
 
     if not isinstance(payload.get("event_hypothesis"), str):
         errors.append("event_hypothesis 必须是字符串")
+
+    for key in ("same_object", "position_changed"):
+        if key in payload and payload.get(key) is not None and not isinstance(payload.get(key), bool):
+            errors.append(f"{key} 必须是 true/false 或 null")
     uncertainty = payload.get("uncertainty")
     if not (
         isinstance(uncertainty, str)
@@ -542,6 +570,14 @@ class VlmProvider:
         }
         text_part = {"type": "text", "text": request.prompt}
         parts = [image_part if kind == "image" else text_part for kind in self.content_order()]
+        if request.image_bytes_b is not None:
+            second_b64 = base64.b64encode(request.image_bytes_b).decode("ascii")
+            second_part = {
+                "type": "image_url",
+                "image_url": {"url": f"data:{request.image_mime_b};base64,{second_b64}"},
+            }
+            # 多图 pair 任务：无论厂商内容顺序如何，文本与两张图都必须在同一 user message 内
+            parts = [text_part, image_part, second_part]
         return {
             "model": self.model_id,
             "messages": [{"role": "user", "content": parts}],
@@ -751,6 +787,11 @@ class VlmProvider:
             raise VlmRequestError("image_bytes 不能为空")
         if not isinstance(request.image_mime, str) or not request.image_mime.startswith("image/"):
             raise VlmRequestError("image_mime 必须形如 image/jpeg")
+        if request.image_bytes_b is not None:
+            if not isinstance(request.image_bytes_b, (bytes, bytearray)) or not request.image_bytes_b:
+                raise VlmRequestError("image_bytes_b 必须是非空 bytes（或省略）")
+            if not isinstance(request.image_mime_b, str) or not request.image_mime_b.startswith("image/"):
+                raise VlmRequestError("image_mime_b 必须形如 image/jpeg")
         if not isinstance(request.prompt, str) or not request.prompt.strip():
             raise VlmRequestError("prompt 不能为空")
 
