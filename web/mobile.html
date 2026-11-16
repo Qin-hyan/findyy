@@ -112,6 +112,9 @@
         </div>
       </div>
       <p class="mc-note" id="mc-caps">正在检测浏览器能力…</p>
+      <p class="mc-warn" id="mc-clock-warn" hidden>
+        手机与服务器时钟差超过 120 秒：上传时间戳可能不准确；后端会按手机时间记录，不会伪造成已同步。
+      </p>
       <p class="mc-warn" id="mc-secure-warn" hidden>
         当前是 HTTP 局域网地址，浏览器禁止网页直接调用摄像头；请使用下方“调用系统相机拍照”按钮。
         实时相机仅在 HTTPS 或 localhost 可用，后台采集不在此页面支持。
@@ -330,6 +333,22 @@
       }
     }
 
+    async function checkClockSkew() {
+      try {
+        const resp = await fetch("/api/status", { cache: "no-store" });
+        const body = await resp.json();
+        const serverTime = body && body.app && body.app.time ? new Date(body.app.time) : null;
+        if (!serverTime || Number.isNaN(serverTime.getTime())) return;
+        const skewMs = Date.now() - serverTime.getTime();
+        state.clockSkewMs = skewMs;
+        const seconds = Math.round(skewMs / 1000);
+        $("mc-caps").textContent += `；手机与服务器时钟差：${seconds} 秒`;
+        $("mc-clock-warn").hidden = Math.abs(skewMs) <= 120000;
+      } catch (err) {
+        $("mc-caps").textContent += "；未能读取服务器时间";
+      }
+    }
+
     async function registerDevice() {
       try {
         const resp = await fetch("/api/devices/register", {
@@ -475,6 +494,7 @@
 
     initDevice();
     detectCapabilities();
+    checkClockSkew();
     registerDevice();
     $("mc-pause").disabled = false;
     setStatus("准备就绪：点击“调用系统相机拍照”，选择照片后点上传。");
