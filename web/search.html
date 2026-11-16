@@ -15,7 +15,7 @@
   <title>找找物品 · Findy</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261109-3" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261116-3" />
 </head>
 <body class="app-main" data-page="search">
   <header class="app-header">
@@ -80,9 +80,6 @@
             <button class="filter-btn" type="button" data-filter-range="30">
               <span class="filter-icon" aria-hidden="true">◷</span><span>最近一个月</span>
             </button>
-            <button class="filter-btn" type="button" data-filter-range="custom" disabled title="暂未开放自定义日期">
-              <span class="filter-icon" aria-hidden="true">◷</span><span>自定义时间</span>
-            </button>
           </div>
         </div>
       </aside>
@@ -90,7 +87,7 @@
       <section class="search-results wm-enter" style="--enter-delay: 250ms" aria-live="polite">
         <div class="results-head">
           <strong id="result-count">正在读取本地物品库…</strong>
-          <span class="sort-pill">最近优先 <span aria-hidden="true">⌄</span></span>
+          <span class="sort-pill" title="结果按最近观测/相关度排序">按相关度排序</span>
         </div>
         <div id="answer" class="answer help hidden"></div>
         <div id="results" class="results"></div>
@@ -104,6 +101,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261109-3"></script>
+  <script src="/static/app.js?v=20261116-3"></script>
 </body>
 </html>
