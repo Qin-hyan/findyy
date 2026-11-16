@@ -108,6 +108,10 @@ class MatchingConfig:
     )
     # 疑似重复轨迹提示阈值（仅提示，不自动合并）
     duplicate_suspect_threshold: float = 0.92
+    # 灰区自动落定：后续观测以足够高的分数再次匹配同一物品时，自动确认该物品名下的
+    # 灰区挂起观测（保守：仅同类、分数>=max(accept, min_score)、每帧最多 2 条）
+    auto_corroborate: bool = True
+    auto_corroborate_min_score: float = 0.90
     weights: MatchingWeights = field(default_factory=MatchingWeights)
     recency_tau_hours: float = 24.0
     prototype_alpha: float = 0.2

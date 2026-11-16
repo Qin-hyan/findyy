@@ -367,6 +367,16 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def pending_links_for_track(self, track_id: int, limit: int = 5) -> list[dict]:
+        """某物品名下仍挂起的灰区观测（用于后续强证据自动落定）。"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM pending_links WHERE status='pending' AND best_track_id=?"
+                " ORDER BY id ASC LIMIT ?",
+                (track_id, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def resolve_pending_link(
         self,
         pending_id: int,

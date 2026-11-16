@@ -52,6 +52,9 @@ matching:
   cross_class_factor: 0.92
   # 疑似重复轨迹提示阈值（只提示、不自动合并；有 GT 后再校准）
   duplicate_suspect_threshold: 0.92
+  # 灰区自动落定：后续观测高分匹配同一物品时，自动确认该物品名下的灰区挂起观测
+  auto_corroborate: true
+  auto_corroborate_min_score: 0.90
   weights:
     embedding: 0.70
     color: 0.15
