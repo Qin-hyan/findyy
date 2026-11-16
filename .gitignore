@@ -1,5 +1,6 @@
 # Build artifacts and local caches
 .tmp/
+.tmp_store/
 pytest-of-*/
 node_modules/
 .pnpm-store/

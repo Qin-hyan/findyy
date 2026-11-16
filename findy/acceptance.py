@@ -121,7 +121,9 @@ def summarize_device_status(status: dict) -> dict:
     wifi = _as_dict(status.get("wifi"))
     time_info = _as_dict(status.get("time"))
     camera = _as_dict(status.get("camera"))
-    stats = _as_dict(status.get("stats"))
+    # 真实固件（Findy M1，web_server.c:180）用 "captures" 返回拍摄统计；
+    # 历史测试桩/旧文档使用 "stats"。两者都接受，避免真实设备摘要静默变 null。
+    stats = _as_dict(status.get("captures") or status.get("stats"))
     return {
         "device": status.get("device"),
         "firmware": status.get("firmware"),
