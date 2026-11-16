@@ -148,7 +148,23 @@ git log --oneline -12
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
 
-## 10. 2026-11-17 增量：循环位置记忆 / 长期移动事件 / 用户日志 / VLM Adapter
+## 11. 2026-11-17 01:25 暂停点：Android 真机被阻塞
+
+- 用户已将手机接电脑，但本机 **无 ADB 设备**：
+  - `adb devices -l` 为空（WeChat 自带 adb 1.0.39；`adb kill-server/start-server` 后仍为空）；
+  - Windows USB 设备列表没有手机/MTP/ADB 接口，只有蓝牙音频设备（`mobile-hotspot Reno14 Pro` 仅是蓝牙名，不是已确认型号）；
+  - LAN 新出现 `10.14.162.106`（ARP，随机 MAC，疑似手机），但无 HTTP/无线 ADB 端口，无法据此操作。
+- 因此**无法在用户不在场时完成真实手机拍摄/上传**；按用户要求暂停目标，等待用户完成一次性手机设置。
+- 已完成且可复用：Android 采集页 `/mobile`、统一协议 `source_type=android`/`device_id`、本地设备登记、客户端质量/时钟差、暂停恢复；模拟页面 19/19，全量测试 246 passed。
+- 用户回来后需要做的最小操作：
+  1. 手机“设置 → 关于手机 → 连续点击版本号”开启开发者选项；
+  2. “开发者选项 → USB 调试”打开；USB 连接方式选“文件传输/MTP”；
+  3. 手机弹出“允许 USB 调试”时点允许（可勾选始终允许）；
+  4. 告诉我“已开启”，我执行 `adb devices` 并继续 P0/P1（型号/Android 版本/相机能力、真实拍摄/上传、ESP32 对照）。
+- 或者不需要 ADB：直接在同一 Wi-Fi 下打开 `http://<电脑IP>:8765/mobile`（服务需 `--host 0.0.0.0`），拍照上传；但型号/系统信息仍需你提供。
+- 暂停时分支/提交：`dev/esp32-mainline` @ `b255796`；工作区干净；未 push、未合并 main。
+
+## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM
 
 ### 已完成（代码+测试）
 - **位置学习 FIFO 存储（阶段 B）**：`position_samples`、`memory_storage_config`；额度用户可设（默认 256MB，实测单样本 ≈7KB）；FIFO 只淘汰未保护样本及 `data/memory_fifo/` 下自有 ROI 副本；单条超额保留并报 over_quota；统计基于当前保留样本。测试 7 项。
@@ -158,7 +174,7 @@ git log --oneline -12
 - **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片）、本地备份按钮；浏览器验收 42/42 PASS（隔离实例；截图 `docs/evidence/memory/`）。
 - **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、客户端质量检查、手动上传、暂停/恢复/退出），
   统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”；
-  本地 `devices` 登记清单（仅登记、非认证）。3+3 项测试 + 18/18 模拟手机页面验收；
+  本地 `devices` 登记清单（仅登记、非认证）。3+3 项测试 + 19/19 模拟手机页面验收；
   **真实手机拍摄/上传/型号/Android 版本/相机能力 NOT VERIFIED**（无 adb 设备）；后台/定时采集未实现，不伪造。
   设计见 `docs/design/android_capture.md`。
 - **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
