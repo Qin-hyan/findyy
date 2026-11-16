@@ -2892,6 +2892,39 @@ function initSettings() {
       await loadStorageSettings();
     });
   }
+  const backupButton = $("backup-now");
+  if (backupButton && !backupButton.dataset.bound) {
+    backupButton.dataset.bound = "1";
+    backupButton.addEventListener("click", async () => {
+      backupButton.disabled = true;
+      const resp = await api("/api/backup", { method: "POST" });
+      backupButton.disabled = false;
+      if (!resp || !resp.ok) {
+        toast(`备份失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast("本地备份已创建", true);
+      await loadStorageSettings();
+      await loadBackupStatus();
+    });
+  }
+}
+
+async function loadBackupStatus() {
+  const status = $("backup-status");
+  if (!status) return;
+  const data = await api("/api/backup/list");
+  if (!data || !data.ok) {
+    status.textContent = "读取备份列表失败";
+    return;
+  }
+  const backups = data.backups || [];
+  if (!backups.length) {
+    status.textContent = "还没有备份";
+    return;
+  }
+  const latest = backups[0];
+  status.textContent = `最近备份：${localDateLabel(latest.created_at_utc)} · 共 ${backups.length} 份`;
 }
 
 async function loadPageData() {
@@ -2934,6 +2967,7 @@ async function loadPageData() {
   }
   if (PAGE === "settings") {
     await loadStorageSettings();
+    await loadBackupStatus();
     return;
   }
   if (PAGE === "timeline") {

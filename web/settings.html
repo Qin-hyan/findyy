@@ -69,6 +69,21 @@
         用户日志及日志图片、用户固定内容。
       </p>
     </section>
+
+    <section class="storage-card wm-enter" id="backup-card" style="--enter-delay: 140ms" aria-label="本地备份">
+      <div class="storage-head">
+        <h2>本地备份</h2>
+        <span class="muted" id="backup-status">正在读取备份…</span>
+      </div>
+      <p class="storage-note">
+        备份包含：数据库、物品档案、用户日志与图片、位置记忆样本；不包含原始抓拍大图。
+        每个备份带校验清单，只保留最近 5 份；恢复请使用命令行 <code>python -m findy.backup restore</code>（会先自动创建安全备份）。
+      </p>
+      <div class="storage-form">
+        <button type="button" class="pending-btn is-primary" id="backup-now">立即备份</button>
+        <a class="muted" href="/api/backup/list" target="_blank" rel="noopener">查看备份列表 JSON</a>
+      </div>
+    </section>
   </main>
 
   <footer class="app-footer">

@@ -104,6 +104,7 @@
 - [x] T7-3 用户物品日志（文字/图片/编辑/软删/硬删；FIFO 永不清理；6 tests）
 - [x] T7-4 首页长期记忆卡片 + 物品详情位置/日志 + `/settings` 存储设置（浏览器 41/41）
 - [x] T7-5 用户主动登记物品档案（名称/类别/描述/照片；2 tests；浏览器 3 项）
+- [x] T7-6 本地备份/恢复（SQLite 在线备份 + 用户日志/照片/位置样本；5 tests；设置页按钮）
 - [x] T7-5 DB 迁移 v2→v5（副本实测，旧数据保留；回滚=恢复备份）
 - [x] T8-1 国内 VLM Provider Adapter（Qwen/Doubao/Ernie/GLM；统一 JSON schema；29 离线测试）
 - [x] T8-2 Benchmark 工具 dry-run（默认拒绝整图、无 Key 标 NOT_VERIFIED、费用 null）

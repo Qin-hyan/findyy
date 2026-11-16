@@ -31,6 +31,7 @@ from .acceptance import (
     summarize_device_status,
 )
 from .classes import load_catalog
+from .backup import BackupError, BackupManager
 from .cloud_sync import CloudSyncClient
 from .config import REPO_ROOT, Config, load_config
 from .db import Database
@@ -139,6 +140,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     memory_events = MemoryEventTracker(db, cfg)
     position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
     user_logs = UserLogStore(db, cfg.data_dir, cfg)
+    backups = BackupManager(cfg.db_path, cfg.data_dir, keep=5)
     # 自动采集循环：先写验收事件，再尽力同步到云端（失败不影响采集）
     def _on_capture_result(result, elapsed_ms: int) -> None:
         try:
@@ -659,6 +661,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return path.read_bytes() if path.exists() else None
         except OSError:
             return None
+
+    @app.post("/api/backup")
+    def create_backup():
+        try:
+            result = backups.create(label="manual")
+        except BackupError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        return {"ok": True, "backup": result}
+
+    @app.get("/api/backup/list")
+    def list_backups():
+        return {"ok": True, "backups": backups.list(), "keep": backups.keep}
 
     @app.get("/api/memory/storage")
     def memory_storage():

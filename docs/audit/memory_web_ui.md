@@ -3,7 +3,7 @@
 - 日期：2026-11-16
 - 代码：`web/index.html`、`web/items.html`、`web/settings.html`、`web/static/app.js`、`web/static/warm.css`、`findy/api.py`（页面路由）
 - 隔离实例：`127.0.0.1:8770`（MockDetector + replay + 临时 DB，未污染 `data/findy.sqlite`）
-- 浏览器验收：**41/41 PASS**（Playwright + Chromium 1254，无 console error）
+- 浏览器验收：**42/42 PASS**（Playwright + Chromium 1254，无 console error）
 - 证据截图：`docs/evidence/memory/home-memory.png`、`item-logs.png`、`settings-storage.png`、`object-create.png`
 
 ## 1. 首页长期记忆卡片
@@ -32,10 +32,11 @@
 ## 3. 存储设置页 `/settings`
 - 展示：已使用/额度/剩余/样本数、进度条、接近上限提示；FIFO 说明；受保护数据说明。
 - 设置：输入 MB 保存（PUT `/api/memory/storage`）、恢复默认（读取 `default_storage_bytes` 后 PUT）。
-- 浏览器实测：将额度设为 128MB 后输入框与使用量刷新（`settings-storage.png`）。
+- 本地备份：“立即备份”调用 `POST /api/backup`，显示最近备份时间与份数；恢复只走 CLI（见 `docs/design/backup_restore.md`）。
+- 浏览器实测：额度设为 128MB 后刷新；创建本地备份后状态更新（`settings-storage.png`）。
 - 入口：物品库工具栏“存储设置”、首页长期记忆区“存储设置”、物品详情“存储设置”。
 
-## 4. 浏览器验收（41/41 PASS，摘要）
+## 4. 浏览器验收（42/42 PASS，摘要）
 
 新增检查：
 
@@ -55,6 +56,7 @@
 | 12 | 用户登记物品出现在列表 | PASS |
 | 13 | 登记物品详情显示描述 | PASS |
 | 14 | 登记物品显示建档照片 | PASS |
+| 15 | 设置页可创建本地备份 | PASS |
 | — | 其余 27 项（来源横幅/质量/待确认/首页今天/查找默认引导/时间线） | PASS |
 
 ## 5. 诚实边界（不要误读）
@@ -77,6 +79,7 @@ D:\Anaconda3\python.exe .tmp\webcheck.py http://127.0.0.1:8770 .tmp_store\webche
 
 ## 7. 本轮验收补充
 
-- 浏览器最终：**41/41 PASS**（新增用户登记物品 3 项检查）。
-- 后端测试：`pytest tests` → **228 passed**（新增 `tests/test_object_create.py` 2 项）。
+- 浏览器最终：**42/42 PASS**（新增用户登记物品 3 项、本地备份 1 项）。
+- 后端测试：`pytest tests` → **233 passed**（新增 `tests/test_backup.py` 5 项）。
+- 设计：`docs/design/backup_restore.md`（备份范围、CLI、恢复安全、限制）。
 - 真实设备/真实图像上传仍未验证；本页截图中的回放数据均标 DEMO_SIMULATED。

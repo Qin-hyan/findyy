@@ -6,6 +6,7 @@
 - 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 阻塞（设备未上电）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 P0 + 首页长期记忆 + 物品日志 + 存储设置**；**新增：位置学习 FIFO 存储（阶段 B）+ 长期移动事件（C）+ 国内 VLM Adapter（D，真实调用 NOT VERIFIED）**
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 最近提交（新→旧）：
+  - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
   - `1e2468d` feat(objects): 用户主动登记物品档案（名称/类别/描述/照片）
   - `6328269` feat(vlm): 多图 pair 任务 + pair benchmark（离线）
   - `6e92138` docs: 检查点窗口/VLM 限制更新
@@ -70,9 +71,9 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **228 passed**（新增用户建档 2 项） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **233 passed**（新增本地备份 5 项） |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **41/41 PASS**（新增长期记忆卡片、物品日志创建/删除、存储额度保存、用户登记物品/描述/建档照片） |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **42/42 PASS**（长期记忆/日志 CRUD/存储设置/用户登记物品/本地备份） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
 | VLM dry-run | `python -m findy.vlm.benchmark --dry-run` | 0 请求、cost=null、4 家 DISABLED、全部 NOT_VERIFIED |
@@ -147,7 +148,8 @@ git log --oneline -12
 - **长期移动事件（阶段 C）**：`memory_events`；仅 matched/new/用户确认写入；同位置/时间异常不建卡；`gap_days = 本次移动 - 上次移动`（300 天示例可配置）；`dedupe_key` 幂等；dismiss/seen；日志明确关联 vs 时间接近（明确标注不确定）。测试 7 项。
 - **用户日志（阶段 E 后端）**：`user_logs` 文字/图片/编辑/软删除/硬删除；绝对路径不暴露；FIFO 永不清理。测试 6 项。
 - **API**：`/api/memory/storage`、`/api/memory/events(/long-term)`、`/api/memory/stats`、`/api/objects/{id}/logs` CRUD；物品详情含 move_events/logs/memory_stats。API 测试 4 项。
-- **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片，建档照片受保护）；浏览器验收 41/41 PASS（隔离实例；截图 `docs/evidence/memory/`）。
+- **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片）、本地备份按钮；浏览器验收 42/42 PASS（隔离实例；截图 `docs/evidence/memory/`）。
+- **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
 - **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 32 项（含 pair 3 项）；多图 pair（`image_bytes_b` + `pair_benchmark.py`）已离线实现；benchmark/pair dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**。
 - **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
 - 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
