@@ -156,7 +156,7 @@ git log --oneline -12
   `source_type=android`、device_id、时间同步、真机页面暂停恢复均 PASS（详见 §11 与 `docs/audit/android_real_20261117.md`）。
 - 恢复后优先级：
   1. ESP32 vs Android **同条件对照**（需 ESP32 在线；当前测试时 ESP32 离线）；
-  2. 真机页面“上传到 Findy”按钮链路（真机上传此前走统一 `/api/observe`）；
+  2. ~~真机页面“上传到 Findy”按钮链路~~（已完成，capture #2）；
   3. 云端真机链路（需用户明确云同步授权/地址）；
   4. 网页 IA 重构、人工 GT、VLM 真实 Benchmark（仍需 Key/授权）。
 - 恢复命令：`.\.venv314\Scripts\python.exe -m pytest tests -q`；真机 Android 页面用 `adb reverse tcp:8766 tcp:8766` + `http://127.0.0.1:8766/mobile`。
@@ -167,11 +167,10 @@ git log --oneline -12
 - 真实上传：`POST /api/observe`，`source_type=android`、`device_id=HONOR-HJC-AN90-real`、时间同步；
   8 检测（笔/笔记本/耳机/钥匙/钱包/键盘×2/鼠标），检测 8.08s，总 9.70s，质量 usable（过曝 1.9%）。
 - 真机页面：通过 `adb reverse tcp:8766` 打开 `http://127.0.0.1:8766/mobile`；安全上下文、时钟差 0s、设备登记成功；
-  **真机暂停/恢复 PASS**（截图本机，未提交）。
-- 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；原始照片与截图只在 `.tmp_store/android_device/`。
+  **真机暂停/恢复 PASS**；**真机页面“上传到 Findy”按钮 PASS**（capture #2：1200×1600/231KB、6 检测、6.83s）。
+- 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；浏览器相机权限仅用于拍摄；原始照片与截图只在 `.tmp_store/android_device/`。
 - 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
-- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、真机页面“上传”按钮链路（真机上传走统一 API）、
-  前置分辨率/传感器型号、后台采集、长期日常使用影响。
+- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
 - 测试：全量 246 passed；模拟手机页面 19/19；分支 `dev/esp32-mainline`，未 push。
 
 ## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM
