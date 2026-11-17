@@ -8,8 +8,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
-  - `0dc952e` test(cloud): 日志同步端到端（隔离云端 ASGI）
-  - `296dead` feat(cloud): 默认关闭的用户日志同步桥（仅文本）
+  - `597fd58` analysis: 真实数据重复档案候选（ESP32 9 对 / Android 2 对）
+  - `a3ad619` docs: 云端真实链路填空清单
   - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
@@ -149,6 +149,12 @@ git log --oneline -12
 - 云端同步默认关闭、只传元数据、replay 默认不上云；网页读云端尚未实现。
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
+
+## 14. 2026-11-18 00:22 夜间自主任务
+
+- 真实重复档案分析：ESP32 8 帧/29 档案/9 对候选（medium 6/low 3，无 high）；Android 5 帧/15 档案/2 对（high 1/medium 1）。证据 `docs/evidence/identity_duplicates_real_20261117.json`，审计 `docs/audit/identity_duplicates_real.md`，工具 `tools/analyze_duplicates.py`。**候选不是 GT，未自动合并。**
+- 已启动 **30 分钟真实 ESP32 soak**（180 次、10s 间隔，job `pwsh-c6ef55074b0d4403`），完成后按真实成功/失败统计，不提前宣称 PASS。
+- 用户作息：00:30–08:00 不做需要用户操作的事；本时段只做离线/代码/测试。
 
 ## 13. 交互与夜间执行规则（2026-11-17 23:52 修正）
 
