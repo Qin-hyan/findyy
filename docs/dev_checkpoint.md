@@ -8,8 +8,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
+  - `0dc952e` test(cloud): 日志同步端到端（隔离云端 ASGI）
   - `296dead` feat(cloud): 默认关闭的用户日志同步桥（仅文本）
-  - `327031b` feat(cloud): 云端用户日志 API
   - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
