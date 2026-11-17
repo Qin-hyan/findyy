@@ -106,17 +106,62 @@
     "secure_context": true,
     "clock_skew_seconds": 0,
     "device_registered": true,
-    "pause_resume": "PASS (real phone UI: 暂停采集 -> 恢复采集)"
+    "pause_resume": "PASS (real phone UI: 暂停采集 -> 恢复采集)",
+    "upload_button": {
+      "status": "PASS",
+      "capture_id": 2,
+      "captured_at_local": "2026-11-17 15:24:07",
+      "compressed_width": 1200,
+      "compressed_height": 1600,
+      "compressed_bytes": 231642,
+      "detections_count": 6,
+      "detect_ms": 6216,
+      "embed_ms": 253,
+      "process_ms": 6832,
+      "quality": {
+        "brightness": 85.26,
+        "overexposure_ratio": 0.0094,
+        "laplacian_var": 297.11,
+        "usable": true
+      },
+      "detections": [
+        {
+          "class_zh": "剪刀",
+          "link_status": "new"
+        },
+        {
+          "class_zh": "笔",
+          "link_status": "ambiguous"
+        },
+        {
+          "class_zh": "笔记本电脑",
+          "link_status": "matched"
+        },
+        {
+          "class_zh": "钥匙",
+          "link_status": "new"
+        },
+        {
+          "class_zh": "键盘",
+          "link_status": "matched"
+        },
+        {
+          "class_zh": "鼠标",
+          "link_status": "ambiguous"
+        }
+      ],
+      "note": "real phone page -> system camera -> browser compress -> page upload button; no gallery access"
+    }
   },
   "privacy": [
     "no app installed; no root; no factory reset",
     "did not browse gallery/DCIM; only the single newly captured file path was pulled for upload",
     "lock-screen and camera preview screenshots are local only and not committed",
-    "no notifications/contacts/messages read"
+    "no notifications/contacts/messages read",
+    "browser camera permission was granted on the phone to complete the real page upload; no gallery access"
   ],
   "not_verified": [
     "ESP32 vs Android same-condition comparison (ESP32 was offline at capture time)",
-    "real phone upload via the page's own upload button (real upload used unified /api/observe with same fields)",
     "background/timed capture",
     "long-term daily-use impact",
     "front camera actual resolution / camera model"

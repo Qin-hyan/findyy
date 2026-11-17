@@ -54,7 +54,7 @@
 | 验收项 | 状态 | 证据 |
 |---|---|---|
 | 真实手机拍摄 | **PASS** | 2026-11-17 15:07，后置 2064×4608，2.90MB；只拉取本次新照片 |
-| 真实图片上传 | **PASS** | `/api/observe` source_type=android 成功，8 个检测；见 `docs/audit/android_real_20261117.md` |
+| 真实图片上传 | **PASS** | ①系统相机→`/api/observe`（capture #1）；②真机页面按钮→系统相机→压缩→页面上传（capture #2，1200×1600/6 检测） |
 | 后端收到 `source_type=android` | **PASS** | `source_kind=android`、`device_id` 入库 |
 | `capture_time` 正确 | **PASS** | UTC `2026-11-17T07:07:17Z`、本地 15:07:17、`time_synced=1`；页面时钟差 0 秒 |
 | 进入现有处理链路 | **PASS** | 8 检测、质量/耗时/身份字段写入；总处理 9.70s（CPU） |
