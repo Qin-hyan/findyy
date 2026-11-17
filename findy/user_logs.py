@@ -90,6 +90,19 @@ class UserLogStore:
             log_id = int(cur.lastrowid)
         return self.get(log_id) or {}
 
+    def list_all(self, *, limit: int = 100) -> list[dict]:
+        """跨物品的日志流（系统观测事件不在此列表，避免与用户日志混淆）。"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT l.*, t.label AS object_label, oc.name_zh AS class_zh"
+                " FROM user_logs l JOIN tracks t ON t.id=l.object_id"
+                " LEFT JOIN object_classes oc ON oc.id=t.class_id"
+                " WHERE l.deleted_at_utc IS NULL"
+                " ORDER BY l.created_at_utc DESC, l.id DESC LIMIT ?",
+                (max(1, min(int(limit), 500)),),
+            ).fetchall()
+        return [self._view(dict(r)) for r in rows]
+
     def list(self, object_id: int, *, limit: int = 50, include_deleted: bool = False) -> list[dict]:
         where = "object_id=?" + ("" if include_deleted else " AND deleted_at_utc IS NULL")
         with self.db.connect() as conn:

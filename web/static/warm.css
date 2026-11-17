@@ -5194,3 +5194,70 @@ body.app-main .source-badge.src-android {
   color: #2f5d8a;
   border-color: rgba(64, 110, 165, 0.35);
 }
+
+/* ===== 物品日志页 ===== */
+body.app-main .logs-page {
+  max-width: 1100px;
+}
+body.app-main .logs-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 16px;
+}
+body.app-main .logs-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--site-line);
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+body.app-main .logs-list {
+  display: grid;
+  gap: 10px;
+}
+body.app-main .log-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--site-line);
+  border-radius: 14px;
+  background: #fff;
+}
+body.app-main .log-thumb {
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+body.app-main .log-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+body.app-main .log-object {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+body.app-main .log-title {
+  font-size: 0.88rem;
+}
+body.app-main .log-body {
+  margin: 0;
+  font-size: 0.86rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+body.app-main .log-time {
+  color: var(--site-ink-soft, #4a4a44);
+  font-size: 0.72rem;
+}
+@media (max-width: 640px) {
+  body.app-main .log-thumb { width: 64px; height: 64px; }
+}
