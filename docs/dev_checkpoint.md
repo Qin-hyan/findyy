@@ -80,7 +80,7 @@
 |---|---|---|
 | 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **249 passed**（新增日志页 2 项） |
 | 手机页面（模拟） | Android 412×915 Chromium | **19/19 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时钟差/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
-| 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
+| 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **45 passed**（新增用户日志 API 4 项） |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
 | 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **51/51 PASS**（新增物品日志页/删除） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
