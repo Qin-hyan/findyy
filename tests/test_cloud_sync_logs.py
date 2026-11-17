@@ -6,6 +6,12 @@ from findy.cloud_sync import CloudSyncClient
 from findy.user_logs import UserLogStore
 
 from tests.test_cloud_sync import FakePost, _capture_one, enable_cloud
+from urllib.parse import urlsplit
+
+from fastapi.testclient import TestClient
+
+from cloud.server.app import create_app as create_cloud_app
+from cloud.server.config import CloudSettings
 
 
 def _make_log(pipeline) -> dict:
@@ -50,3 +56,32 @@ def test_logs_sync_without_user_token_skips(pipeline):
     _make_log(pipeline)
     assert sync.sync_logs()["skipped"] is True
     assert fake.calls == []
+
+
+def test_logs_sync_end_to_end_to_local_cloud(pipeline, tmp_path):
+    """本地日志桥 → 真实 ASGI 云端 API（隔离 DB，非公网云）。"""
+    cloud_client = TestClient(
+        create_cloud_app(
+            CloudSettings(db_path=tmp_path / "cloud.sqlite", provisioning_key=None, token_pepper="")
+        )
+    )
+    user = cloud_client.post("/api/v1/users", json={"display_name": "日志用户"}).json()
+    _make_log(pipeline)
+
+    def post_to_cloud(url, headers, payload, timeout):
+        resp = cloud_client.post(urlsplit(url).path, headers=headers, json=payload)
+        return resp.status_code, resp.text
+
+    enable_cloud(pipeline.cfg)
+    pipeline.cfg.cloud.user_token = user["user_token"]
+    pipeline.cfg.cloud.include_logs = True
+    result = CloudSyncClient(pipeline.cfg, pipeline.db, post_to_cloud).sync_logs()
+    assert result["sent"] == 1 and result["failed"] == 0
+
+    listed = cloud_client.get(
+        "/api/v1/logs", headers={"Authorization": f"Bearer {user['user_token']}"}
+    )
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["count"] == 1
+    assert body["items"][0]["body"] == "只同步文本，不同步图片"
