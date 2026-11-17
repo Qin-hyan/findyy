@@ -9,9 +9,9 @@
 
 | 项目 | 结果 | 证据/说明 |
 |---|---|---|
-| 手机型号 | **NOT VERIFIED** | 本机无 `adb` 设备（WeChat 自带 adb 显示无设备）；Windows 蓝牙设备名显示 `mobile-hotspot Reno14 Pro`，只能作为候选，未通过系统/ADB 确认 |
-| Android 版本 | **NOT VERIFIED** | 未连接 USB 调试，无法读取 `ro.build.version.release` |
-| 相机能力（前后置/分辨率） | **NOT VERIFIED** | 未在真实设备打开采集页；页面会读取浏览器实际能力，但尚未执行 |
+| 手机型号 | **PASS** | HONOR **HJC-AN90**（`ro.product.model`，ADB 确认） |
+| Android 版本 | **PASS** | Android **10** / SDK **29** |
+| 相机能力（前后置/分辨率） | **部分 PASS** | 后置+前置、自动对焦、闪光灯、full level；后置实拍 2064×4608；前置分辨率/传感器型号未验证 |
 | 是否安装 App / Root / 恢复出厂 | 均未做 | 采用浏览器页面，不安装 APK、不 Root、不影响日常使用 |
 
 > 不能把“荣耀 80”或“mobile-hotspot Reno14 Pro”直接写成已确认设备；需用户确认型号或开启 USB 调试后再补 P0。
@@ -53,19 +53,23 @@
 
 | 验收项 | 状态 | 证据 |
 |---|---|---|
-| 真实手机拍摄 | **NOT VERIFIED** | 尚未在真实手机打开页面 |
-| 真实图片上传 | **NOT VERIFIED**（真实手机）；页面/接口 PASS | 手机模拟浏览器 13/13；API 测试 2 项 |
-| 后端收到 `source_type=android` | PASS（测试） | `source_kind=android`、`device_id` 入库 |
-| `capture_time` 正确 | PASS（测试） | 传入 UTC 时间原样入库，`time_synced=1`；页面显示手机/服务器时钟差，超 120 秒警告，但不擅自改时间 |
-| 进入现有处理链路 | PASS（测试） | 生成 capture/detection/quality 字段，可查询 |
-| 设备身份登记/绑定 | **PASS（本地登记，非认证）** | `devices` 表 + `POST /api/devices/register`、`GET /api/devices`；手机页自动登记；不签发 token，云端认证仍属阶段 4 |
-| 暂停/恢复/退出 | PASS（页面模拟） | 暂停后上传/文件选择禁用，恢复后可用；退出关闭 |
-| 不影响手机日常使用 | 设计上满足（浏览器、不安装） | 仍需真实手机确认 |
+| 真实手机拍摄 | **PASS** | 2026-11-17 15:07，后置 2064×4608，2.90MB；只拉取本次新照片 |
+| 真实图片上传 | **PASS** | `/api/observe` source_type=android 成功，8 个检测；见 `docs/audit/android_real_20261117.md` |
+| 后端收到 `source_type=android` | **PASS** | `source_kind=android`、`device_id` 入库 |
+| `capture_time` 正确 | **PASS** | UTC `2026-11-17T07:07:17Z`、本地 15:07:17、`time_synced=1`；页面时钟差 0 秒 |
+| 进入现有处理链路 | **PASS** | 8 检测、质量/耗时/身份字段写入；总处理 9.70s（CPU） |
+| 设备身份登记/绑定 | **PASS（本地登记，非认证）** | `devices` 表 + API；真机页面自动登记 |
+| 暂停/恢复/退出 | **PASS（真机）** | 真机页面“暂停采集→恢复采集”截图验证；退出逻辑已测 |
+| 不影响手机日常使用 | 设计上满足（浏览器、不安装） | 未装 App/未 Root；长期影响 NOT VERIFIED |
 | 后台采集 | **NOT VERIFIED / 未实现** | Android 限制，不伪造 |
 
 手机页面浏览器验收：页面加载、设备 ID、时钟差、压缩预览、客户端质量、上传成功、来源 android、设备登记、暂停/恢复、后端字段/尺寸、网页来源徽标等 19/19。
 
-## 5. 与 ESP32 对照（未完成，不得提前下结论）
+## 5. 与 ESP32 对照（同条件对照未完成，不得提前下结论）
+
+真实 Android 单帧：2064×4608、2.90MB、质量 usable（亮度 74.4、过曝 1.9%、清晰度 130.5）、8 检测、处理 9.70s。
+ESP32 早期真实帧：800×600、约 52KB、过曝 10.3%、7 检测；**拍摄时间/机位/角度不同，且测试时 ESP32 离线**，
+不能据此判断谁更好。严格同条件对照仍 **NOT VERIFIED**。
 
 | 维度 | ESP32-S3-EYE | Android | 结论 |
 |---|---|---|---|

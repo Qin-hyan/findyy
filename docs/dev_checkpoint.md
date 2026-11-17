@@ -148,21 +148,19 @@ git log --oneline -12
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
 
-## 11. 2026-11-17 01:35 暂停点：Android 真机已连 ADB，但手机锁屏
+## 11. 2026-11-17 15:12 Android 真机验收（进行中）
 
-- 用户已开启 USB 调试；`adb devices` 可见：
-  - 设备序列号 `ASLJUT1B03001298`（不写入仓库）；
-  - 厂商/型号：**HONOR HJC-AN90**（已通过 `getprop ro.product.model` 确认，不再是猜测）；
-  - Android 版本 **10**，SDK **29**；
-  - 相机能力（只读系统特性，未读用户文件/相册）：后置+前置、自动对焦、闪光灯、`camera.level.full`、manual sensor/post-processing。
-- **阻塞**：手机处于锁屏/AOD（`mWakefulness=Dozing`，`mDreamingLockscreen=true`），无法解锁；相机 Activity 虽被启动但被锁屏遮挡，无法取景/拍摄。需要用户本人解锁。
-- 隐私边界：本轮只读取系统属性、相机能力与**锁屏截图**；**没有**读取相册/DCIM/文件/通知/通讯录，也没有安装 App。相机照片尚未生成/拉取。
-- 用户回来后需要：
-  1. 解锁手机并保持屏幕点亮（最好停在桌面/相机预览，摄像头对准桌面）；
-  2. 若系统询问 USB 调试授权，点允许；
-  3. 回复“已解锁”，我再继续（目标当前 paused，需用户明确恢复）。
-- 已完成且可复用：Android 采集页 `/mobile`、统一协议 `source_type=android`/`device_id`、本地设备登记、客户端质量/时钟差、暂停恢复；模拟页面 19/19，全量测试 246 passed。
-- 暂停时分支/提交：`dev/esp32-mainline` @ `0fdd1ca`；工作区干净；未 push、未合并 main。
+- P0 已确认：**HONOR HJC-AN90**，Android **10**/SDK 29，后置+前置/自动对焦/闪光灯/full level。
+- 真实拍摄：后置 **2064×4608**，2,896,242 B，15:07:17；仅拉取本次新照片，未浏览相册/文件。
+- 真实上传：`POST /api/observe`，`source_type=android`、`device_id=HONOR-HJC-AN90-real`、时间同步；
+  8 检测（笔/笔记本/耳机/钥匙/钱包/键盘×2/鼠标），检测 8.08s，总 9.70s，质量 usable（过曝 1.9%）。
+- 真机页面：通过 `adb reverse tcp:8766` 打开 `http://127.0.0.1:8766/mobile`；安全上下文、时钟差 0s、设备登记成功；
+  **真机暂停/恢复 PASS**（截图本机，未提交）。
+- 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；原始照片与截图只在 `.tmp_store/android_device/`。
+- 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
+- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、真机页面“上传”按钮链路（真机上传走统一 API）、
+  前置分辨率/传感器型号、后台采集、长期日常使用影响。
+- 测试：全量 246 passed；模拟手机页面 19/19；分支 `dev/esp32-mainline`，未 push。
 
 ## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM
 
@@ -175,15 +173,15 @@ git log --oneline -12
 - **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、客户端质量检查、手动上传、暂停/恢复/退出），
   统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”；
   本地 `devices` 登记清单（仅登记、非认证）。3+3 项测试 + 19/19 模拟手机页面验收；
-  **真实手机拍摄/上传/型号/Android 版本/相机能力 NOT VERIFIED**（无 adb 设备）；后台/定时采集未实现，不伪造。
-  设计见 `docs/design/android_capture.md`。
+  **真机 HONOR HJC-AN90 / Android 10 实拍与上传 PASS（2026-11-17 15:07）**；后台/定时采集未实现，不伪造。
+  设计见 `docs/design/android_capture.md`；真机记录见 `docs/audit/android_real_20261117.md`。
 - **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
 - **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 32 项（含 pair 3 项）；多图 pair（`image_bytes_b` + `pair_benchmark.py`）已离线实现；benchmark/pair dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**。
 - **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
 - 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
 
 ### 未完成 / 下一步（按优先级）
-1. **Android P0（下一轮优先）**：确认真实手机型号/Android 版本/相机能力；当前无 adb 设备，蓝牙名 `mobile-hotspot Reno14 Pro` 只是候选，**不得当作已确认**。然后用 `python -m findy serve --host 0.0.0.0 --port 8765`，手机浏览器打开 `http://<PC-IP>:8765/mobile`，完成真实拍摄/上传/暂停验收与 ESP32 同条件对照。
+1. **Android 真机剩余项**：真机已确认 HJC-AN90/Android 10，拍摄+上传+暂停恢复 PASS；仍待 ESP32 同条件对照（测试时 ESP32 离线）、真机页面“上传”按钮链路、前置分辨率、后台采集。
 2. **真实 ESP32 长稳/断网/云端**：已有 10 分钟 soak/重启证据；下一步 30–60 分钟长稳、Wi‑Fi 重连、cloud 真机链路。
 3. **同一物品重复建档缺陷**：小目标保护已把部分 new 转为 pending；仍需 GT/会话级关联，不能用回放调参。
 4. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字。
