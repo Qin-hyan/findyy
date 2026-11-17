@@ -150,6 +150,14 @@ git log --oneline -12
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
 
+## 15. 2026-11-18 00:56 ESP32 30 分钟 soak：FAIL
+
+- 真实设备 180 次/10s：**成功 40，失败 140**（connection refused），seq 5–44 连续，中位 1.157s，max 3.928s。
+- 失败从 seq 44 后持续；设备仍 ping 通，`/api/status` 200，uptime 9.4h（无重启）；Wi‑Fi `disconnect_count=4785`。
+- 结论：30 分钟持续可用性 **FAIL**；10 分钟 20/20 不代表长稳。未改固件、未声称修复。
+- 证据：`docs/evidence/esp32_soak30_20261118.json`、`docs/audit/esp32_soak30_20261118.md`。
+- 下一步：固件 HTTP 连接/日志 + Wi‑Fi 稳定性排查；加退避/降频复测；必要时才改固件。
+
 ## 14. 2026-11-18 00:22 夜间自主任务
 
 - 真实重复档案分析：ESP32 8 帧/29 档案/9 对候选（medium 6/low 3，无 high）；Android 5 帧/15 档案/2 对（high 1/medium 1）。证据 `docs/evidence/identity_duplicates_real_20261117.json`，审计 `docs/audit/identity_duplicates_real.md`，工具 `tools/analyze_duplicates.py`。**候选不是 GT，未自动合并。**
