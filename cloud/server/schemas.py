@@ -310,3 +310,45 @@ class ConsentListResponse(BaseModel):
 
     items: list[ConsentOut]
     count: int
+
+
+# ---------------------------------------------------------------------------
+# 用户日志（仅文本/时间，不接受图像）
+# ---------------------------------------------------------------------------
+
+
+class UserLogCreateRequest(_StrictModel):
+    """用户日志创建请求；结构上禁止图像字段。"""
+
+    client_log_id: str = Field(min_length=1, max_length=128)
+    object_ref: str | None = Field(default=None, max_length=128)
+    title: str | None = Field(default=None, max_length=100)
+    body: str = Field(min_length=1, max_length=2000)
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def _require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("created_at 必须包含时区，例如 2026-11-16T01:00:00Z")
+        return value
+
+
+class UserLogOut(BaseModel):
+    log_id: int
+    client_log_id: str
+    object_ref: str | None
+    title: str | None
+    body: str
+    created_at: str
+    received_at: str
+
+
+class UserLogListResponse(BaseModel):
+    items: list[UserLogOut]
+    count: int
+
+
+class UserLogDeleteResponse(BaseModel):
+    deleted: bool
+    log_id: int
