@@ -30,11 +30,13 @@ from .repository import (
     create_device,
     create_profile,
     create_user,
+    create_user_log,
     delete_profile,
     find_profile_for_observation,
     get_device,
     get_profile_for_user,
     get_user_by_pk,
+    get_user_log_by_client_id,
     insert_observation,
     latest_consent,
     list_consents_for_user,
@@ -42,9 +44,11 @@ from .repository import (
     list_observations_for_device,
     list_observations_for_user,
     list_profiles_for_user,
+    list_user_logs,
     profile_stats,
     profile_timeline,
     record_consent,
+    soft_delete_user_log,
     update_device_token,
 )
 from .schemas import (
@@ -71,6 +75,10 @@ from .schemas import (
     ObservationOut,
     UserCreateRequest,
     UserCreateResponse,
+    UserLogCreateRequest,
+    UserLogDeleteResponse,
+    UserLogListResponse,
+    UserLogOut,
 )
 from .security import (
     DEVICE_TOKEN_PREFIX,
@@ -154,6 +162,18 @@ def _device_public_id(conn: sqlite3.Connection, device_pk: int | None) -> str | 
         "SELECT device_id FROM devices WHERE id = ?", (int(device_pk),)
     ).fetchone()
     return row["device_id"] if row is not None else None
+
+
+def _user_log_out(row: sqlite3.Row) -> UserLogOut:
+    return UserLogOut(
+        log_id=int(row["id"]),
+        client_log_id=row["client_log_id"],
+        object_ref=row["object_ref"],
+        title=row["title"],
+        body=row["body"],
+        created_at=row["created_at"],
+        received_at=row["received_at"],
+    )
 
 
 def _profile_out(conn: sqlite3.Connection, row: sqlite3.Row) -> ObjectOut:
@@ -610,6 +630,64 @@ def delete_object_profile(
 
 # ---------------------------------------------------------------------------
 # 授权（consent）
+# ---------------------------------------------------------------------------
+# 用户日志（仅文本，按用户隔离）
+
+
+@router.post("/logs", response_model=UserLogOut, status_code=201, tags=["logs"])
+def create_log(
+    payload: UserLogCreateRequest,
+    response: Response,
+    conn: sqlite3.Connection = Depends(get_conn),
+    user: sqlite3.Row = Depends(require_user),
+) -> UserLogOut:
+    """用户创建一条日志；``client_log_id`` 幂等，重复提交返回 200。"""
+    user_pk = int(user["id"])
+    existing = get_user_log_by_client_id(
+        conn, user_pk=user_pk, client_log_id=payload.client_log_id
+    )
+    if existing is not None:
+        response.status_code = 200
+        return _user_log_out(existing)
+    row = create_user_log(
+        conn,
+        user_pk=user_pk,
+        client_log_id=payload.client_log_id,
+        object_ref=payload.object_ref,
+        title=payload.title,
+        body=payload.body,
+        created_at=to_iso(payload.created_at),
+        received_at=utc_now_iso(),
+    )
+    return _user_log_out(row)
+
+
+@router.get("/logs", response_model=UserLogListResponse, tags=["logs"])
+def list_logs(
+    conn: sqlite3.Connection = Depends(get_conn),
+    user: sqlite3.Row = Depends(require_user),
+    limit: int = Query(default=50, ge=1, le=200),
+    before_id: int | None = Query(default=None, ge=1),
+) -> UserLogListResponse:
+    rows = list_user_logs(
+        conn, user_pk=int(user["id"]), limit=limit, before_id=before_id
+    )
+    items = [_user_log_out(r) for r in rows]
+    return UserLogListResponse(items=items, count=len(items))
+
+
+@router.delete("/logs/{log_id}", response_model=UserLogDeleteResponse, tags=["logs"])
+def delete_log(
+    log_id: int,
+    conn: sqlite3.Connection = Depends(get_conn),
+    user: sqlite3.Row = Depends(require_user),
+) -> UserLogDeleteResponse:
+    deleted = soft_delete_user_log(conn, user_pk=int(user["id"]), log_id=log_id)
+    if not deleted:
+        raise ApiError(404, "LOG_NOT_FOUND", "日志不存在或已删除")
+    return UserLogDeleteResponse(deleted=True, log_id=log_id)
+
+
 # ---------------------------------------------------------------------------
 
 

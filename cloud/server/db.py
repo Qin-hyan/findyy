@@ -96,6 +96,23 @@ CREATE TABLE IF NOT EXISTS consents (
 
 CREATE INDEX IF NOT EXISTS idx_consents_device_scope
     ON consents (device_pk, scope, id DESC);
+
+-- 用户主动日志：仅文本元数据，不接收图像；按用户隔离，幂等 client_log_id
+CREATE TABLE IF NOT EXISTS user_logs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_pk       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_log_id TEXT    NOT NULL,
+    object_ref    TEXT,
+    title         TEXT,
+    body          TEXT    NOT NULL,
+    created_at    TEXT    NOT NULL,
+    received_at   TEXT    NOT NULL,
+    deleted_at    TEXT,
+    UNIQUE (user_pk, client_log_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_logs_user_time
+    ON user_logs (user_pk, created_at DESC);
 """
 
 

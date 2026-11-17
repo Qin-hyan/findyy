@@ -14,7 +14,7 @@ Android 真机采集/页面上传/暂停恢复也已完成；但“同一物品�
 - 分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 最近关键提交：`ae14089`（同桌面 ESP32/Android 对照）、`f096a57`（物品日志页）、`09b25d4`（EXIF 纠正）、`d70ccc5`（检查点）
 - 全量测试：`pytest tests` → **249 passed**
-- 云端独立服务：`pytest cloud/tests` → **41 passed**
+- 云端独立服务：`pytest cloud/tests` → **45 passed**
 - 浏览器隔离验收：**50/50 PASS**（长期记忆、日志、存储设置、登记物品、备份、档案管理、疑似重复、物品日志页）
 - 数据库 schema：`user_version=5`；新增位置样本/移动事件/用户日志/设备登记/备份相关字段
 - 真实设备：ESP32-S3-EYE（OV2640，findy-m1-camera）+ HONOR HJC-AN90（Android 10）
@@ -33,6 +33,7 @@ Android 真机采集/页面上传/暂停恢复也已完成；但“同一物品�
 | 位置记忆 FIFO | 额度/淘汰/保护/统计；用户日志/照片永不清理 |
 | 长期移动事件 | 两次确认移动间隔（300 天示例可配置）、幂等、不误触发、日志关联 |
 | 国内 VLM Adapter（离线） | 4 家 Provider、统一 schema、29 项离线测试、dry-run 不发请求 |
+| 云端用户日志 API | 用户令牌 CRUD、幂等、软删除、用户隔离、拒绝图像字段；本地→云端推送尚未接入 |
 
 ## FAIL / 已知缺陷
 

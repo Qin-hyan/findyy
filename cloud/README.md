@@ -136,6 +136,7 @@ SQLite 表（`cloud/server/db.py`）：
 | `object_profiles` | 物品档案 | `profile_id` 唯一；归属用户；可绑定设备与 `object_ref` |
 | `observations` | 观测事件 | `UNIQUE(device_pk, client_event_id)` 保证幂等；可关联档案（级联删除） |
 | `consents` | 授权记录 | 追加式，最新一条生效；`scope` 当前仅 `observation.upload` |
+| `user_logs` | 用户主动日志 | 仅文本；`UNIQUE(user_pk, client_log_id)` 幂等；软删除；不接受图像字段 |
 
 时间统一存 UTC ISO 8601（`...Z`）；关联的观测在档案创建时按
 `object_ref` 精确匹配（无 `object_ref` 时按类别）**补挂**，之后的新观测自动关联。
@@ -335,6 +336,29 @@ SQLite 表（`cloud/server/db.py`）：
 → `200`（追加一条记录，最新一条生效）
 
 ---
+
+### 5.7 用户日志（用户令牌）
+
+`POST /api/v1/logs` 只接收文本与时间，结构上拒绝 `image_base64` 等图像字段；
+`client_log_id` 幂等（重复提交返回 200 与同一条日志）。
+
+```json
+{"client_log_id": "local-log-1", "object_ref": "track-7",
+ "title": "耳机位置", "body": "今天把耳机放在显示器下方。",
+ "created_at": "2026-11-17T15:00:00+08:00"}
+```
+
+→ `201`（或重复时 `200`）
+
+```json
+{"log_id": 1, "client_log_id": "local-log-1", "object_ref": "track-7",
+ "title": "耳机位置", "body": "今天把耳机放在显示器下方。",
+ "created_at": "2026-11-17T07:00:00Z", "received_at": "2026-11-17T07:00:01Z"}
+```
+
+`GET /api/v1/logs?limit=50&before_id=...` → `200`，仅返回当前用户的未删除日志。
+`DELETE /api/v1/logs/{log_id}` → `200` 软删除；重复删除/他人日志返回 404。
+**注意**：当前只提供云端 API 与测试，主服务尚未把本地日志推送到云端（无授权时不得自动上传）。
 
 ## 6. 测试
 
