@@ -28,6 +28,20 @@ def test_valid_jpeg_detection():
     assert not is_valid_jpeg(b"\xff\xd8truncated")
 
 
+def test_load_image_applies_exif_orientation():
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    image = Image.new("RGB", (40, 20), (90, 120, 160))
+    exif = Image.Exif()
+    exif[274] = 6  # rotate 90°
+    image.save(buf, format="JPEG", exif=exif.tobytes())
+    loaded = load_image(buf.getvalue())
+    assert loaded.size == (20, 40), "EXIF orientation 6 应旋转为竖图"
+
+
 def test_load_image_rejects_non_jpeg():
     with pytest.raises(ValueError):
         load_image(b"GIF89a....")

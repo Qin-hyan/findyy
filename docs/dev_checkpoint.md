@@ -78,7 +78,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **246 passed**（Android 协议/页面 3 + 设备登记 3） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **247 passed**（新增 EXIF orientation 1 项） |
 | 手机页面（模拟） | Android 412×915 Chromium | **19/19 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时钟差/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
@@ -169,6 +169,7 @@ git log --oneline -12
   8 检测（笔/笔记本/耳机/钥匙/钱包/键盘×2/鼠标），检测 8.08s，总 9.70s，质量 usable（过曝 1.9%）。
 - 真机页面：通过 `adb reverse tcp:8766` 打开 `http://127.0.0.1:8766/mobile`；安全上下文、时钟差 0s、设备登记成功；
   **真机暂停/恢复 PASS**；**真机页面“上传到 Findy”按钮 PASS**（capture #2：1200×1600/231KB、6 检测、6.83s）。
+- 后端 `load_image` 增加 EXIF Orientation 纠正（手机照片常见旋转）；真机样张 orientation=1，无额外旋转。
 - 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；浏览器相机权限仅用于拍摄；原始照片与截图只在 `.tmp_store/android_device/`。
 - 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
 - NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
