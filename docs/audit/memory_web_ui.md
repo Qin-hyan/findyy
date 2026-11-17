@@ -3,7 +3,7 @@
 - 日期：2026-11-16
 - 代码：`web/index.html`、`web/items.html`、`web/settings.html`、`web/static/app.js`、`web/static/warm.css`、`findy/api.py`（页面路由）
 - 隔离实例：`127.0.0.1:8770`（MockDetector + replay + 临时 DB，未污染 `data/findy.sqlite`）
-- 浏览器验收：**50/50 PASS**（Playwright + Chromium 1254，无 console error）
+- 浏览器验收：**51/51 PASS**（Playwright + Chromium 1254，无 console error）
 - 证据截图：`docs/evidence/memory/home-memory.png`、`item-logs.png`、`settings-storage.png`、`object-create.png`
 
 ## 1. 首页长期记忆卡片
@@ -70,8 +70,10 @@
 | 20 | 确认合并后重复减少 | PASS |
 | 21 | 日志页显示用户日志 | PASS |
 | 22 | 日志页有日志卡片 | PASS |
+| 23 | 日志页删除日志 | PASS |
 | 21 | 日志页显示用户日志 | PASS |
 | 22 | 日志页有日志卡片 | PASS |
+| 23 | 日志页删除日志 | PASS |
 | — | 其余 27 项（来源横幅/质量/待确认/首页今天/查找默认引导/时间线） | PASS |
 
 ## 5. 诚实边界（不要误读）
@@ -94,7 +96,7 @@ D:\Anaconda3\python.exe .tmp\webcheck.py http://127.0.0.1:8770 .tmp_store\webche
 
 ## 7. 本轮验收补充
 
-- 浏览器最终：**50/50 PASS**（新增物品日志页 2 项）。
+- 浏览器最终：**51/51 PASS**（新增物品日志页 2 项）。
 - 后端测试：`pytest tests` → **249 passed**（日志页 2 项、EXIF 1 项等）。
 - 设计：`docs/design/backup_restore.md`、`docs/design/duplicate_audit.md`。
 - 真实设备/真实图像上传仍未验证；本页截图中的回放数据均标 DEMO_SIMULATED。

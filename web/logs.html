@@ -91,6 +91,7 @@
             ${log.title ? `<strong class="log-title">${escapeHtml(log.title)}</strong>` : ""}
             <p class="log-body">${escapeHtml(log.body || "")}</p>
             <span class="log-time">${escapeHtml(localTime(log.created_at_utc))}${log.is_pinned ? " · 固定" : ""}</span>
+            <button type="button" class="log-delete" data-log-id="${log.id}">删除</button>
           </div>
         </article>`)
         .join("");
@@ -111,6 +112,22 @@
     }
 
     filterEl.addEventListener("input", render);
+    listEl.addEventListener("click", async (event) => {
+      const btn = event.target.closest("[data-log-id]");
+      if (!btn) return;
+      if (!confirm("删除这条用户日志？删除后不可恢复。")) return;
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`/api/logs/${btn.dataset.logId}`, { method: "DELETE" });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || "删除失败");
+        allLogs = allLogs.filter((x) => String(x.id) !== btn.dataset.logId);
+        render();
+      } catch (err) {
+        btn.disabled = false;
+        alert(`删除失败：${err.message || err}`);
+      }
+    });
     load();
   </script>
 </body>

@@ -5258,6 +5258,18 @@ body.app-main .log-time {
   color: var(--site-ink-soft, #4a4a44);
   font-size: 0.72rem;
 }
+body.app-main .log-delete {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border: 1px solid #e3c9c2;
+  border-radius: 999px;
+  background: transparent;
+  color: #8a3b2a;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
 @media (max-width: 640px) {
   body.app-main .log-thumb { width: 64px; height: 64px; }
 }
