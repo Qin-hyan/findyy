@@ -48,7 +48,7 @@
 | 1 数据集与视觉评估 | 进行中（基建完成，GT 待人工） | 数据集目录/清单/标注/划分/评估脚本可重复运行（27 测试）；真实 12 张图 6 张 AI 初标、0 张人工 verified；精度指标 NOT_VERIFIED |
 | 2 ESP32 视觉与身份记忆升级 | 核心完成（身份 v2 + 质量门控），问题 A 剩余待做 | 身份 v2 回归：new_tracks_on_known 4→2、笔记本 4→2 track（`docs/audit/identity_v2_results.md`）；质量门控真实 12 张验证（`docs/audit/quality_gate.md`）；ROI/分块/多尺度/超分仍未做 |
 | 3 ESP32 持续运行与可靠性 | **10 分钟 soak/重启 PASS；30–60min/断网未验证** | 8/8 + 20/20 soak、seq 单调、中位 1.02/1.32s；硬复位后自启动/联网、seq 归零；工具 `tools/esp32_soak.py` |
-| 4 云端架构与服务 | 骨架 + 本地→云端观测桥完成；真机/网页未接 | `cloud/` 41 测试；`findy/cloud_sync.py` 10 测试（真实 cloud 集成、默认关闭、只传元数据） |
+| 4 云端架构与服务 | 骨架 + 本地→云端观测/日志桥完成；真机/网页未接 | `cloud/` 45 测试；`findy/cloud_sync.py` 13 测试（观测桥 + 默认关闭的文本日志桥、隔离云 E2E） |
 | 5 物品档案、日志与网页体验 | P0 + 首页长期记忆 + 物品日志 + 存储设置完成；IA 重构未做 | 来源横幅/去假控件/待确认/首页今天/质量徽标/长期记忆卡片/日志 CRUD/`/settings`；浏览器 38/38 |
 | 7 位置记忆循环存储（新增） | B/C 完成，真实长期运行未验证 | FIFO 额度/淘汰/保护/统计（7 tests）；长期移动事件与 300 天间隔（7 tests）；用户日志（6 tests）；迁移 v2→v5 实测 |
 | 8 国内 VLM API（新增） | Adapter + 离线测试完成；真实 Benchmark 未验证 | `findy/vlm/` 4 家 Provider、29 离线测试、dry-run；无 Key/授权 → 真实调用 NOT VERIFIED；多图 pair 任务未实现 |
@@ -89,6 +89,8 @@
 
 - [x] T4-0 云端最小可运行骨架（`cloud/`，41 测试，2026-11-16）
 - [x] T4-1 本地→云端观测同步桥（`findy/cloud_sync.py`，10 测试，默认关闭/只传元数据/replay 不上云）
+- [x] T4-1b 云端用户日志 API + 默认关闭的文本同步桥（`cloud/user_logs`、`sync_logs`，45+3 测试；隔离云 E2E PASS；真实云未接）
+- [x] T2-10 真实数据重复档案量化（ESP32 29 档案/9 候选；Android 15/2；工具 `tools/analyze_duplicates.py`；无 GT 不自动合并）
 - [ ] T4-2 云端接入真实设备与网页读取：ESP32→本地→云端→网页（含授权、ROI 按需上传、TLS/反代、监控日志）
 - [ ] T4-3 设备-用户绑定与物品档案/日志双向同步（冲突解决、幂等、删除传播）
 - [x] T5-0 网页四页职责/数据来源审计与 IA 方案（`docs/audit/web_pages.md`）
