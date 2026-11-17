@@ -358,7 +358,8 @@ SQLite 表（`cloud/server/db.py`）：
 
 `GET /api/v1/logs?limit=50&before_id=...` → `200`，仅返回当前用户的未删除日志。
 `DELETE /api/v1/logs/{log_id}` → `200` 软删除；重复删除/他人日志返回 404。
-**注意**：当前只提供云端 API 与测试，主服务尚未把本地日志推送到云端（无授权时不得自动上传）。
+**注意**：主服务提供默认关闭的日志同步桥（`cloud.include_logs=true` + `cloud.user_token`），
+不会在未授权时自动上传；本轮云端 API 用隔离测试验证，未做真实云地址/真实 ESP32 日志上云。
 
 ## 6. 测试
 

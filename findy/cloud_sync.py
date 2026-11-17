@@ -71,6 +71,17 @@ class CloudSyncClient:
             and self.cloud.device_token.strip()
         )
 
+    @property
+    def logs_configured(self) -> bool:
+        """用户日志同步还需独立的用户令牌 + 显式 include_logs 开关。"""
+        return bool(
+            self.cloud.enabled
+            and self.cloud.consent
+            and self.cloud.include_logs
+            and self.cloud.base_url.strip()
+            and self.cloud.user_token.strip()
+        )
+
     def _source_allowed(self, source_kind: str) -> bool:
         if source_kind == "esp32":
             return True
@@ -86,6 +97,9 @@ class CloudSyncClient:
             "configured": self.configured,
             "consent": bool(self.cloud.consent),
             "token_configured": bool(self.cloud.device_token.strip()),
+            "user_token_configured": bool(self.cloud.user_token.strip()),
+            "include_logs": bool(self.cloud.include_logs),
+            "logs_configured": self.logs_configured,
             "base_url": self.cloud.base_url if self.cloud.enabled else None,
             "include_replay": bool(self.cloud.include_replay),
             "outbox": self.db.cloud_outbox_stats(),
@@ -156,7 +170,46 @@ class CloudSyncClient:
         for payload in events:
             self.db.enqueue_cloud_event(capture_id, payload["client_event_id"], payload)
         outcome = self.flush()
-        return {"ok": True, "skipped": False, "enqueued": len(events), **outcome}
+        return {"ok": True, "skipped": False, "enqueued": len(events), **outcome, "logs": self.sync_logs()}
+
+    def sync_logs(self, limit: int = 20) -> dict:
+        """把本地用户日志推到云端（仅文本；默认关闭，需 include_logs + 用户令牌）。
+
+        不做本地日志发件箱：云端以 ``client_log_id`` 幂等，重复推送安全。
+        """
+        if not self.logs_configured:
+            return {"attempted": 0, "sent": 0, "failed": 0, "skipped": True, "reason": "日志云同步未启用"}
+        from .user_logs import UserLogStore
+
+        url = self.cloud.base_url.rstrip("/") + "/api/v1/logs"
+        headers = {
+            "Authorization": f"Bearer {self.cloud.user_token}",
+            "Content-Type": "application/json",
+        }
+        attempted = sent = failed = 0
+        for item in UserLogStore(self.db, self.cfg.data_dir, self.cfg).list_all(
+            limit=max(1, min(int(limit), 100))
+        ):
+            attempted += 1
+            payload = {
+                "client_log_id": f"findy-local-log-{item['id']}",
+                "object_ref": str(item["object_id"]),
+                "title": item.get("title"),
+                "body": item.get("body") or "",
+                "created_at": item["created_at_utc"],
+            }
+            try:
+                code, body = self.post_fn(url, headers, payload, float(self.cloud.timeout_seconds))
+            except Exception as exc:
+                failed += 1
+                log.warning("日志云同步失败 log=%s: %s", item["id"], exc)
+                continue
+            if 200 <= int(code) < 300:
+                sent += 1
+            else:
+                failed += 1
+                log.warning("日志云同步被拒绝 log=%s: HTTP %s %s", item["id"], code, str(body)[:200])
+        return {"attempted": attempted, "sent": sent, "failed": failed, "skipped": False}
 
     # ---------------- 上传 ----------------
     def flush(self, limit: int = 20) -> dict:
