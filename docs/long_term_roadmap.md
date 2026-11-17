@@ -108,6 +108,7 @@
 - [x] T7-7 物品档案编辑/归档/恢复（PATCH/DELETE/restore；3 tests；浏览器 3 项）
 - [x] T7-8 疑似重复档案审计 + 用户确认合并（3 对真机候选；2 tests；浏览器 3 项；不自动合并）
 - [x] T6-1 真机短时联调（ESP32-S3-EYE + OV2640；3 抓拍/26 检测/12 matched/13 new/1 pending；网页“真机”）
+- [x] T5-2 跨物品“物品日志”页 `/logs`（用户日志与系统事件分开；2 tests；浏览器 50/50）
 - [x] T7-5 DB 迁移 v2→v5（副本实测，旧数据保留；回滚=恢复备份）
 - [x] T8-1 国内 VLM Provider Adapter（Qwen/Doubao/Ernie/GLM；统一 JSON schema；29 离线测试）
 - [x] T8-2 Benchmark 工具 dry-run（默认拒绝整图、无 Key 标 NOT_VERIFIED、费用 null）
