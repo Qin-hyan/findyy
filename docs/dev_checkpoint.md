@@ -172,7 +172,7 @@ git log --oneline -12
 - 后端 `load_image` 增加 EXIF Orientation 纠正（手机照片常见旋转）；真机样张 orientation=1，无额外旋转。
 - 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；浏览器相机权限仅用于拍摄；原始照片与截图只在 `.tmp_store/android_device/`。
 - 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
-- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
+- NOT VERIFIED：ESP32 vs Android **严格同条件**对照（近时间对照已做：Android 4608×2064/9 检测/8.65s，ESP32 800×600/7 检测/14.76s；机位不同且 ESP32 15:42 被碰歪）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
 - 测试：全量 246 passed；模拟手机页面 19/19；分支 `dev/esp32-mainline`，未 push。
 
 ## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM
