@@ -1,0 +1,29 @@
+{
+  "test": "ESP32 30-minute capture soak",
+  "started_at_local": "2026-11-18T00:20:44+08:00",
+  "finished_at_local": "2026-11-18T00:56:33+08:00",
+  "cycles": 180,
+  "interval_seconds": 10,
+  "success": 40,
+  "errors": 140,
+  "seqs": "5..44 continuous; seq_monotonic=true",
+  "latency_ms": {"median": 1156.9, "max": 3928.3},
+  "failure": "URLError [WinError 10061] connection refused; all failures after seq 44 (last successful capture 00:28:47 local)",
+  "device_after": {
+    "ping": "reachable",
+    "status_http": 200,
+    "uptime_ms": 33979264,
+    "wifi_disconnect_count": 4785,
+    "last_disconnect_reason": 201,
+    "captures_total": 45,
+    "captures_ok": 45,
+    "captures_fail": 0,
+    "free_internal": 210292
+  },
+  "verdict": "FAIL for 30-minute continuous availability: HTTP refused 140/180 cycles while device stayed pingable; no reboot evidence; Wi-Fi disconnect counter is very high. Need firmware/AP-side investigation before claiming long-run reliability.",
+  "notes": [
+    "This is real ESP32 hardware, not replay.",
+    "10-minute soak earlier was 20/20 success; 30-minute soak exposes a later failure mode.",
+    "Do not claim the failure is fixed; no firmware change made in this test."
+  ]
+}
