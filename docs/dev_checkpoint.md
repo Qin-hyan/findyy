@@ -8,8 +8,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
+  - `4ccf2f0` test(compare): ESP32 vs Android 近时间对照（非严格）
   - `09b25d4` fix(imaging): EXIF Orientation 纠正
-  - `458908f` test(android): 真机页面“上传”按钮 PASS（capture #2）
   - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
