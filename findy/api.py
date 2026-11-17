@@ -328,6 +328,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 status_code=500,
             )
 
+    @app.post("/api/cloud/logs/flush")
+    def cloud_logs_flush(limit: int = 20):
+        """手动同步用户日志；需 include_logs + 用户令牌，默认关闭。"""
+        try:
+            return {"ok": True, **cloud_sync.sync_logs(limit=max(1, min(limit, 100)))}
+        except Exception as exc:
+            log.exception("手动日志云同步失败")
+            return JSONResponse(
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                status_code=500,
+            )
+
     @app.get("/api/status")
     def status():
         pipe = pipeline.status()

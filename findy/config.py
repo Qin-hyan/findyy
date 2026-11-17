@@ -129,8 +129,10 @@ class CloudConfig:
     enabled: bool = False
     base_url: str = "http://127.0.0.1:8780"
     device_token: str = ""
+    user_token: str = ""
     consent: bool = False
     include_replay: bool = False
+    include_logs: bool = False
     timeout_seconds: float = 5.0
     max_attempts: int = 5
 
@@ -221,6 +223,7 @@ class Config:
             "cloud_base_url": self.cloud.base_url if self.cloud.enabled else None,
             "cloud_consent": self.cloud.consent,
             "cloud_include_replay": self.cloud.include_replay,
+            "cloud_include_logs": self.cloud.include_logs,
             "db_path": str(self.db_path),
         }
 
@@ -336,4 +339,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         cfg.cloud.device_token = os.environ["FINDY_CLOUD_DEVICE_TOKEN"]
     if os.environ.get("FINDY_CLOUD_CONSENT"):
         cfg.cloud.consent = os.environ["FINDY_CLOUD_CONSENT"].strip().lower() in {"1", "true", "yes", "on"}
+    if os.environ.get("FINDY_CLOUD_USER_TOKEN"):
+        cfg.cloud.user_token = os.environ["FINDY_CLOUD_USER_TOKEN"]
+    if os.environ.get("FINDY_CLOUD_INCLUDE_LOGS"):
+        cfg.cloud.include_logs = os.environ["FINDY_CLOUD_INCLUDE_LOGS"].strip().lower() in {"1", "true", "yes", "on"}
     return cfg
