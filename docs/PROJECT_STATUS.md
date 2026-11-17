@@ -44,6 +44,8 @@ Android 真机采集/页面上传/暂停恢复也已完成；但“同一物品�
 3. **ESP32 vs Android 严格同角度对照未完成**：只做了同桌面 1 分钟内、不同机位的近同时对照，
    不能判定谁识别更好。
 4. 实时相机（页面 getUserMedia）真机点击未出现预览 → NOT VERIFIED。
+5. **ESP32 30 分钟 soak FAIL**：40/180 成功，140 次 connection refused；设备仍 ping 通、
+   uptime 无重启迹象，但 Wi‑Fi `disconnect_count=4785`。见 `docs/audit/esp32_soak30_20261118.md`。
 
 ## NOT VERIFIED
 
