@@ -131,12 +131,14 @@ function renderProvenanceBanner(src, statusOk) {
   }
   const type = src?.type || "unknown";
   const remaining = src?.replay_remaining;
-  el.hidden = false;
   if (type === "esp32") {
-    el.className = "provenance-banner is-real";
-    el.innerHTML =
-      "<strong>真实设备采集</strong> · ESP32-S3-EYE（来自本机服务）";
-  } else if (type === "replay") {
+    // 真实设备不额外显示绿色横幅；采集来源仍由页面徽标标注。
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  if (type === "replay") {
     el.className = "provenance-banner is-simulated";
     el.innerHTML =
       `<strong>图片回放演示（DEMO_SIMULATED）</strong> · 当前数据来自回放帧，不是真实设备画面` +
