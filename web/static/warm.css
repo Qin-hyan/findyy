@@ -5297,3 +5297,21 @@ body.app-main .cloud-item strong { font-size: 0.9rem; }
 body.app-main .cloud-item p { margin: 4px 0; font-size: 0.78rem; color: #4a4a44; }
 body.app-main .cloud-attrs { font-size: 0.7rem; color: #6b6f66; }
 body.app-main .cloud-error { color: #8a3b2a; font-size: 0.82rem; }
+
+/* ===== 连续拍图（只记录） ===== */
+body.app-main .record-panel {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--site-line);
+  border-radius: 16px;
+  background: #fff;
+}
+body.app-main .record-actions { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
+body.app-main #record-img {
+  display:block;
+  width:100%;
+  max-width:640px;
+  margin-top:10px;
+  border-radius:12px;
+  border:1px solid var(--site-line);
+}

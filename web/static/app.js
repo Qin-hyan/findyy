@@ -728,6 +728,47 @@ function renderCloudVlm(cloud) {
     </article>`).join("");
 }
 
+async function refreshRecordStatus() {
+  try {
+    const data = await api("/api/record/status");
+    const s = data.status || {};
+    state.recording = !!s.running;
+    const btn = $("record-btn");
+    if (btn) btn.textContent = s.running ? "停止连续拍图" : "开始连续拍图";
+    setText("record-status", s.running
+      ? `运行中 · ${s.frames || 0} 帧 · 每 ${Number(s.interval_seconds || 0).toFixed(1)}s · 失败 ${s.failures || 0}`
+      : `未运行 · 已记录 ${s.frames || 0} 帧`);
+    const img = $("record-img");
+    if (img && data.latest?.file) {
+      img.hidden = false;
+      img.src = `/api/record/latest/image?t=${Date.now()}`;
+    }
+  } catch (err) {
+    setText("record-status", `录制状态不可用：${err.message || err}`);
+  }
+}
+
+async function toggleRecord() {
+  const running = !!state.recording;
+  const data = await api(running ? "/api/record/stop" : "/api/record/start", { method: "POST" });
+  if (!data.ok) { toast(data.error || "录制操作失败"); return; }
+  await refreshRecordStatus();
+  toast(running ? "连续拍图已停止" : "连续拍图已启动（只记录，不跑模型）", true);
+}
+
+async function analyzeRecordLatest() {
+  try {
+    setText("capture-status", "正在识别最新录制帧…");
+    const data = await api("/api/record/analyze-latest", { method: "POST" });
+    if (!data.ok) throw new Error(data.error || "识别失败");
+    setText("capture-status", `最新录制帧：${(data.detections || []).length} 个物品`);
+    await Promise.all([showCapture(data.capture_id), loadStatus()]);
+    await loadObserveRecent();
+  } catch (err) {
+    setText("capture-status", `识别最新帧失败：${err.message || err}`);
+  }
+}
+
 async function toggleAuto() {
   const path = state.autoRunning ? "/api/service/stop" : "/api/service/start";
   const data = await api(path, { method: "POST" });
@@ -2879,6 +2920,10 @@ function initObserve() {
       summarize?.focus({ preventScroll: true });
     });
   }
+  $("record-btn")?.addEventListener("click", toggleRecord);
+  $("record-analyze")?.addEventListener("click", analyzeRecordLatest);
+  refreshRecordStatus();
+  setInterval(refreshRecordStatus, 5000);
   bindSummaryOverlay();
 }
 

@@ -118,6 +118,19 @@
       <div id="cloud-vlm-body" class="cloud-vlm-body"></div>
     </section>
 
+    <section class="record-panel wm-enter" id="record-panel" style="--enter-delay: 150ms" aria-label="连续拍图记录">
+      <div class="section-head section-head-spaced">
+        <h2>连续拍图（只记录，不跑模型）</h2>
+        <span class="muted small" id="record-status">读取状态中…</span>
+      </div>
+      <div class="record-actions">
+        <button class="ghost" id="record-btn" type="button">开始连续拍图</button>
+        <button class="text-button" id="record-analyze" type="button">识别最新帧</button>
+      </div>
+      <img id="record-img" alt="最新录制帧" hidden />
+      <p class="muted small">采集与推理分离：录制每 2 秒一张，识别只处理最新帧；默认保留最近 300 张</p>
+    </section>
+
     <section class="observe-history wm-enter" style="--enter-delay: 170ms" aria-label="最近观察记录">
       <div class="section-head section-head-spaced">
         <h2>最近记录</h2>
@@ -135,6 +148,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261118-2"></script>
+  <script src="/static/app.js?v=20261118-3"></script>
 </body>
 </html>

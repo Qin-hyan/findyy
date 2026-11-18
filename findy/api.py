@@ -43,6 +43,7 @@ from .imaging import color_features
 from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
+from .recorder import FrameRecorder
 from . import vlm_capture, vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
@@ -151,6 +152,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     pipeline.initialize()
     service = AutoCaptureService(pipeline, cfg.capture.interval_seconds)
     recorder = AcceptanceRecorder(db, cfg)
+    frame_recorder = FrameRecorder(cfg)
     cloud_sync = CloudSyncClient(cfg, db)
     memory_events = MemoryEventTracker(db, cfg)
     position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
@@ -1335,6 +1337,56 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return FileResponse(path, media_type="image/jpeg")
 
     # ---------------- 自动采集控制 ----------------
+    @app.post("/api/record/start")
+    def record_start(interval_seconds: float | None = None, max_frames: int | None = None):
+        started = frame_recorder.start(interval_seconds=interval_seconds, max_frames=max_frames)
+        return {"ok": True, "started": started, "status": frame_recorder.state.to_dict()}
+
+    @app.post("/api/record/stop")
+    def record_stop():
+        stopped = frame_recorder.stop()
+        return {"ok": True, "stopped": stopped, "status": frame_recorder.state.to_dict()}
+
+    @app.get("/api/record/status")
+    def record_status():
+        latest = frame_recorder.latest()
+        return {
+            "ok": True,
+            "status": frame_recorder.state.to_dict(),
+            "latest": latest,
+            "recent": frame_recorder.recent(),
+        }
+
+    @app.get("/api/record/latest/image")
+    def record_latest_image():
+        latest = frame_recorder.latest()
+        if not latest:
+            raise HTTPException(status_code=404, detail="还没有录制帧")
+        path = Path(latest["file"])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="录制帧文件不存在")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/record/analyze-latest")
+    def record_analyze_latest():
+        latest = frame_recorder.latest()
+        if not latest:
+            raise HTTPException(status_code=404, detail="还没有录制帧")
+        path = Path(latest["file"])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="录制帧文件不存在")
+        meta_dict = (latest.get("meta") or {}).copy()
+        try:
+            meta = CaptureMeta(**meta_dict)
+        except TypeError as exc:
+            raise HTTPException(status_code=500, detail=f"录制元数据损坏: {exc}") from exc
+        result = pipeline.observe(path.read_bytes(), meta)
+        return result.to_dict()
+
     @app.post("/api/service/start")
     def service_start():
         if cfg.capture.source == "replay":
