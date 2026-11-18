@@ -924,6 +924,12 @@ class DeepSeekVlm(OpenAICompatibleVlm):
     def content_order(self) -> tuple[str, str]:
         return ("text", "image")
 
+    def build_payload(self, request: VlmRequest) -> dict[str, Any]:
+        """关闭 DeepSeek 的思考过程：视觉盘点需要低延迟，避免 60s+ 推理。"""
+        payload = super().build_payload(request)
+        payload["thinking"] = {"type": "disabled"}
+        return payload
+
 
 PROVIDER_CLASSES: dict[str, type[VlmProvider]] = {
     "qwen": QwenVlm,

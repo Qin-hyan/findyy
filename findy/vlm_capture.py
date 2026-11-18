@@ -18,6 +18,26 @@ from .config import Config
 from .db import Database
 from .vlm.providers import VlmRequest
 
+# 手动“抓拍 → 云端识别”使用的盘点提示词。
+# 与通用 VLM_PROMPT 相比：强调具体名称、小物品、不要合并书堆/纸堆、最多 20 个，
+# 避免“电子设备/包装盒/纸张”这类泛化标签；仍要求统一 JSON schema。
+CLOUD_CAPTURE_PROMPT = """你是 Findy 的桌面物品盘点助手。只根据这张图，输出一个 JSON 对象，不要 Markdown，不要解释，不要思考过程。
+
+目标：尽可能找出桌面上的所有可移动物品，尤其是小物品和被遮挡物品；不要列桌面、墙面、置物架、灯等固定背景。
+
+JSON 必须严格包含：
+{"detections":[{"bbox":[x1,y1,x2,y2],"category":"具体物品名称","attributes":{"颜色":"","材质":"","位置":"","状态":""},"description":"只描述可见外观"}],"candidate_matches":[],"event_hypothesis":"unknown","uncertainty":"low|medium|high","evidence_level":"direct_visual|weak_inference|unknown"}
+
+规则：
+1. 先扫描四角、边缘、堆叠处、遮挡处；每个独立物品一个框，不要把一堆书/纸/盒合并。
+2. category 必须具体，例如“白色87键机械键盘”“黑色游戏本”“米色头戴耳机”“蓝色抽纸包”；禁止“电子设备/包装盒/纸张/物品/容器/杂物/文具”等泛化词；看不清写“未知物品-外观描述”。
+3. attributes 只写可见的颜色/材质/位置/状态，不确定写 unknown；不要猜品牌/型号/价格。
+4. 最多列出 20 个最明确的物品；按“小物品优先、覆盖优先”排序；description 控制在 20 字内。
+5. bbox 归一化 0–1；没有物品时 detections 为空数组；candidate_matches 无候选返回 []。
+6. uncertainty 按清晰度/遮挡如实填写。
+7. 同一物品只列一次；同一堆纸张、同一束线缆、同一组同类杂物合并为一个对象；不同书、不同盒子、不同瓶子分别列。不要输出多个“白色纸张/白色线缆”重复框。
+8. 纸张类最多一个“纸堆”对象；线缆按束列；无法区分的同类小物合并为一个“杂物堆”，不要靠重复充数。"""
+
 
 def _store_path(cfg: Config) -> Path:
     return Path(cfg.data_dir) / "vlm_providers.json"
@@ -84,7 +104,7 @@ def analyze_capture(db: Database, cfg: Config, capture_id: int) -> dict[str, Any
         max_retries=0,
     )
     try:
-        result = provider.generate(VlmRequest(image_bytes=image_bytes))
+        result = provider.generate(VlmRequest(image_bytes=image_bytes, prompt=CLOUD_CAPTURE_PROMPT))
     finally:
         provider.close()
     payload = result.payload if result.schema_valid else None
