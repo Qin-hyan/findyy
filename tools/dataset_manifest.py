@@ -345,12 +345,19 @@ def validate_label(
         if not isinstance(inst, dict):
             raise DatasetError(f"{where}: 必须是对象")
         class_zh = inst.get("class_zh")
-        if class_zh not in classes:
-            raise DatasetError(f"{where}: 未知类别 {class_zh!r}（不在 config/objects.yaml）")
-        if classes[class_zh]["context_only"]:
-            raise DatasetError(f"{where}: 类别 {class_zh!r} 是 context_only，不能作为物品实例标注")
-        if "class_en" in inst and str(inst["class_en"]) != classes[class_zh]["en"]:
-            raise DatasetError(f"{where}: class_en={inst['class_en']!r} 与词表不一致")
+        custom_class = bool(inst.get("custom_class"))
+        if class_zh in classes:
+            if classes[class_zh]["context_only"]:
+                raise DatasetError(f"{where}: 类别 {class_zh!r} 是 context_only，不能作为物品实例标注")
+            if "class_en" in inst and str(inst["class_en"]) != classes[class_zh]["en"]:
+                raise DatasetError(f"{where}: class_en={inst['class_en']!r} 与词表不一致")
+        elif custom_class:
+            if not str(class_zh or "").strip():
+                raise DatasetError(f"{where}: 自定义类别 class_zh 不能为空")
+            if not str(inst.get("class_en") or "").strip():
+                raise DatasetError(f"{where}: 自定义类别必须提供 class_en")
+        else:
+            raise DatasetError(f"{where}: 未知类别 {class_zh!r}（不在 config/objects.yaml；自定义类别需 custom_class=true）")
         bbox = inst.get("bbox_px")
         if not isinstance(bbox, list) or len(bbox) != 4 or not all(
             isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in bbox

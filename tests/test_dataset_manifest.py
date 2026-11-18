@@ -417,6 +417,30 @@ def test_label_tool_rejects_invalid_bbox(label_app, bbox) -> None:
         assert "bbox" in response.json()["detail"]
 
 
+def test_label_custom_class_and_instance_reuse(label_app) -> None:
+    app, _ds = label_app
+    body = {
+        "instances": [
+            {
+                "class_zh": "显示器",
+                "custom_class": True,
+                "bbox_px": [5, 5, 40, 40],
+                "instance_id": "monitor_desk_01",
+                "identity_id": "identity_monitor_desk_01",
+            }
+        ],
+        "conditions": {"lighting": "normal", "occlusion": "none", "distance": "mid"},
+        "verified": False,
+        "annotator": "tester",
+    }
+    with TestClient(app) as client:
+        saved = client.post("/api/label/20260101T100030Z_b", json=body)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["instances"][0]["custom_class"] is True
+        listed = client.get("/api/instances").json()["instances"]
+        assert any(x["instance_id"] == "monitor_desk_01" and x["class_zh"] == "显示器" for x in listed)
+
+
 def test_label_tool_rejects_unknown_class(label_app) -> None:
     app, _ds = label_app
     body = {

@@ -76,9 +76,13 @@
           "class_zh": {
             "type": "string",
             "minLength": 1,
-            "description": "必须存在于 config/objects.yaml 且不是 context_only 类别"
+            "description": "分类；优先使用 config/objects.yaml。自定义类别需 custom_class=true"
           },
           "class_en": { "type": "string", "minLength": 1 },
+          "custom_class": {
+            "type": "boolean",
+            "description": "true 表示用户自定义类别，不参与自动检测词表/模型指标"
+          },
           "instance_id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$",
