@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -43,6 +43,7 @@ from .imaging import color_features
 from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
+from . import vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
@@ -272,6 +273,48 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/logs")
     def logs_page():
         return _static_page("logs.html", "物品日志")
+
+    @app.get("/vlm-config")
+    def vlm_config_page():
+        return _static_page("vlm_config.html", "VLM 模型接入")
+
+    @app.get("/api/vlm/providers")
+    def vlm_providers():
+        store_path = Path(cfg.data_dir) / "vlm_providers.json"
+        return {"ok": True, **vlm_ui.public_store(vlm_ui.load_store(store_path))}
+
+    @app.post("/api/vlm/providers/{name}")
+    def vlm_provider_update(name: str, payload: dict = Body(...)):
+        store_path = Path(cfg.data_dir) / "vlm_providers.json"
+        data = vlm_ui.load_store(store_path)
+        try:
+            vlm_ui.update_provider(
+                data,
+                name,
+                base_url=payload.get("base_url"),
+                model_id=payload.get("model_id"),
+                api_key=payload.get("api_key"),
+                enabled=payload.get("enabled"),
+                api_style=payload.get("api_style"),
+                timeout_seconds=payload.get("timeout_seconds"),
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"未知 Provider: {name}")
+        data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        vlm_ui.save_store(store_path, data)
+        return {"ok": True, "provider": vlm_ui.public_provider(name, data["providers"].get(name))}
+
+    @app.post("/api/vlm/providers/{name}/test")
+    def vlm_provider_test(name: str):
+        store_path = Path(cfg.data_dir) / "vlm_providers.json"
+        data = vlm_ui.load_store(store_path)
+        entry = (data.get("providers") or {}).get(name)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=f"Provider {name} 尚未保存配置")
+        try:
+            return vlm_ui.test_provider(name, entry)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"未知 Provider: {name}")
 
     @app.get("/workbench")
     def workbench():
