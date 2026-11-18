@@ -45,6 +45,15 @@ class WebcamConfig:
 
 
 @dataclass
+class RecordingConfig:
+    """连续拍图（只存帧，不跑模型）的默认参数。"""
+
+    interval_seconds: float = 2.0
+    max_frames: int = 300
+    enabled: bool = False
+
+
+@dataclass
 class ReplayConfig:
     dir: str = "samples/frames"
     loop: bool = False
@@ -165,6 +174,7 @@ class FilesConfig:
 class Config:
     app: AppConfig = field(default_factory=AppConfig)
     capture: CaptureConfig = field(default_factory=CaptureConfig)
+    recording: RecordingConfig = field(default_factory=RecordingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     matching: MatchingConfig = field(default_factory=MatchingConfig)
