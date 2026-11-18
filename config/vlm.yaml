@@ -72,3 +72,16 @@ providers:
     monthly_budget_cny: null
     input_price_per_mtok: null   # 以智谱 BigModel 控制台为准
     output_price_per_mtok: null
+
+  deepseek:
+    provider: deepseek
+    enabled: false
+    base_url: "https://api.deepseek.com"
+    model_id: "deepseek-flash"
+    api_key_env: DEEPSEEK_API_KEY
+    timeout_seconds: 60
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: null
+    output_price_per_mtok: null

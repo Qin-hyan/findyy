@@ -15,6 +15,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from .vlm.providers import (
+    DeepSeekVlm,
     DoubaoVlm,
     ErnieVlm,
     GlmVlm,
@@ -28,6 +29,7 @@ PROVIDER_CLASSES = {
     "doubao": DoubaoVlm,
     "glm": GlmVlm,
     "ernie": ErnieVlm,
+    "deepseek": DeepSeekVlm,
 }
 
 PROVIDER_SPECS: dict[str, dict[str, str]] = {
@@ -50,6 +52,12 @@ PROVIDER_SPECS: dict[str, dict[str, str]] = {
         "label": "百度千帆 ERNIE",
         "base_url": "https://qianfan.baidubce.com/v2",
         "model_hint": "ERNIE 视觉模型 ID",
+    },
+    "deepseek": {
+        "label": "DeepSeek V4.1 Flash",
+        "base_url": "https://api.deepseek.com",
+        "model_hint": "当前视觉模型 ID 为 deepseek-flash（旧别名 deepseek-v4-flash 仍可解析）",
+        "default_model_id": "deepseek-flash",
     },
 }
 
@@ -87,7 +95,7 @@ def public_provider(name: str, entry: dict[str, Any] | None) -> dict[str, Any]:
         "default_base_url": spec["base_url"],
         "model_hint": spec["model_hint"],
         "base_url": entry.get("base_url") or spec["base_url"],
-        "model_id": entry.get("model_id") or "",
+        "model_id": entry.get("model_id") or spec.get("default_model_id", ""),
         "enabled": bool(entry.get("enabled", False)),
         "key_set": bool(str(entry.get("api_key") or "").strip()),
         "api_style": entry.get("api_style") or "openai-compatible",

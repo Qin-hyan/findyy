@@ -8,7 +8,7 @@ def test_vlm_provider_list_and_page(api_client):
     assert listing.status_code == 200
     body = listing.json()
     names = {p["name"] for p in body["providers"]}
-    assert names == {"qwen", "doubao", "glm", "ernie"}
+    assert names == {"qwen", "doubao", "glm", "ernie", "deepseek"}
     assert all(not p["key_set"] for p in body["providers"])
     assert "vlm_providers.json" in body["store"]
 

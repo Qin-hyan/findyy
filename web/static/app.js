@@ -132,7 +132,7 @@ function renderProvenanceBanner(src, statusOk) {
   const type = src?.type || "unknown";
   const remaining = src?.replay_remaining;
   if (type === "esp32") {
-    // 真实设备不额外显示绿色横幅；采集来源仍由页面徽标标注。
+    // 真实设备不额外显示绿色横幅；采集来源仍由页面徽标标注
     el.hidden = true;
     el.innerHTML = "";
     return;
