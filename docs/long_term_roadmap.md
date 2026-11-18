@@ -92,6 +92,9 @@
 - [x] T4-1b 云端用户日志 API + 默认关闭的文本同步桥（`cloud/user_logs`、`sync_logs`，45+3 测试；隔离云 E2E PASS；真实云未接）
 - [x] T2-10 真实数据重复档案量化（ESP32 29 档案/9 候选；Android 15/2；工具 `tools/analyze_duplicates.py`；无 GT 不自动合并）
 - [ ] T4-2 云端接入真实设备与网页读取：ESP32→本地→云端→网页（含授权、ROI 按需上传、TLS/反代、监控日志）
+- [ ] T4-3 VLM 产品路线核查（2026-11-18 只读）：OWLv2 检测 / DINOv2 身份 / 4 家 VLM Adapter 的边界已核实；
+  VLM 未进入 pipeline、无真实调用、无生产 ROI 上传/云端回流。见 `docs/audit/vlm_architecture_audit_20261118.md`。
+  后续需真实 Key/模型 ID/图像授权 + GT，先 shadow 候选证据，不直接定身份；**本周五不进入关键路径**。
 - [ ] T4-3 设备-用户绑定与物品档案/日志双向同步（冲突解决、幂等、删除传播）
 - [x] T5-0 网页四页职责/数据来源审计与 IA 方案（`docs/audit/web_pages.md`）
 - [x] T5-1 网页 P0 真实化（来源横幅/去假控件/来源徽标/错误态/待确认确认拒绝/首页今天/质量徽标；浏览器 25/25）
