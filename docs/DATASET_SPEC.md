@@ -194,6 +194,10 @@ schema 见 `datasets/schema/label.schema.json`。除 `image_id` 与 `image_sha25
 - 左侧列出 manifest 中图像（已标注/待标注）；画布拖拽画框；右侧选择类别（读 `config/objects.yaml`）、
   填 `instance_id`/`identity_id`、遮挡/光照/距离，可选 `verified`，保存/上一张/下一张。
 - 保存写入 `datasets/real_esp32_m1/labels/<image_id>.json`，已有标注回显；每次保存版本递增。
+- **自定义类别**：词表没有的类别可在“自定义类别”输入，`custom_class=true`；只用于人工 GT/实例关联，
+  不参与自动检测词表与模型指标，除非后续加入 `config/objects.yaml`。
+- **实例复用**：右侧“从已有实例选择”列出所有已标注 `instance_id`，选择后自动填类别/实例/身份，
+  跨帧无需重复输入；同一物理对象应复用同一 `instance_id`。
 - 服务端复用与清单相同的严格校验：类别、bbox 越界、ID 格式、sha 一致性等；非法请求返回 400。
 - 测试用 TestClient 覆盖：列表/读取/保存往返、版本递增、非法 bbox 拒绝、未知类别拒绝。
 
