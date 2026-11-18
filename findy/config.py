@@ -55,6 +55,9 @@ class CaptureConfig:
     esp32: Esp32Config = field(default_factory=Esp32Config)
     webcam: WebcamConfig = field(default_factory=WebcamConfig)
     replay: ReplayConfig = field(default_factory=ReplayConfig)
+    # 本地隐私遮罩：仅对 ESP32 帧生效，归一化 [x1,y1,x2,y2]；遮罩区域在
+    # 质量评估/检测/入库之前直接涂黑，避免手/人体进入存储和模型。
+    privacy_masks: list[list[float]] = field(default_factory=list)
 
 
 @dataclass

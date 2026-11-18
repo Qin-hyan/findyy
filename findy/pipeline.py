@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from PIL import ImageDraw
 
 from .classes import ObjectCatalog
 from .config import Config
@@ -188,6 +189,32 @@ class FindyPipeline:
         received = utc_now_iso()
         sha = sha256_bytes(jpeg)
         source_kind = meta.source if meta.source in {"esp32", "replay", "upload", "android", "webcam"} else "unknown"
+
+        # 本地隐私遮罩：ESP32 固定机位可能拍到人/手/手机；在质量评估和检测前涂黑，
+        # 原图不落盘，后续存储/网页都只看到遮罩后的图。
+        masks = list(getattr(self.cfg.capture, "privacy_masks", []) or [])
+        if source_kind == "esp32" and masks:
+            redacted = image.copy()
+            draw = ImageDraw.Draw(redacted)
+            for rect in masks:
+                if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+                    continue
+                x1, y1, x2, y2 = [float(v) for v in rect]
+                draw.rectangle(
+                    (
+                        max(0, int(x1 * width)),
+                        max(0, int(y1 * height)),
+                        min(width, int(x2 * width)),
+                        min(height, int(y2 * height)),
+                    ),
+                    fill=(0, 0, 0),
+                )
+            image = redacted
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, format="JPEG", quality=90)
+            jpeg = buf.getvalue()
+            width, height = image.size
+            sha = sha256_bytes(jpeg)
 
         quality_cfg = getattr(self.cfg, "quality", None)
         quality: ImageQuality | None = None
