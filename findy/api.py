@@ -43,7 +43,7 @@ from .imaging import color_features
 from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
-from . import vlm_ui
+from . import vlm_capture, vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
@@ -433,6 +433,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
         }
 
     # ---------------- 抓拍 ----------------
+    @app.post("/api/captures/{capture_id}/cloud-analyze")
+    def cloud_analyze_capture(capture_id: int):
+        try:
+            return {"ok": False, **vlm_capture.analyze_capture(db, cfg, capture_id)}
+        except Exception as exc:
+            log.exception("云端 VLM 识别失败")
+            return JSONResponse(
+                {"ok": False, "stage": "exception", "error": f"{type(exc).__name__}: {exc}"},
+                status_code=500,
+            )
+
     @app.post("/api/capture")
     def capture():
         started = time.perf_counter()
