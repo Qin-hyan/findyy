@@ -245,6 +245,92 @@ class ReplaySource:
         )
 
 
+class WebcamSource:
+    """本地 USB/UVC 摄像头（OpenCV）；source_kind=webcam，时间来自本机时钟。
+
+    注意：本机摄像头可能拍到摄像头前的人/物；仅在用户知情同意下启用。
+    """
+
+    name = "webcam"
+
+    def __init__(self, cfg: WebcamConfig, tz: ZoneInfo):
+        self.device_index = int(cfg.device_index)
+        self.width = int(cfg.width)
+        self.height = int(cfg.height)
+        self.warmup_frames = max(1, int(cfg.warmup_frames))
+        self.jpeg_quality = max(50, min(int(cfg.jpeg_quality), 98))
+        self.tz = tz
+
+    def capture(self) -> Frame:
+        try:
+            import cv2
+        except ImportError as exc:
+            raise SourceError("webcam 需要 OpenCV；请安装 opencv-python-headless") from exc
+        cap = cv2.VideoCapture(self.device_index)
+        if not cap.isOpened():
+            cap.release()
+            raise SourceError(f"无法打开摄像头 index={self.device_index}")
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            frame = None
+            for _ in range(self.warmup_frames):
+                ok, candidate = cap.read()
+                if ok and candidate is not None:
+                    frame = candidate
+            if frame is None:
+                raise SourceError("摄像头没有返回画面")
+            ok, encoded = cv2.imencode(
+                ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
+            )
+            if not ok:
+                raise SourceError("摄像头 JPEG 编码失败")
+            jpeg = encoded.tobytes()
+        finally:
+            cap.release()
+        if not is_valid_jpeg(jpeg):
+            raise SourceError("摄像头返回的不是有效 JPEG")
+        now = datetime.now(timezone.utc)
+        meta = CaptureMeta(
+            source="webcam",
+            source_ref=f"webcam:{self.device_index}",
+            camera_name=f"USB/UVC camera #{self.device_index}",
+            time_synced=True,
+            time_source="host",
+            captured_at_utc=to_iso(now),
+            captured_at_local=now.astimezone(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
+            epoch_s=now.timestamp(),
+        )
+        return Frame(jpeg=jpeg, meta=meta)
+
+
+def list_cameras(max_index: int = 8) -> list[dict]:
+    """探测常见摄像头索引；返回可用 index 与分辨率。可能较慢（每 index 尝试打开）。"""
+    try:
+        import cv2
+    except ImportError:
+        return []
+    found: list[dict] = []
+    for index in range(max_index + 1):
+        cap = cv2.VideoCapture(index)
+        try:
+            if not cap.isOpened():
+                continue
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            found.append(
+                {
+                    "index": index,
+                    "width": int(frame.shape[1]),
+                    "height": int(frame.shape[0]),
+                }
+            )
+        finally:
+            cap.release()
+    return found
+
+
 def create_source(cfg: CaptureConfig, app_cfg: AppConfig, repo_root: Path):
     source = cfg.source.lower()
     if source == "esp32":
@@ -252,7 +338,7 @@ def create_source(cfg: CaptureConfig, app_cfg: AppConfig, repo_root: Path):
     if source == "replay":
         return ReplaySource(cfg.replay.dir if Path(cfg.replay.dir).is_absolute() else repo_root / cfg.replay.dir, app_cfg.tz, cfg.replay.loop)
     if source == "webcam":
-        raise SourceError("webcam 采集源需要 OpenCV，本 MVP 默认不启用（隐私优先，推荐 ESP32 或图片回放）")
+        return WebcamSource(cfg.webcam, app_cfg.tz)
     raise SourceError(f"未知采集源: {cfg.source}")
 
 
