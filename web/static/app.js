@@ -661,7 +661,7 @@ async function doCapture() {
   const btn = $("capture-btn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "抓拍与识别中…";
+    btn.textContent = "抓拍与云端识别中…";
   }
   setText("capture-status", "正在抓拍…");
   try {
@@ -677,6 +677,17 @@ async function doCapture() {
     );
     await Promise.all([showCapture(data.capture_id), loadStatus()]);
     await loadObserveRecent();
+    setText("capture-status", "本地识别完成，正在调用云端 VLM…");
+    try {
+      const cloud = await api(`/api/captures/${data.capture_id}/cloud-analyze`, { method: "POST" });
+      renderCloudVlm(cloud);
+      setText("capture-status", cloud.ok
+        ? `本地 + 云端完成：本地 ${(data.detections || []).length} 个，云端 ${cloud.detections_count || 0} 个候选`
+        : `本地完成；云端未完成：${cloud.error || "未知错误"}`);
+    } catch (cloudErr) {
+      renderCloudVlm({ ok: false, error: String(cloudErr) });
+      setText("capture-status", `本地完成；云端请求失败：${cloudErr}`);
+    }
     toast("抓拍完成，已写入本地记忆", true);
   } catch (err) {
     toast(`抓拍失败：${err}`);
@@ -687,6 +698,34 @@ async function doCapture() {
       btn.textContent = "立即抓拍";
     }
   }
+}
+
+function renderCloudVlm(cloud) {
+  const panel = $("cloud-vlm-panel");
+  const body = $("cloud-vlm-body");
+  if (!panel || !body) return;
+  panel.hidden = false;
+  const meta = $("cloud-vlm-meta");
+  if (meta) {
+    meta.textContent = cloud.ok
+      ? `${cloud.provider || "VLM"} · ${cloud.model_id || ""} · ${Math.round(cloud.latency_ms || 0)}ms`
+      : "云端识别未完成";
+  }
+  if (!cloud.ok) {
+    body.innerHTML = `<p class="cloud-error">${escapeHtml(cloud.error || "云端识别失败")}</p>`;
+    return;
+  }
+  const items = cloud.detections || [];
+  if (!items.length) {
+    body.innerHTML = '<p class="empty-note">云端返回空列表（可能未识别到物品）</p>';
+    return;
+  }
+  body.innerHTML = items.map((d) => `
+    <article class="cloud-item">
+      <strong>${escapeHtml(d.category || "未命名")}</strong>
+      ${d.description ? `<p>${escapeHtml(d.description)}</p>` : ""}
+      ${d.attributes ? `<span class="cloud-attrs">${escapeHtml(Object.entries(d.attributes).map(([k, v]) => `${k}:${v}`).join(" · "))}</span>` : ""}
+    </article>`).join("");
 }
 
 async function toggleAuto() {
