@@ -278,6 +278,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def vlm_config_page():
         return _static_page("vlm_config.html", "VLM 模型接入")
 
+    @app.get("/api/cameras")
+    def cameras(max_index: int = 5):
+        from .sources import list_cameras
+
+        return {"ok": True, "cameras": list_cameras(max(0, min(max_index, 10)))}
+
     @app.get("/api/vlm/providers")
     def vlm_providers():
         store_path = Path(cfg.data_dir) / "vlm_providers.json"

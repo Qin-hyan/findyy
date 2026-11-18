@@ -40,6 +40,8 @@ class WebcamConfig:
     device_index: int = 0
     width: int = 1280
     height: int = 720
+    warmup_frames: int = 5
+    jpeg_quality: int = 92
 
 
 @dataclass
