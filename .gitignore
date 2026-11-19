@@ -47,3 +47,6 @@ findy-acceptance-run-*.json
 
 # 本地数据集原始图像（隐私数据，不推送；清单/标注见 datasets/）
 /data/datasets/
+# 调研原始资料/专利 PDF：仅本地保留，不进入 Git（精确路径，不忽略整个 research）
+/research/raw/CN109993045A.pdf
+/research/raw/CN109993045A.txt
