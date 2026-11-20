@@ -185,7 +185,7 @@ function categoryFor(item) {
 }
 
 function objectSearchHref(label) {
-  return `/search?q=${encodeURIComponent(`${label}在哪？`)}&autorun=1`;
+  return `/items?q=${encodeURIComponent(`${label}在哪？`)}`;
 }
 
 function objectImage(object) {
@@ -2098,6 +2098,11 @@ let itemsWallContextCard = null;
 let itemsWallSuppressClickUntil = 0;
 let itemsWallSearchHideTimer = 0;
 let itemsWallRenameObject = null;
+let itemsSearchResults = [];
+let itemsSearchTimer = 0;
+let itemsSearchBusy = false;
+let itemsResultsMotion = null;
+let lastSeenResult = null;
 let driftResizeTimer = 0;
 
 function itemsWallLabel(object) {
@@ -2434,9 +2439,14 @@ function itemsWallScheduleSearchHide() {
   const bar = $("items-search");
   if (!bar) return;
   window.clearTimeout(itemsWallSearchHideTimer);
+  if (!$("items-results")?.hidden) return;
   if (bar.contains(document.activeElement) || $("items-search-input")?.value) return;
   itemsWallSearchHideTimer = window.setTimeout(() => {
-    if (!bar.contains(document.activeElement) && !$("items-search-input")?.value) {
+    if (
+      !bar.contains(document.activeElement)
+      && !$("items-search-input")?.value
+      && $("items-results")?.hidden
+    ) {
       bar.classList.remove("is-visible");
     }
   }, 700);
@@ -2495,6 +2505,263 @@ async function itemsWallSaveRename() {
   }
 }
 
+
+function normalizeQueryCandidate(result) {
+  if (!result) return null;
+  let base = result;
+  if (Array.isArray(result.events) && result.events.length) {
+    base = { ...result.events[0], track_id: result.track_id, label: result.label || result.events[0].label };
+  }
+  const trackId = Number.parseInt(base.track_id, 10);
+  if (!Number.isFinite(trackId)) return null;
+  return {
+    ...base,
+    track_id: trackId,
+    label: base.label || result.label || base.class_zh || "物品",
+    crop_url: base.evidence_crop_url || base.crop_url || "",
+    image_url: base.evidence_image_url || base.image_url || "",
+    bbox_norm: Array.isArray(base.bbox_norm) ? base.bbox_norm : null,
+    capture_id: Number.parseInt(base.capture_id, 10) || null,
+    detection_id: Number.parseInt(base.detection_id, 10) || null,
+  };
+}
+
+function itemsSearchEmpty(message) {
+  const empty = $("items-results-empty");
+  if (empty) {
+    empty.hidden = !message;
+    empty.textContent = message || "";
+  }
+}
+
+function renderItemsResults(results) {
+  const grid = $("items-results-grid");
+  if (!grid) return;
+  stopItemsResultsMotion();
+  grid.innerHTML = "";
+  itemsSearchResults = results;
+  if (!results.length) {
+    itemsSearchEmpty("没有找到匹配的物品");
+    return;
+  }
+  itemsSearchEmpty("");
+  const fragment = document.createDocumentFragment();
+  results.forEach((result, index) => {
+    const card = document.createElement("article");
+    card.className = "result-card";
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", `${result.label || "物品"}，查看最后出现位置`);
+    card.dataset.trackId = String(result.track_id);
+    card.dataset.depth = (0.55 + ((result.track_id * 29 + index * 17) % 100) / 100 * 1.1).toFixed(2);
+    card.style.setProperty("--result-delay", `${Math.min(0.6, index * 0.055).toFixed(3)}s`);
+    const inner = document.createElement("div");
+    inner.className = "result-card-inner";
+    const image = result.crop_url || result.image_url;
+    if (image) {
+      const img = document.createElement("img");
+      img.src = image;
+      img.alt = result.label || "候选物品";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.draggable = false;
+      inner.appendChild(img);
+    } else {
+      const placeholder = document.createElement("span");
+      placeholder.className = "result-card-placeholder";
+      placeholder.textContent = "图片不可用";
+      inner.appendChild(placeholder);
+    }
+    const name = document.createElement("span");
+    name.className = "result-card-name";
+    name.textContent = result.label || "物品";
+    inner.appendChild(name);
+    card.appendChild(inner);
+    card.addEventListener("click", () => openLastSeen(result));
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openLastSeen(result);
+      }
+    });
+    fragment.appendChild(card);
+  });
+  grid.appendChild(fragment);
+  startItemsResultsMotion();
+}
+
+function startItemsResultsMotion() {
+  stopItemsResultsMotion();
+  const layer = $("items-results");
+  if (!layer || layer.hidden) return;
+  const cards = [...layer.querySelectorAll(".result-card")];
+  if (!cards.length) return;
+  const state = {
+    cards,
+    pointer: { x: 0, y: 0 },
+    current: { x: 0, y: 0 },
+    raf: 0,
+    reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    visible: !document.hidden,
+  };
+  itemsResultsMotion = state;
+  const onMove = (event) => {
+    if (state.reduced) return;
+    state.pointer.x = (event.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    state.pointer.y = (event.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+  };
+  const onLeave = () => {
+    state.pointer.x = 0;
+    state.pointer.y = 0;
+  };
+  layer.addEventListener("pointermove", onMove);
+  layer.addEventListener("pointerleave", onLeave);
+  state.cleanup = () => {
+    layer.removeEventListener("pointermove", onMove);
+    layer.removeEventListener("pointerleave", onLeave);
+  };
+  if (state.reduced) {
+    cards.forEach((card) => { card.style.transform = "none"; });
+    return;
+  }
+  const tick = () => {
+    state.raf = 0;
+    if (!state.visible || layer.hidden) return;
+    state.current.x += (state.pointer.x - state.current.x) * 0.07;
+    state.current.y += (state.pointer.y - state.current.y) * 0.07;
+    cards.forEach((card) => {
+      const depth = Number.parseFloat(card.dataset.depth) || 1;
+      const tx = state.current.x * 42 * depth;
+      const ty = state.current.y * 30 * depth;
+      card.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
+    });
+    state.raf = requestAnimationFrame(tick);
+  };
+  state.raf = requestAnimationFrame(tick);
+}
+
+function stopItemsResultsMotion() {
+  const state = itemsResultsMotion;
+  if (!state) return;
+  if (state.raf) cancelAnimationFrame(state.raf);
+  state.cleanup?.();
+  itemsResultsMotion = null;
+}
+
+async function runItemsSearch(text) {
+  const q = String(text || "").trim();
+  if (!q) {
+    closeItemsSearch();
+    return;
+  }
+  if (itemsSearchBusy) return;
+  itemsSearchBusy = true;
+  itemsWallQuery = q;
+  const layer = $("items-results");
+  const grid = $("items-results-grid");
+  $("items-search")?.classList.add("is-visible");
+  if (layer) layer.hidden = false;
+  const clearButton = $("items-search-clear");
+  if (clearButton) clearButton.hidden = false;
+  itemsSearchEmpty("");
+  if (grid) grid.innerHTML = '<p class="items-results-empty">正在检索本地记忆…</p>';
+  driftStop();
+  try {
+    const data = await api("/api/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: q }),
+    });
+    const raw = data.ok && Array.isArray(data.results) ? data.results : [];
+    const results = [];
+    const seen = new Set();
+    raw.forEach((row) => {
+      const candidate = normalizeQueryCandidate(row);
+      if (!candidate || seen.has(candidate.track_id)) return;
+      seen.add(candidate.track_id);
+      results.push(candidate);
+    });
+    renderItemsResults(results);
+  } catch (error) {
+    renderItemsResults([]);
+    itemsSearchEmpty("检索失败，请确认本地服务正常");
+    toast(`检索失败：${error.message || error}`);
+  } finally {
+    itemsSearchBusy = false;
+  }
+}
+
+function closeItemsSearch() {
+  window.clearTimeout(itemsSearchTimer);
+  const layer = $("items-results");
+  if (layer) layer.hidden = true;
+  stopItemsResultsMotion();
+  itemsSearchResults = [];
+  itemsSearchEmpty("");
+  const input = $("items-search-input");
+  if (input) input.value = "";
+  const clearButton = $("items-search-clear");
+  if (clearButton) clearButton.hidden = true;
+  itemsWallQuery = "";
+  if (itemsWallObjects.length) itemsWallApplyFilter();
+}
+
+function openLastSeen(result) {
+  const dialog = $("last-seen");
+  if (!dialog || !result) return;
+  lastSeenResult = result;
+  const time = $("last-seen-time");
+  const timeValue = result.time_local || result.time_utc || "时间不可用";
+  if (time) time.textContent = timeValue;
+  const image = $("last-seen-image");
+  const unavailable = $("last-seen-image-unavailable");
+  const box = $("last-seen-bbox");
+  const note = $("last-seen-bbox-note");
+  const fullUrl = result.image_url || (result.capture_id ? `/api/captures/${result.capture_id}/image` : "");
+  stopItemsResultsMotion();
+  if (box) box.hidden = true;
+  if (note) note.hidden = true;
+  if (image) {
+    image.hidden = true;
+    image.removeAttribute("src");
+    if (fullUrl) {
+      image.onload = () => {
+        image.hidden = false;
+        if (unavailable) unavailable.hidden = true;
+        const bbox = Array.isArray(result.bbox_norm) && result.bbox_norm.length === 4
+          ? result.bbox_norm.map((value) => Math.max(0, Math.min(1, Number(value))))
+          : null;
+        if (bbox && box) {
+          box.style.left = `${bbox[0] * 100}%`;
+          box.style.top = `${bbox[1] * 100}%`;
+          box.style.width = `${(bbox[2] - bbox[0]) * 100}%`;
+          box.style.height = `${(bbox[3] - bbox[1]) * 100}%`;
+          box.hidden = false;
+          if (note) note.hidden = true;
+        } else if (note) {
+          note.hidden = false;
+        }
+      };
+      image.onerror = () => {
+        image.hidden = true;
+        if (unavailable) unavailable.hidden = false;
+        if (note) note.hidden = true;
+      };
+      image.src = fullUrl;
+    } else if (unavailable) {
+      unavailable.hidden = false;
+    }
+  }
+  dialog.hidden = false;
+}
+
+function closeLastSeen() {
+  const dialog = $("last-seen");
+  if (dialog) dialog.hidden = true;
+  lastSeenResult = null;
+  if (!$("items-results")?.hidden) startItemsResultsMotion();
+}
+
 function initItems() {
   const dialog = $("item-dialog");
   dialog?.querySelectorAll("[data-item-close]").forEach((element) => {
@@ -2514,13 +2781,19 @@ function initItems() {
     if (object) itemsWallOpenRename(object);
   });
   $("items-search-btn")?.addEventListener("click", () => {
-    if ($("items-search-input")?.value) itemsWallApplyFilter();
+    const value = $("items-search-input")?.value || "";
     itemsWallOpenSearch();
+    if (value.trim()) runItemsSearch(value);
   });
   $("items-search-input")?.addEventListener("input", (event) => {
-    itemsWallQuery = event.target.value;
-    itemsWallApplyFilter();
-    itemsWallOpenSearch();
+    const value = event.target.value;
+    itemsWallQuery = value;
+    window.clearTimeout(itemsSearchTimer);
+    if (!value.trim()) {
+      closeItemsSearch();
+      return;
+    }
+    itemsSearchTimer = window.setTimeout(() => runItemsSearch(value), 380);
   });
   $("items-search-input")?.addEventListener("focus", () => {
     $("items-search")?.classList.add("is-visible");
@@ -2528,15 +2801,16 @@ function initItems() {
   $("items-search-input")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      itemsWallApplyFilter();
+      window.clearTimeout(itemsSearchTimer);
+      runItemsSearch(event.target.value);
     }
   });
   $("items-search-clear")?.addEventListener("click", () => {
-    const input = $("items-search-input");
-    if (input) input.value = "";
-    itemsWallQuery = "";
-    itemsWallApplyFilter();
+    closeItemsSearch();
     itemsWallOpenSearch();
+  });
+  $("last-seen")?.querySelectorAll("[data-last-seen-close]").forEach((element) => {
+    element.addEventListener("click", closeLastSeen);
   });
 
   const stage = $("drift-stage");
@@ -2594,6 +2868,10 @@ function initItems() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!$("last-seen")?.hidden) {
+      closeLastSeen();
+      return;
+    }
     if (!$("items-rename")?.hidden) {
       itemsWallCloseRename();
       return;
@@ -2851,7 +3129,7 @@ async function loadHome() {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const q = (input?.value || "").trim();
-      if (q) location.href = `/search?q=${encodeURIComponent(q)}&autorun=1`;
+      if (q) location.href = `/items?q=${encodeURIComponent(q)}`;
       else input?.focus();
     });
   }
@@ -3522,6 +3800,12 @@ async function loadPageData() {
   if (PAGE === "items") {
     await loadObjects();
     const params = new URLSearchParams(location.search);
+    const initialQuery = (params.get("q") || "").trim();
+    if (initialQuery) {
+      const searchInput = $("items-search-input");
+      if (searchInput) searchInput.value = initialQuery;
+      runItemsSearch(initialQuery);
+    }
     const trackId = Number.parseInt(params.get("track") || "", 10);
     if (Number.isFinite(trackId) && trackId > 0) {
       await openItemDetail(trackId, document.body);

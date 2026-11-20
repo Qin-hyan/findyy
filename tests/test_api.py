@@ -114,11 +114,10 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
     pages = {
         "/": ("home", 'id="home-hero"'),
         "/observe": ("observe", 'id="capture-img"'),
-        "/search": ("search", 'id="query-form"'),
         "/items": ("items", 'id="objects"'),
         "/timeline": ("timeline", 'id="timeline"'),
     }
-    nav_hrefs = ['href="/"', 'href="/observe"', 'href="/search"', 'href="/items"', 'href="/timeline"']
+    nav_hrefs = ['href="/"', 'href="/observe"', 'href="/items"', 'href="/timeline"']
 
     for path, (page, marker) in pages.items():
         response = api_client.get(path)
@@ -136,9 +135,8 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
 
     # 五个 URL 返回不同页面，而不是同一页面的隐藏区块。
     bodies = {path: api_client.get(path).text for path in pages}
-    assert len({body for body in bodies.values()}) == 5
+    assert len({body for body in bodies.values()}) == 4
     assert 'id="home-hero"' not in bodies["/observe"]
-    assert 'id="capture-img"' not in bodies["/search"]
     assert 'id="query-form"' not in bodies["/"]
     assert 'id="objects"' not in bodies["/timeline"]
 
@@ -184,53 +182,14 @@ def test_observe_uses_in_frame_summary_overlay(api_client):
     assert 'id="observe-recent"' in page.text
     assert 'id="capture-meta"' not in page.text
 
-    for path in ("/", "/search", "/items", "/timeline"):
+    for path in ("/", "/items", "/timeline"):
         assert 'id="summary-panel"' not in api_client.get(path).text
 
 
-def test_search_page_has_workspace_filters_and_results(api_client):
-    page = api_client.get("/search")
-    assert page.status_code == 200
-    assert 'class="app-page search-page"' in page.text
-    assert 'class="search-bar wm-enter"' in page.text
-    assert 'id="query-form"' in page.text
-    assert 'id="query-input"' in page.text
-    assert 'id="results"' in page.text
-    assert 'id="filter-categories"' in page.text
-    assert 'id="filter-ranges"' in page.text
-    assert "data-filter-category" in page.text
-    assert "data-filter-range" in page.text
-    assert "我的耳机在哪" in page.text
-    assert 'class="page-subtitle"' not in page.text
-    assert 'class="search-side"' not in page.text
-    assert "可以这样问" not in page.text
-    assert "example-chips" not in page.text
-    assert "最近一次本机观察" not in page.text
-    assert "search-hero-art" not in page.text
-    assert "search-hero-img" not in page.text
-
-    script = api_client.get("/static/app.js")
-    assert script.status_code == 200
-    assert "search-hero-img" not in script.text
-    assert "search-hero-art" not in script.text
-    for token in (
-        "loadSearchBase",
-        "renderFilterCategories",
-        "searchRangeMatches",
-        "renderSearchItems",
-        "/api/objects",
-    ):
-        assert token in script.text
-
-    theme = api_client.get("/static/warm.css")
-    assert theme.status_code == 200
-    assert ".filter-panel" in theme.text
-    assert ".result" in theme.text
-    assert ".search-hero-art" not in theme.text
-    assert (
-        "body.app-main .search-bar {\n  width: 100%;\n  margin: 0 0 36px;\n}"
-        in theme.text
-    )
+def test_search_route_redirects_to_items(api_client):
+    response = api_client.get("/search", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/items"
 
 
 def test_items_page_has_photo_wall_and_controls(api_client):
@@ -245,7 +204,13 @@ def test_items_page_has_photo_wall_and_controls(api_client):
     assert 'id="items-search-input"' in page.text
     assert 'id="items-context-menu"' in page.text
     assert 'id="items-rename"' in page.text
+    assert 'id="items-results"' in page.text
+    assert 'id="items-results-grid"' in page.text
+    assert 'id="last-seen"' in page.text
+    assert 'id="last-seen-image"' in page.text
+    assert 'id="last-seen-bbox"' in page.text
     assert 'id="item-dialog"' in page.text
+    assert 'data-nav="search"' not in page.text
     assert 'id="orb-stage"' not in page.text
     assert 'id="grid-count"' not in page.text
     assert 'id="object-create"' not in page.text
@@ -325,7 +290,7 @@ def test_home_has_carousel_without_content_sections(api_client):
 
 
 def test_main_ui_copy_has_no_chinese_full_stop(api_client):
-    for path in ("/", "/observe", "/search", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items", "/timeline"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert "\u3002" not in page.text
@@ -372,7 +337,7 @@ def test_product_and_universal_backgrounds_are_local_originals(api_client):
     home = api_client.get("/").text
     assert "/static/images/findy_homepage_camera_original_proportions.png" not in home
     assert "/static/images/findy-universal-background.png" not in home
-    for path in ("/observe", "/search", "/items", "/timeline"):
+    for path in ("/observe", "/items", "/timeline"):
         page = api_client.get(path).text
         assert "/static/images/findy_homepage_camera_original_proportions.png" not in page
         assert "/static/images/findy-universal-background.png" not in page
@@ -395,7 +360,7 @@ def test_search_and_items_expose_real_data_contracts(api_client):
 
 
 def test_main_pages_share_warm_entrance_motion(api_client):
-    for path in ("/", "/observe", "/search", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items", "/timeline"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert "wm-enter" in page.text
@@ -455,7 +420,7 @@ def test_timeline_is_grouped_expandable_activity_feed(api_client):
 
 
 def test_warm_minimal_theme_is_isolated_from_workbench(api_client):
-    for path in ("/", "/observe", "/search", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items", "/timeline"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert 'name="theme-color" content="#111111"' in page.text
@@ -535,7 +500,7 @@ def test_brand_assets_and_manifest_are_served(api_client):
 
 
 def test_pages_use_brand_head_references_and_nav_lockups(api_client):
-    app_pages = ("/", "/observe", "/search", "/items", "/timeline")
+    app_pages = ("/", "/observe", "/items", "/timeline")
     for path in app_pages:
         page = api_client.get(path)
         assert page.status_code == 200
