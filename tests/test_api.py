@@ -233,62 +233,43 @@ def test_search_page_has_workspace_filters_and_results(api_client):
     )
 
 
-def test_items_page_has_orb_gallery_and_mode_switch(api_client):
+def test_items_page_has_photo_wall_and_controls(api_client):
     page = api_client.get("/items")
     assert page.status_code == 200
     assert 'id="items-page"' in page.text
-    assert 'id="orb-stage"' in page.text
-    assert 'role="group"' in page.text
-    assert 'aria-roledescription="可拖动物品球"' in page.text
-    assert 'id="orb-sphere"' in page.text
-    assert 'id="orb-count"' in page.text
-    assert 'id="objects-count"' in page.text
-    assert 'id="orb-hint"' in page.text
-    assert 'id="orb-selection"' in page.text
-    assert 'data-items-mode="orb"' in page.text
-    assert 'data-items-mode="grid"' in page.text
-    assert 'id="grid-view"' in page.text
     assert 'id="objects"' in page.text
-    assert 'id="grid-count"' in page.text
+    assert 'id="items-search"' in page.text
+    assert 'id="items-search-input"' in page.text
+    assert 'id="items-context-menu"' in page.text
+    assert 'id="items-rename"' in page.text
     assert 'id="item-dialog"' in page.text
-    assert 'id="back-to-orb"' not in page.text
-    assert 'class="items-toolbar-actions"' not in page.text
-    assert 'class="page-meta"' not in page.text
-    assert "orb-halo" not in page.text
-    assert "orb-orbit" not in page.text
-    assert "orb-tilt" not in page.text
+    assert 'id="orb-stage"' not in page.text
+    assert 'id="grid-count"' not in page.text
+    assert 'id="object-create"' not in page.text
+    assert 'id="pending-links"' not in page.text
+    assert 'id="duplicate-panel"' not in page.text
 
-    theme = api_client.get("/static/warm.css")
+    theme = api_client.get("/static/items-wall.css")
     assert theme.status_code == 200
     for token in (
-        ".orb-tile",
-        ".orb-face",
-        ".orb-tile.is-hovered .orb-face",
-        ".object-tile",
-        "touch-action: pan-y pinch-zoom",
-        "findy-items-view-in",
-        "findy-items-tile-in",
-        ".item-dialog",
+        ".items-photo-wall",
+        ".items-photo-motion",
+        ".items-photo-name",
+        ".items-search",
+        ".items-context-menu",
+        "@keyframes itemsPhotoDrift",
+        "prefers-reduced-motion",
     ):
         assert token in theme.text
-    assert "findy-orb-spin" not in theme.text
-    assert ".orb-halo" not in theme.text
-    assert ".orb-orbit" not in theme.text
 
     script = api_client.get("/static/app.js")
     assert script.status_code == 200
     for token in (
-        "function createItemsOrb",
-        "pointerdown",
-        "lostpointercapture",
-        "visibilitychange",
-        "prefers-reduced-motion",
-        "orbCopiesFor",
-        "n > 64 ? n",
-        "objectsSignature: null",
-        "setItemsMode",
-        "function openItemDetail",
-        "/api/tracks/${trackId}",
+        "function itemsWallRender",
+        "function itemsWallSettle",
+        "function itemsWallSaveRename",
+        "function initItems",
+        "/api/objects/",
     ):
         assert token in script.text
 
