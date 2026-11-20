@@ -2088,34 +2088,363 @@ function initObjectCreate() {
   });
 }
 
-function initItems() {
-  const hoverQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
-  state.itemsHoverCapable = hoverQuery.matches;
-  const stage = $("orb-stage");
-  const hint = $("orb-hint");
-  if (hint) hint.textContent = "拖动旋转 · 点击查看";
-  if (hoverQuery.addEventListener) {
-    hoverQuery.addEventListener("change", (event) => {
-      state.itemsHoverCapable = event.matches;
-    });
+
+// ---------------- 我的物品：动态照片墙 ----------------
+let itemsWallObjects = [];
+let itemsWallQuery = "";
+let itemsWallContextObject = null;
+let itemsWallContextCard = null;
+let itemsWallSuppressClickUntil = 0;
+let itemsWallSearchHideTimer = 0;
+let itemsWallRenameObject = null;
+
+function itemsWallSeed(object, index) {
+  const id = Number(object?.track_id || 0);
+  return Math.abs(id * 37 + (index + 1) * 101);
+}
+
+function itemsWallImage(object) {
+  return object?.evidence_crop_url || object?.cover_url || "";
+}
+
+function itemsWallLabel(object) {
+  return object?.label || object?.class_zh || "物品";
+}
+
+function itemsWallSettle(card) {
+  if (!card || card.classList.contains("is-hovered")) return;
+  const motion = card.querySelector(".items-photo-motion");
+  let angle = 0;
+  if (motion) {
+    try {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(motion).transform);
+      angle = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
+    } catch (e) {
+      angle = 0;
+    }
   }
-  if (stage) state.itemsOrb = createItemsOrb(stage);
-  initPendingLinks();
-  document.querySelectorAll(".items-mode-btn").forEach((button) => {
-    button.addEventListener("click", () => setItemsMode(button.dataset.itemsMode));
+  card.style.setProperty("--settle-rotate", `${(-angle).toFixed(2)}deg`);
+  card.classList.add("is-hovered");
+}
+
+function itemsWallUnsettle(card) {
+  card?.classList.remove("is-hovered", "is-longpress");
+}
+
+function itemsWallCloseContext() {
+  const menu = $("items-context-menu");
+  if (menu) menu.hidden = true;
+  itemsWallContextObject = null;
+  itemsWallContextCard = null;
+}
+
+function itemsWallShowContext(card, object, clientX, clientY) {
+  const menu = $("items-context-menu");
+  if (!menu) return;
+  itemsWallContextObject = object;
+  itemsWallContextCard = card;
+  menu.hidden = false;
+  const width = 188;
+  const height = 58;
+  const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+  const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  const action = $("items-context-edit");
+  action?.focus({ preventScroll: true });
+}
+
+function itemsWallMatches(object) {
+  const q = itemsWallQuery.trim().toLowerCase();
+  if (!q) return true;
+  return [objectLabel(object), object?.class_zh, object?.zone, object?.description]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(q));
+}
+
+function itemsWallRender(objects) {
+  const wall = $("objects");
+  const empty = $("items-wall-empty");
+  if (!wall) return;
+  wall.innerHTML = "";
+  const list = Array.isArray(objects) ? objects : [];
+  if (!list.length) {
+    if (empty) {
+      empty.hidden = false;
+      empty.textContent = itemsWallQuery.trim() ? "没有匹配的物品" : "还没有记录到物品";
+    }
+    return;
+  }
+  if (empty) empty.hidden = true;
+  const fragment = document.createDocumentFragment();
+  list.forEach((object, index) => {
+    const label = itemsWallLabel(object);
+    const image = itemsWallImage(object);
+    const seed = itemsWallSeed(object, index);
+    const tilt = (0.55 + (seed % 14) / 10).toFixed(2);
+    const duration = 9 + (seed % 7);
+    const float = 3 + (seed % 4);
+    const delay = -((seed % 17) / 17) * duration;
+    const card = document.createElement("article");
+    card.className = "items-photo-card" + (image ? "" : " no-image");
+    card.tabIndex = 0;
+    card.dataset.trackId = object.track_id == null ? "" : String(object.track_id);
+    card.dataset.objectIndex = String(index);
+    card.dataset.label = label;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", `查看${label}详情，右键编辑名称`);
+    const motion = document.createElement("div");
+    motion.className = "items-photo-motion";
+    motion.style.setProperty("--tilt", `${tilt}deg`);
+    motion.style.setProperty("--drift-duration", `${duration}s`);
+    motion.style.setProperty("--drift-delay", `${delay.toFixed(2)}s`);
+    motion.style.setProperty("--float", `${float}px`);
+    const settle = document.createElement("div");
+    settle.className = "items-photo-settle";
+    if (image) {
+      const img = document.createElement("img");
+      img.src = image;
+      img.alt = label;
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.draggable = false;
+      img.addEventListener("error", () => {
+        img.remove();
+        const placeholder = document.createElement("span");
+        placeholder.className = "items-photo-placeholder";
+        placeholder.textContent = "图片不可用";
+        settle.appendChild(placeholder);
+      });
+      settle.appendChild(img);
+    } else {
+      const placeholder = document.createElement("span");
+      placeholder.className = "items-photo-placeholder";
+      placeholder.textContent = "暂无图片";
+      settle.appendChild(placeholder);
+    }
+    const name = document.createElement("span");
+    name.className = "items-photo-name";
+    name.textContent = label;
+    settle.appendChild(name);
+    motion.appendChild(settle);
+    card.appendChild(motion);
+
+    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      card.addEventListener("pointerenter", () => itemsWallSettle(card));
+      card.addEventListener("pointerleave", () => itemsWallUnsettle(card));
+    }
+    card.addEventListener("focusin", () => itemsWallSettle(card));
+    card.addEventListener("focusout", (event) => {
+      if (!card.contains(event.relatedTarget)) itemsWallUnsettle(card);
+    });
+    card.addEventListener("click", () => {
+      if (Date.now() < itemsWallSuppressClickUntil) return;
+      if (object.track_id != null) openItemDetail(object.track_id, card);
+    });
+    card.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      itemsWallSettle(card);
+      itemsWallShowContext(card, object, event.clientX, event.clientY);
+    });
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (object.track_id != null) openItemDetail(object.track_id, card);
+      }
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        const rect = card.getBoundingClientRect();
+        itemsWallShowContext(card, object, rect.left + rect.width / 2, rect.top + 24);
+      }
+    });
+
+    let pressTimer = 0;
+    let pressStartX = 0;
+    let pressStartY = 0;
+    card.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+      pressStartX = event.clientX;
+      pressStartY = event.clientY;
+      window.clearTimeout(pressTimer);
+      pressTimer = window.setTimeout(() => {
+        itemsWallSuppressClickUntil = Date.now() + 900;
+        card.classList.add("is-longpress");
+        itemsWallSettle(card);
+        itemsWallShowContext(card, object, pressStartX, pressStartY);
+      }, 560);
+    });
+    card.addEventListener("pointermove", (event) => {
+      if (!pressTimer) return;
+      if (Math.abs(event.clientX - pressStartX) > 10 || Math.abs(event.clientY - pressStartY) > 10) {
+        window.clearTimeout(pressTimer);
+        pressTimer = 0;
+      }
+    });
+    const cancelPress = () => {
+      window.clearTimeout(pressTimer);
+      pressTimer = 0;
+      card.classList.remove("is-longpress");
+    };
+    card.addEventListener("pointerup", cancelPress);
+    card.addEventListener("pointercancel", cancelPress);
+    card.addEventListener("pointerleave", cancelPress);
+    fragment.appendChild(card);
   });
+  wall.appendChild(fragment);
+}
+
+function itemsWallApplyFilter() {
+  const list = itemsWallObjects.filter(itemsWallMatches);
+  itemsWallRender(list);
+  const clear = $("items-search-clear");
+  if (clear) clear.hidden = !itemsWallQuery.trim();
+}
+
+function itemsWallOpenSearch() {
+  const bar = $("items-search");
+  if (bar) bar.classList.add("is-visible");
+  $("items-search-input")?.focus({ preventScroll: true });
+}
+
+function itemsWallScheduleSearchHide() {
+  const bar = $("items-search");
+  if (!bar) return;
+  window.clearTimeout(itemsWallSearchHideTimer);
+  if (bar.contains(document.activeElement) || $("items-search-input")?.value) return;
+  itemsWallSearchHideTimer = window.setTimeout(() => {
+    if (!bar.contains(document.activeElement) && !$("items-search-input")?.value) {
+      bar.classList.remove("is-visible");
+    }
+  }, 700);
+}
+
+function itemsWallCloseRename() {
+  const dialog = $("items-rename");
+  if (!dialog) return;
+  dialog.hidden = true;
+  itemsWallRenameObject = null;
+}
+
+function itemsWallOpenRename(object) {
+  const dialog = $("items-rename");
+  const input = $("items-rename-input");
+  if (!dialog || !input || !object) return;
+  itemsWallRenameObject = object;
+  input.value = itemsWallLabel(object);
+  dialog.hidden = false;
+  requestAnimationFrame(() => {
+    input.focus({ preventScroll: true });
+    input.select();
+  });
+}
+
+async function itemsWallSaveRename() {
+  const object = itemsWallRenameObject;
+  const input = $("items-rename-input");
+  if (!object || object.track_id == null || !input) return;
+  const name = input.value.trim();
+  if (!name) {
+    toast("物品名称不能为空");
+    input.focus();
+    return;
+  }
+  const button = document.querySelector(".items-rename-save");
+  if (button) button.disabled = true;
+  try {
+    const data = await api(`/api/objects/${encodeURIComponent(object.track_id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!data.ok) throw new Error(data.error || "保存失败");
+    object.label = data.object?.label || name;
+    state.objects = state.objects.map((item) => (item.track_id === object.track_id ? object : item));
+    itemsWallObjects = itemsWallObjects.map((item) => (item.track_id === object.track_id ? object : item));
+    state.objectsSignature = objectSignature(state.objects);
+    itemsWallApplyFilter();
+    itemsWallCloseRename();
+    toast("物品名称已保存", true);
+  } catch (error) {
+    toast(`保存失败：${error.message || error}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function initItems() {
   const dialog = $("item-dialog");
   dialog?.querySelectorAll("[data-item-close]").forEach((element) => {
     element.addEventListener("click", closeItemDetail);
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeItemDetail();
+  const rename = $("items-rename");
+  rename?.querySelectorAll("[data-rename-close]").forEach((element) => {
+    element.addEventListener("click", itemsWallCloseRename);
   });
-  applyItemsMode("orb");
-  initObjectCreate();
-  // 首屏动画结束后移除类名，避免球体/平铺切换时重播
+  $("items-rename-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    itemsWallSaveRename();
+  });
+  $("items-context-edit")?.addEventListener("click", () => {
+    const object = itemsWallContextObject;
+    itemsWallCloseContext();
+    if (object) itemsWallOpenRename(object);
+  });
+  $("items-search-btn")?.addEventListener("click", () => {
+    if ($("items-search-input")?.value) itemsWallApplyFilter();
+    itemsWallOpenSearch();
+  });
+  $("items-search-input")?.addEventListener("input", (event) => {
+    itemsWallQuery = event.target.value;
+    itemsWallApplyFilter();
+    itemsWallOpenSearch();
+  });
+  $("items-search-input")?.addEventListener("focus", () => {
+    $("items-search")?.classList.add("is-visible");
+  });
+  $("items-search-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      itemsWallApplyFilter();
+    }
+  });
+  $("items-search-clear")?.addEventListener("click", () => {
+    const input = $("items-search-input");
+    if (input) input.value = "";
+    itemsWallQuery = "";
+    itemsWallApplyFilter();
+    itemsWallOpenSearch();
+  });
+  document.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch") return;
+    const bar = $("items-search");
+    if (!bar) return;
+    if (event.clientY >= window.innerHeight * 0.55 || bar.contains(event.target)) {
+      bar.classList.add("is-visible");
+      window.clearTimeout(itemsWallSearchHideTimer);
+    } else {
+      itemsWallScheduleSearchHide();
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    const menu = $("items-context-menu");
+    if (menu && !menu.hidden && !menu.contains(event.target)) itemsWallCloseContext();
+  });
+  document.addEventListener("scroll", itemsWallCloseContext, true);
+  window.addEventListener("resize", itemsWallCloseContext);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("items-rename")?.hidden) {
+      itemsWallCloseRename();
+      return;
+    }
+    if (!$("items-context-menu")?.hidden) {
+      itemsWallCloseContext();
+      return;
+    }
+    closeItemDetail();
+  });
   window.setTimeout(() => {
-    document.querySelectorAll(".items-page .wm-enter").forEach((el) => {
+    document.querySelectorAll(".items-wall-page .wm-enter").forEach((el) => {
       el.classList.remove("wm-enter");
     });
   }, 850);
@@ -2229,35 +2558,20 @@ async function loadObjects() {
   } catch (error) {
     data = { ok: false };
   }
-  const grid = $("objects");
+  const wall = $("objects");
   if (!data.ok) {
-    const message = "读取物品库失败，请确认本地服务正常";
-    if (grid) grid.innerHTML = `<p class="empty-note">${message}</p>`;
-    if (!state.objects.length) {
-      setText("objects-count", "0");
-      const empty = $("orb-empty");
-      if (empty) {
-        empty.hidden = false;
-        empty.textContent = message;
-      }
-      state.itemsOrb?.setActive(false);
-    }
+    if (wall) wall.innerHTML = '<p class="items-wall-empty">读取物品库失败，请确认本地服务正常</p>';
     return;
   }
   const objects = data.objects || [];
   state.objects = objects;
   const signature = objectSignature(objects);
-  if (signature === state.objectsSignature) {
-    refreshObjectTimes(objects);
+  if (signature === state.objectsSignature && wall?.querySelector(".items-photo-card")) {
     return;
   }
   state.objectsSignature = signature;
-
-  setText("objects-count", String(objects.length));
-  renderOrb(objects);
-  renderObjectGrid(objects);
-  requestAnimationFrame(() => requestAnimationFrame(animateGridRows));
-  await loadPendingLinks();
+  itemsWallObjects = objects;
+  itemsWallApplyFilter();
 }
 
 // ---------------- 首页 ----------------
@@ -3152,7 +3466,6 @@ async function loadPageData() {
   }
   if (PAGE === "items") {
     await loadObjects();
-    await loadDuplicateCandidates();
     const params = new URLSearchParams(location.search);
     const trackId = Number.parseInt(params.get("track") || "", 10);
     if (Number.isFinite(trackId) && trackId > 0) {
