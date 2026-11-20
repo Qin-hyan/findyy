@@ -202,6 +202,7 @@ def test_items_page_has_photo_wall_and_controls(api_client):
     assert 'id="objects"' in page.text
     assert 'id="items-search"' in page.text
     assert 'id="items-search-input"' in page.text
+    assert 'id="items-theme-toggle"' in page.text
     assert 'id="items-context-menu"' in page.text
     assert 'id="items-rename"' in page.text
     assert 'id="items-results"' in page.text

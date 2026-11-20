@@ -2762,7 +2762,30 @@ function closeLastSeen() {
   if (!$("items-results")?.hidden) startItemsResultsMotion();
 }
 
+function initItemsTheme() {
+  const root = document.documentElement;
+  const button = $("items-theme-toggle");
+  const moon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2Z"/></svg>';
+  const sun = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>';
+  const apply = (theme) => {
+    const dark = theme === "dark";
+    root.dataset.itemsTheme = dark ? "dark" : "light";
+    if (button) {
+      button.innerHTML = dark ? sun : moon;
+      button.setAttribute("aria-label", dark ? "切换到日间版" : "切换到黑夜版");
+      button.title = dark ? "日间版" : "黑夜版";
+    }
+  };
+  apply(root.dataset.itemsTheme === "dark" ? "dark" : "light");
+  button?.addEventListener("click", () => {
+    const next = root.dataset.itemsTheme === "dark" ? "light" : "dark";
+    apply(next);
+    try { localStorage.setItem("findy-items-theme", next); } catch (error) { /* ignore */ }
+  });
+}
+
 function initItems() {
+  initItemsTheme();
   const dialog = $("item-dialog");
   dialog?.querySelectorAll("[data-item-close]").forEach((element) => {
     element.addEventListener("click", closeItemDetail);
