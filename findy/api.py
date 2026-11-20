@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -254,7 +254,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/search")
     def search_page():
-        return _static_page("search.html", "找找物品")
+        # 独立搜索页已合并到 /items；保留重定向以兼容旧书签
+        return RedirectResponse(url="/items", status_code=307)
 
     @app.get("/items")
     def items_page():
