@@ -2263,7 +2263,7 @@ function driftBuild(objects) {
     state.offsets.push(copyColumnHeight * (((colIndex * .37) + .12) % 1));
     state.velocities.push(0);
     const factor = 1 + state.metrics.variance * ((((colIndex * .6180339887 + .35) % 1) * 2) - 1);
-    const direction = colIndex % 2 === 0 ? 1 : -1;
+    const direction = 1;
     state.baseVelocities.push(state.metrics.speed * factor * direction);
     track.style.transform = `translate3d(0, ${(-state.offsets[colIndex]).toFixed(2)}px, 0)`;
   });
@@ -2621,7 +2621,7 @@ async function loadObjects() {
   const objects = data.objects || [];
   state.objects = objects;
   const signature = objectSignature(objects);
-  if (signature === state.objectsSignature && wall?.querySelector(".items-photo-card")) {
+  if (signature === state.objectsSignature && wall?.querySelector(".drift-tile")) {
     return;
   }
   state.objectsSignature = signature;

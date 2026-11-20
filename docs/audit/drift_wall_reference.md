@@ -7,7 +7,7 @@
 该 Demo 由 **5 个纵向列**组成，所有列放在同一块倾斜的 3D 平面上：
 
 - 平面整体做 `rotateX`、`rotateY`、`rotateZ`，使用 `perspective: 2400px`；
-- 相邻列方向相反，速度有确定性差异；
+- 相邻列方向相反，速度有确定性差异（Findy 当前按用户要求改为全部向上，仅保留速度差异）；
 - 每列内部是纵向 track，整列持续平移，循环填充；
 - 鼠标在 wall 上移动时，平面 tilt 以阻尼方式跟随，产生视差；
 - 悬停某列时，该列立即停住，其他列继续；单张图 `translateZ` 抬起；
@@ -38,7 +38,7 @@ pauseOnHover: false（悬停列暂停由 runtime 实现）
 
 ```text
 base = speed * (1 + variance * pseudoRandom(col))
-direction = col % 2 === 0 ? +1 : -1
+direction = +1（当前全部向上）
 ```
 
 - 悬停列目标速度为 0，且当帧立即置 0；
