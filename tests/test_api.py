@@ -186,6 +186,20 @@ def test_observe_uses_in_frame_summary_overlay(api_client):
         assert 'id="summary-panel"' not in api_client.get(path).text
 
 
+def test_unknown_page_and_api(api_client):
+    page = api_client.get("/unknown")
+    assert page.status_code == 200
+    assert 'data-page="unknown"' in page.text
+    assert 'id="unknown-grid"' in page.text
+    assert 'id="unknown-detail"' in page.text
+    assert '待认物品' in page.text
+    response = api_client.get("/api/unknown")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert isinstance(body["items"], list)
+
+
 def test_search_route_redirects_to_items(api_client):
     response = api_client.get("/search", follow_redirects=False)
     assert response.status_code == 307

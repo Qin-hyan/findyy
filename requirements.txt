@@ -16,3 +16,5 @@ httpx>=0.27
 pytest>=7.4
 # 可选：从 HuggingFace 下载模型
 huggingface_hub>=0.23
+# 可选：本地 FSRCNN 超分（无模型时自动回退 Lanczos）
+opencv-contrib-python-headless>=4.10,<5

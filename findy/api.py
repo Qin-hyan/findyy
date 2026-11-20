@@ -44,7 +44,7 @@ from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
 from .recorder import FrameRecorder
-from . import vlm_capture, vlm_ui
+from . import unknowns, vlm_capture, vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
@@ -117,6 +117,11 @@ class DeviceRegisterRequest(BaseModel):
     device_id: str
     label: str | None = None
     source_type: str = "android"
+
+
+class UnknownUpdateRequest(BaseModel):
+    name: str | None = None
+    log: str | None = None
 
 
 class LogUpdateRequest(BaseModel):
@@ -260,6 +265,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/items")
     def items_page():
         return _static_page("items.html", "我的物品")
+
+    @app.get("/unknown")
+    def unknown_page():
+        return _static_page("unknown.html", "待认物品")
 
     @app.get("/timeline")
     def timeline_page():
@@ -527,6 +536,107 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 log.exception("云端同步失败")
                 payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return payload
+
+    # ---------------- 待认物品 ----------------
+    def _known_labels() -> set[str]:
+        labels = set(pipeline.class_ids.keys())
+        try:
+            labels.update(
+                str(row.get("label") or row.get("name_zh") or "")
+                for row in db.list_tracks(status="active", limit=2000)
+            )
+        except Exception:
+            log.exception("读取已知物品标签失败")
+        return {label for label in labels if label}
+
+    def _unknown_root() -> Path:
+        return Path("data/long_observe")
+
+    @app.get("/api/unknown")
+    def list_unknown():
+        items = unknowns.scan(_unknown_root(), _known_labels())
+        return {"ok": True, "items": items, "count": len(items)}
+
+    @app.patch("/api/unknown/{candidate_id}")
+    def update_unknown(candidate_id: str, req: UnknownUpdateRequest):
+        if not candidate_id or len(candidate_id) > 64:
+            raise HTTPException(status_code=400, detail="候选 ID 非法")
+        name = req.name
+        if name is not None:
+            name = name.strip()
+            if not name or len(name) > 60:
+                raise HTTPException(status_code=400, detail="名称不能为空且最多 60 字")
+        log_text = req.log
+        if log_text is not None and len(log_text) > 2000:
+            raise HTTPException(status_code=400, detail="日志最多 2000 字")
+        row = unknowns.update(candidate_id, name=name, log=log_text)
+        return {"ok": True, "candidate_id": candidate_id, "item": row}
+
+    @app.post("/api/unknown/{candidate_id}/photo")
+    async def upload_unknown_photo(candidate_id: str, image: UploadFile = File(...)):
+        known = _known_labels()
+        item = unknowns.get(_unknown_root(), known, candidate_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="待认物品不存在")
+        raw = await image.read()
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片不能超过 10MB")
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(io.BytesIO(raw)) as im:
+                im = im.convert("RGB")
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=92)
+                raw = buf.getvalue()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"不是有效图片: {exc}") from exc
+        unknowns.PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+        path = unknowns.photo_path(candidate_id)
+        path.write_bytes(raw)
+        return {"ok": True, "candidate_id": candidate_id, "photo_url": f"/api/unknown/{candidate_id}/photo"}
+
+    @app.get("/api/unknown/{candidate_id}/image")
+    def unknown_image(candidate_id: str):
+        item = unknowns.get(_unknown_root(), _known_labels(), candidate_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="待认物品不存在")
+        path = Path(item["first_frame"])
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="首次发现截图不可用")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/unknown/{candidate_id}/crop")
+    def unknown_crop(candidate_id: str):
+        item = unknowns.get(_unknown_root(), _known_labels(), candidate_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="待认物品不存在")
+        path = Path(item["first_frame"])
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="首次发现截图不可用")
+        bbox = item.get("bbox_norm") or [0, 0, 1, 1]
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(path) as im:
+                w, h = im.size
+                left = max(0, int(bbox[0] * w))
+                top = max(0, int(bbox[1] * h))
+                right = min(w, max(left + 1, int(bbox[2] * w)))
+                bottom = min(h, max(top + 1, int(bbox[3] * h)))
+                crop = im.crop((left, top, right, bottom)).convert("RGB")
+                buf = io.BytesIO()
+                crop.save(buf, format="JPEG", quality=90)
+                return Response(content=buf.getvalue(), media_type="image/jpeg")
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"裁剪失败: {exc}") from exc
+
+    @app.get("/api/unknown/{candidate_id}/photo")
+    def unknown_photo(candidate_id: str):
+        path = unknowns.photo_path(candidate_id)
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="物品照片不存在")
+        return FileResponse(path, media_type="image/jpeg")
 
     # ---------------- 查询 ----------------
     @app.post("/api/query")
