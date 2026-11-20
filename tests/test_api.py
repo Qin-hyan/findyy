@@ -237,6 +237,9 @@ def test_items_page_has_photo_wall_and_controls(api_client):
     page = api_client.get("/items")
     assert page.status_code == 200
     assert 'id="items-page"' in page.text
+    assert 'id="drift-stage"' in page.text
+    assert 'id="drift-wall"' in page.text
+    assert 'id="drift-plane"' in page.text
     assert 'id="objects"' in page.text
     assert 'id="items-search"' in page.text
     assert 'id="items-search-input"' in page.text
@@ -252,12 +255,14 @@ def test_items_page_has_photo_wall_and_controls(api_client):
     theme = api_client.get("/static/items-wall.css")
     assert theme.status_code == 200
     for token in (
-        ".items-photo-wall",
-        ".items-photo-motion",
-        ".items-photo-name",
+        ".drift-wall",
+        ".drift-plane",
+        ".drift-columns",
+        ".drift-tile",
+        ".drift-tile-name",
+        ".drift-tile.is-active",
         ".items-search",
         ".items-context-menu",
-        "@keyframes itemsPhotoDrift",
         "prefers-reduced-motion",
     ):
         assert token in theme.text
@@ -265,9 +270,9 @@ def test_items_page_has_photo_wall_and_controls(api_client):
     script = api_client.get("/static/app.js")
     assert script.status_code == 200
     for token in (
-        "function itemsWallRender",
-        "function itemsWallSettle",
-        "function itemsWallSaveRename",
+        "function driftBuild",
+        "function driftTick",
+        "function buildDriftTile",
         "function initItems",
         "/api/objects/",
     ):

@@ -2089,7 +2089,8 @@ function initObjectCreate() {
 }
 
 
-// ---------------- 我的物品：动态照片墙 ----------------
+// ---------------- 我的物品：Drifting 3D Image Wall ----------------
+let driftWallState = null;
 let itemsWallObjects = [];
 let itemsWallQuery = "";
 let itemsWallContextObject = null;
@@ -2097,61 +2098,14 @@ let itemsWallContextCard = null;
 let itemsWallSuppressClickUntil = 0;
 let itemsWallSearchHideTimer = 0;
 let itemsWallRenameObject = null;
-
-function itemsWallSeed(object, index) {
-  const id = Number(object?.track_id || 0);
-  return Math.abs(id * 37 + (index + 1) * 101);
-}
-
-function itemsWallImage(object) {
-  return object?.evidence_crop_url || object?.cover_url || "";
-}
+let driftResizeTimer = 0;
 
 function itemsWallLabel(object) {
   return object?.label || object?.class_zh || "物品";
 }
 
-function itemsWallSettle(card) {
-  if (!card || card.classList.contains("is-hovered")) return;
-  const motion = card.querySelector(".items-photo-motion");
-  let angle = 0;
-  if (motion) {
-    try {
-      const matrix = new DOMMatrixReadOnly(getComputedStyle(motion).transform);
-      angle = (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
-    } catch (e) {
-      angle = 0;
-    }
-  }
-  card.style.setProperty("--settle-rotate", `${(-angle).toFixed(2)}deg`);
-  card.classList.add("is-hovered");
-}
-
-function itemsWallUnsettle(card) {
-  card?.classList.remove("is-hovered", "is-longpress");
-}
-
-function itemsWallCloseContext() {
-  const menu = $("items-context-menu");
-  if (menu) menu.hidden = true;
-  itemsWallContextObject = null;
-  itemsWallContextCard = null;
-}
-
-function itemsWallShowContext(card, object, clientX, clientY) {
-  const menu = $("items-context-menu");
-  if (!menu) return;
-  itemsWallContextObject = object;
-  itemsWallContextCard = card;
-  menu.hidden = false;
-  const width = 188;
-  const height = 58;
-  const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
-  const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
-  const action = $("items-context-edit");
-  action?.focus({ preventScroll: true });
+function itemsWallImage(object) {
+  return object?.evidence_crop_url || object?.cover_url || "";
 }
 
 function itemsWallMatches(object) {
@@ -2162,147 +2116,317 @@ function itemsWallMatches(object) {
     .some((value) => String(value).toLowerCase().includes(q));
 }
 
-function itemsWallRender(objects) {
-  const wall = $("objects");
+function driftColumnCount(width) {
+  if (width >= 1180) return 4;
+  if (width >= 760) return 3;
+  return 2;
+}
+
+function driftStop() {
+  if (driftWallState?.raf) cancelAnimationFrame(driftWallState.raf);
+  if (driftWallState) {
+    driftWallState.raf = 0;
+    driftWallState.running = false;
+  }
+}
+
+function driftSchedule() {
+  const state = driftWallState;
+  if (!state || state.reduced || state.raf || !state.running) return;
+  state.raf = requestAnimationFrame(driftTick);
+}
+
+function driftApplyPlane() {
+  const state = driftWallState;
+  if (!state?.plane) return;
+  const { plane, metrics } = state;
+  const tilt = metrics.tilt + (state.reduced ? 0 : state.damped.y);
+  const turn = metrics.turn + (state.reduced ? 0 : state.damped.x);
+  plane.style.transform =
+    `translate(-50%, -50%) scale(${metrics.scale}) ` +
+    `rotateX(${tilt.toFixed(3)}deg) rotateY(${turn.toFixed(3)}deg) ` +
+    `rotateZ(${metrics.roll}deg) translateZ(-${metrics.depth}px)`;
+}
+
+function driftTick(timestamp) {
+  const state = driftWallState;
+  if (!state) return;
+  state.raf = 0;
+  if (!state.running) return;
+  if (!state.lastTimestamp) state.lastTimestamp = timestamp;
+  const dt = Math.min(.05, Math.max(0, (timestamp - state.lastTimestamp) / 1000));
+  state.lastTimestamp = timestamp;
+  const maxTilt = state.metrics.parallax * 8;
+  const targetX = state.reduced ? 0 : state.pointer.x * maxTilt;
+  const targetY = state.reduced ? 0 : -state.pointer.y * maxTilt;
+  const damp = 1 - Math.exp(-dt / .12);
+  state.damped.x += (targetX - state.damped.x) * damp;
+  state.damped.y += (targetY - state.damped.y) * damp;
+  driftApplyPlane();
+
+  if (!state.reduced) {
+    state.columns.forEach((column, index) => {
+      const meta = state.meta[index];
+      if (!meta) return;
+      const paused = state.hoveredCol === index;
+      const target = paused ? 0 : state.baseVelocities[index];
+      const ease = 1 - Math.exp(-dt / (target === 0 ? .07 : .28));
+      state.velocities[index] += (target - state.velocities[index]) * ease;
+      if (paused) state.velocities[index] = 0;
+      let next = state.offsets[index] + state.velocities[index] * dt;
+      next = ((next % meta.copyHeight) + meta.copyHeight) % meta.copyHeight;
+      state.offsets[index] = next;
+      column.track.style.transform = `translate3d(0, ${(-next).toFixed(2)}px, 0)`;
+    });
+  }
+  if (!state.reduced && state.visible) driftSchedule();
+}
+
+function driftBuild(objects) {
+  const stage = $("drift-stage");
+  const wall = $("drift-wall");
+  const plane = $("drift-plane");
+  const host = $("objects");
   const empty = $("items-wall-empty");
-  if (!wall) return;
-  wall.innerHTML = "";
+  if (!stage || !wall || !plane || !host) return;
+  driftStop();
+  host.innerHTML = "";
   const list = Array.isArray(objects) ? objects : [];
   if (!list.length) {
     if (empty) {
       empty.hidden = false;
       empty.textContent = itemsWallQuery.trim() ? "没有匹配的物品" : "还没有记录到物品";
     }
+    if (plane) plane.style.opacity = "0";
     return;
   }
   if (empty) empty.hidden = true;
+  plane.style.opacity = "1";
+
+  const width = stage.clientWidth || window.innerWidth;
+  const height = stage.clientHeight || window.innerHeight;
+  const requestedCols = driftColumnCount(width);
+  const columnsCount = Math.max(1, Math.min(requestedCols, list.length));
+  const gap = Math.max(12, Math.round(width * .012));
+  const tileWidth = Math.max(160, Math.min(380, Math.round((width / columnsCount) * 1.42)));
+  const tileHeight = Math.round(tileWidth * .66);
+  const unit = tileHeight + gap;
+  const buckets = Array.from({ length: columnsCount }, () => []);
+  list.forEach((item, index) => buckets[index % columnsCount].push(item));
+  const maxItems = Math.max(...buckets.map((bucket) => bucket.length), 1);
+  const copyHeight = Math.max(unit, maxItems * unit);
+  const copies = Math.max(3, Math.ceil((height * 1.7) / copyHeight) + 1);
+
+  plane.style.setProperty("--drift-tile-w", `${tileWidth}px`);
+  plane.style.setProperty("--drift-tile-h", `${tileHeight}px`);
+  plane.style.setProperty("--drift-gap", `${gap}px`);
+  plane.style.setProperty("--drift-radius", "15px");
+  host.style.setProperty("--drift-tile-w", `${tileWidth}px`);
+  host.style.setProperty("--drift-tile-h", `${tileHeight}px`);
+  host.style.setProperty("--drift-gap", `${gap}px`);
+
+  const state = {
+    stage, wall, plane, host, metrics: null,
+    columns: [], meta: [], offsets: [], velocities: [], baseVelocities: [],
+    hoveredCol: -1, activeTile: null,
+    pointer: { x: 0, y: 0 }, damped: { x: 0, y: 0 },
+    reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    visible: !document.hidden, running: true, raf: 0, lastTimestamp: 0,
+    tileWidth, tileHeight, gap,
+  };
+  state.metrics = {
+    tilt: 27, turn: -28, roll: 8, depth: 0,
+    perspective: 2400, parallax: 1.5, speed: 42, variance: .55, scale: 1.18,
+  };
+  driftWallState = state;
+  wall.style.perspective = `${state.metrics.perspective}px`;
+  host.style.gap = `${gap}px`;
+
   const fragment = document.createDocumentFragment();
-  list.forEach((object, index) => {
-    const label = itemsWallLabel(object);
-    const image = itemsWallImage(object);
-    const seed = itemsWallSeed(object, index);
-    const tilt = (0.55 + (seed % 14) / 10).toFixed(2);
-    const duration = 9 + (seed % 7);
-    const float = 3 + (seed % 4);
-    const delay = -((seed % 17) / 17) * duration;
-    const card = document.createElement("article");
-    card.className = "items-photo-card" + (image ? "" : " no-image");
-    card.tabIndex = 0;
-    card.dataset.trackId = object.track_id == null ? "" : String(object.track_id);
-    card.dataset.objectIndex = String(index);
-    card.dataset.label = label;
-    card.setAttribute("role", "button");
-    card.setAttribute("aria-label", `查看${label}详情，右键编辑名称`);
-    const motion = document.createElement("div");
-    motion.className = "items-photo-motion";
-    motion.style.setProperty("--tilt", `${tilt}deg`);
-    motion.style.setProperty("--drift-duration", `${duration}s`);
-    motion.style.setProperty("--drift-delay", `${delay.toFixed(2)}s`);
-    motion.style.setProperty("--float", `${float}px`);
-    const settle = document.createElement("div");
-    settle.className = "items-photo-settle";
-    if (image) {
-      const img = document.createElement("img");
-      img.src = image;
-      img.alt = label;
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.draggable = false;
-      img.addEventListener("error", () => {
-        img.remove();
-        const placeholder = document.createElement("span");
-        placeholder.className = "items-photo-placeholder";
-        placeholder.textContent = "图片不可用";
-        settle.appendChild(placeholder);
+  buckets.forEach((bucket, colIndex) => {
+    const colEl = document.createElement("div");
+    colEl.className = "drift-col";
+    colEl.dataset.col = String(colIndex);
+    const track = document.createElement("div");
+    track.className = "drift-track";
+    for (let copyIndex = 0; copyIndex < copies; copyIndex += 1) {
+      bucket.forEach((object) => {
+        const tile = buildDriftTile(object, colIndex, colEl);
+        track.appendChild(tile);
       });
-      settle.appendChild(img);
-    } else {
+    }
+    colEl.appendChild(track);
+    fragment.appendChild(colEl);
+    const copyColumnHeight = Math.max(unit, bucket.length * unit);
+    state.columns.push({ el: colEl, track });
+    state.meta.push({ copyHeight: copyColumnHeight, copies });
+    state.offsets.push(copyColumnHeight * (((colIndex * .37) + .12) % 1));
+    state.velocities.push(0);
+    const factor = 1 + state.metrics.variance * ((((colIndex * .6180339887 + .35) % 1) * 2) - 1);
+    const direction = colIndex % 2 === 0 ? 1 : -1;
+    state.baseVelocities.push(state.metrics.speed * factor * direction);
+    track.style.transform = `translate3d(0, ${(-state.offsets[colIndex]).toFixed(2)}px, 0)`;
+  });
+  host.appendChild(fragment);
+  driftApplyPlane();
+  if (!state.reduced) driftSchedule();
+}
+
+function buildDriftTile(object, colIndex, colEl) {
+  const tile = document.createElement("button");
+  tile.type = "button";
+  tile.className = "drift-tile";
+  tile.dataset.col = String(colIndex);
+  tile.dataset.trackId = object.track_id == null ? "" : String(object.track_id);
+  const label = itemsWallLabel(object);
+  tile.setAttribute("aria-label", `${label}，移动查看，右键编辑名称`);
+  const inner = document.createElement("span");
+  inner.className = "drift-tile-inner";
+  const image = itemsWallImage(object);
+  if (image) {
+    const img = document.createElement("img");
+    img.src = image;
+    img.alt = label;
+    img.loading = "eager";
+    img.decoding = "async";
+    img.draggable = false;
+    img.addEventListener("error", () => {
+      img.remove();
       const placeholder = document.createElement("span");
-      placeholder.className = "items-photo-placeholder";
-      placeholder.textContent = "暂无图片";
-      settle.appendChild(placeholder);
-    }
-    const name = document.createElement("span");
-    name.className = "items-photo-name";
-    name.textContent = label;
-    settle.appendChild(name);
-    motion.appendChild(settle);
-    card.appendChild(motion);
+      placeholder.className = "drift-tile-empty";
+      placeholder.textContent = "图片不可用";
+      inner.appendChild(placeholder);
+    });
+    inner.appendChild(img);
+  } else {
+    const placeholder = document.createElement("span");
+    placeholder.className = "drift-tile-empty";
+    placeholder.textContent = "暂无图片";
+    inner.appendChild(placeholder);
+  }
+  const name = document.createElement("span");
+  name.className = "drift-tile-name";
+  name.textContent = label;
+  inner.appendChild(name);
+  tile.appendChild(inner);
 
-    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-      card.addEventListener("pointerenter", () => itemsWallSettle(card));
-      card.addEventListener("pointerleave", () => itemsWallUnsettle(card));
-    }
-    card.addEventListener("focusin", () => itemsWallSettle(card));
-    card.addEventListener("focusout", (event) => {
-      if (!card.contains(event.relatedTarget)) itemsWallUnsettle(card);
-    });
-    card.addEventListener("click", () => {
-      if (Date.now() < itemsWallSuppressClickUntil) return;
-      if (object.track_id != null) openItemDetail(object.track_id, card);
-    });
-    card.addEventListener("contextmenu", (event) => {
+  inner.addEventListener("pointerenter", () => {
+    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    driftActivate(tile, colIndex);
+  });
+  inner.addEventListener("pointerleave", (event) => {
+    if (event.relatedTarget && colEl.contains(event.relatedTarget)) return;
+    driftRelease(tile, colIndex);
+  });
+  tile.addEventListener("focus", () => driftActivate(tile, colIndex));
+  tile.addEventListener("blur", (event) => {
+    if (event.relatedTarget && colEl.contains(event.relatedTarget)) return;
+    driftRelease(tile, colIndex);
+  });
+  tile.addEventListener("click", () => {
+    if (Date.now() < itemsWallSuppressClickUntil) return;
+    if (object.track_id != null) openItemDetail(object.track_id, tile);
+  });
+  tile.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    driftActivate(tile, colIndex);
+    itemsWallShowContext(tile, object, event.clientX, event.clientY);
+  });
+  tile.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      itemsWallSettle(card);
-      itemsWallShowContext(card, object, event.clientX, event.clientY);
-    });
-    card.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        if (object.track_id != null) openItemDetail(object.track_id, card);
-      }
-      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-        event.preventDefault();
-        const rect = card.getBoundingClientRect();
-        itemsWallShowContext(card, object, rect.left + rect.width / 2, rect.top + 24);
-      }
-    });
+      if (object.track_id != null) openItemDetail(object.track_id, tile);
+    }
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      const rect = tile.getBoundingClientRect();
+      itemsWallShowContext(tile, object, rect.left + rect.width / 2, rect.top + 28);
+    }
+  });
 
-    let pressTimer = 0;
-    let pressStartX = 0;
-    let pressStartY = 0;
-    card.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
-      pressStartX = event.clientX;
-      pressStartY = event.clientY;
-      window.clearTimeout(pressTimer);
-      pressTimer = window.setTimeout(() => {
-        itemsWallSuppressClickUntil = Date.now() + 900;
-        card.classList.add("is-longpress");
-        itemsWallSettle(card);
-        itemsWallShowContext(card, object, pressStartX, pressStartY);
-      }, 560);
-    });
-    card.addEventListener("pointermove", (event) => {
-      if (!pressTimer) return;
-      if (Math.abs(event.clientX - pressStartX) > 10 || Math.abs(event.clientY - pressStartY) > 10) {
-        window.clearTimeout(pressTimer);
-        pressTimer = 0;
-      }
-    });
-    const cancelPress = () => {
+  let pressTimer = 0;
+  let pressX = 0;
+  let pressY = 0;
+  tile.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+    pressX = event.clientX;
+    pressY = event.clientY;
+    window.clearTimeout(pressTimer);
+    pressTimer = window.setTimeout(() => {
+      itemsWallSuppressClickUntil = Date.now() + 900;
+      driftActivate(tile, colIndex);
+      tile.classList.add("is-longpress");
+      itemsWallShowContext(tile, object, pressX, pressY);
+    }, 560);
+  });
+  tile.addEventListener("pointermove", (event) => {
+    if (!pressTimer) return;
+    if (Math.abs(event.clientX - pressX) > 10 || Math.abs(event.clientY - pressY) > 10) {
       window.clearTimeout(pressTimer);
       pressTimer = 0;
-      card.classList.remove("is-longpress");
-    };
-    card.addEventListener("pointerup", cancelPress);
-    card.addEventListener("pointercancel", cancelPress);
-    card.addEventListener("pointerleave", cancelPress);
-    fragment.appendChild(card);
+    }
   });
-  wall.appendChild(fragment);
+  const cancelPress = () => {
+    window.clearTimeout(pressTimer);
+    pressTimer = 0;
+    tile.classList.remove("is-longpress");
+  };
+  tile.addEventListener("pointerup", cancelPress);
+  tile.addEventListener("pointercancel", cancelPress);
+  tile.addEventListener("pointerleave", cancelPress);
+  return tile;
+}
+
+function driftActivate(tile, colIndex) {
+  const state = driftWallState;
+  if (!state) return;
+  if (state.activeTile && state.activeTile !== tile) state.activeTile.classList.remove("is-active");
+  state.activeTile = tile;
+  state.hoveredCol = colIndex;
+  state.velocities[colIndex] = 0;
+  tile.classList.add("is-active");
+}
+
+function driftRelease(tile, colIndex) {
+  const state = driftWallState;
+  if (!state) return;
+  if (tile && state.activeTile && state.activeTile !== tile) return;
+  if (state.activeTile) state.activeTile.classList.remove("is-active");
+  state.activeTile = null;
+  if (state.hoveredCol === colIndex) state.hoveredCol = -1;
+}
+
+function itemsWallCloseContext() {
+  const menu = $("items-context-menu");
+  if (menu) menu.hidden = true;
+  itemsWallContextObject = null;
+  itemsWallContextCard = null;
+}
+
+function itemsWallShowContext(tile, object, clientX, clientY) {
+  const menu = $("items-context-menu");
+  if (!menu) return;
+  itemsWallContextObject = object;
+  itemsWallContextCard = tile;
+  menu.hidden = false;
+  const width = 188;
+  const height = 58;
+  const left = Math.max(8, Math.min(clientX, window.innerWidth - width - 8));
+  const top = Math.max(8, Math.min(clientY, window.innerHeight - height - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  $("items-context-edit")?.focus({ preventScroll: true });
 }
 
 function itemsWallApplyFilter() {
   const list = itemsWallObjects.filter(itemsWallMatches);
-  itemsWallRender(list);
+  driftBuild(list);
   const clear = $("items-search-clear");
   if (clear) clear.hidden = !itemsWallQuery.trim();
 }
 
 function itemsWallOpenSearch() {
-  const bar = $("items-search");
-  if (bar) bar.classList.add("is-visible");
+  $("items-search")?.classList.add("is-visible");
   $("items-search-input")?.focus({ preventScroll: true });
 }
 
@@ -2414,11 +2538,32 @@ function initItems() {
     itemsWallApplyFilter();
     itemsWallOpenSearch();
   });
+
+  const stage = $("drift-stage");
+  stage?.addEventListener("pointermove", (event) => {
+    const state = driftWallState;
+    if (!state || state.reduced) return;
+    const rect = stage.getBoundingClientRect();
+    state.pointer.x = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1));
+    state.pointer.y = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1));
+  });
+  stage?.addEventListener("pointerleave", () => {
+    const state = driftWallState;
+    if (!state) return;
+    state.pointer.x = 0;
+    state.pointer.y = 0;
+    if (state.activeTile) {
+      state.activeTile.classList.remove("is-active");
+      state.activeTile = null;
+    }
+    state.hoveredCol = -1;
+  });
+
   document.addEventListener("pointermove", (event) => {
     if (event.pointerType === "touch") return;
     const bar = $("items-search");
     if (!bar) return;
-    if (event.clientY >= window.innerHeight * 0.55 || bar.contains(event.target)) {
+    if (event.clientY >= window.innerHeight * .55 || bar.contains(event.target)) {
       bar.classList.add("is-visible");
       window.clearTimeout(itemsWallSearchHideTimer);
     } else {
@@ -2429,8 +2574,24 @@ function initItems() {
     const menu = $("items-context-menu");
     if (menu && !menu.hidden && !menu.contains(event.target)) itemsWallCloseContext();
   });
-  document.addEventListener("scroll", itemsWallCloseContext, true);
-  window.addEventListener("resize", itemsWallCloseContext);
+  window.addEventListener("resize", () => {
+    window.clearTimeout(driftResizeTimer);
+    driftResizeTimer = window.setTimeout(() => {
+      if (itemsWallObjects.length) itemsWallApplyFilter();
+    }, 180);
+  });
+  document.addEventListener("visibilitychange", () => {
+    const state = driftWallState;
+    if (!state) return;
+    state.visible = !document.hidden;
+    if (document.hidden) {
+      driftStop();
+    } else {
+      state.running = true;
+      state.lastTimestamp = 0;
+      if (!state.reduced) driftSchedule();
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (!$("items-rename")?.hidden) {
@@ -2442,112 +2603,6 @@ function initItems() {
       return;
     }
     closeItemDetail();
-  });
-  window.setTimeout(() => {
-    document.querySelectorAll(".items-wall-page .wm-enter").forEach((el) => {
-      el.classList.remove("wm-enter");
-    });
-  }, 850);
-}
-
-// ---------------- 待确认关联（灰区挂起，身份 v2） ----------------
-function pendingCandidateLabel(candidate) {
-  const label = candidate?.class_zh || "已有物品";
-  return `#${candidate?.track_id ?? "?"} ${label}（相似度 ${Number(candidate?.score || 0).toFixed(2)}）`;
-}
-
-function renderPendingLinks(items) {
-  const section = $("pending-links");
-  const list = $("pending-list");
-  if (!section || !list) return;
-  setText("pending-count", `（${items.length}）`);
-  if (!items.length) {
-    section.hidden = true;
-    list.innerHTML = "";
-    return;
-  }
-  section.hidden = false;
-  list.innerHTML = items
-    .map((item) => {
-      const best = (item.candidates || [])[0];
-      const candidateText = best
-        ? `可能与已有物品重复：${escapeHtml(pendingCandidateLabel(best))}`
-        : "暂无可比对的历史物品";
-      const when = escapeHtml(item.captured_at_local || "时间未知");
-      return `
-        <article class="pending-card" data-pending-id="${item.pending_link_id}">
-          <img class="pending-thumb" alt="${escapeHtml(item.class_zh || "观测")}" loading="lazy"
-               src="${escapeHtml(item.crop_url || item.image_url || "")}" data-fallback-class="pending-thumb-broken" data-fallback-text="无图" />
-          <div class="pending-copy">
-            <strong>${escapeHtml(item.class_zh || "未知物品")}</strong>
-            <span>${when} · 置信度 ${Number(item.confidence || 0).toFixed(2)} · ${escapeHtml(item.source_kind === "replay" ? "回放演示" : item.source_kind || "未知来源")}</span>
-            <span class="pending-reason">${candidateText}</span>
-          </div>
-          <div class="pending-actions">
-            <button type="button" class="pending-btn is-primary" data-pending-action="confirm"
-                    data-track-id="${best ? best.track_id : ""}">确认是同一件</button>
-            <button type="button" class="pending-btn" data-pending-action="reject">不是同一件（新建档案）</button>
-          </div>
-        </article>`;
-    })
-    .join("");
-}
-
-async function loadPendingLinks() {
-  const section = $("pending-links");
-  if (!section) return;
-  let data;
-  try {
-    data = await api("/api/links/pending?limit=20");
-  } catch (error) {
-    return; // 服务不可用时由来源横幅提示，不伪装成“没有待确认”
-  }
-  if (!data || !data.ok) return;
-  state.pendingLinks = data.pending || [];
-  renderPendingLinks(state.pendingLinks);
-}
-
-async function resolvePendingLink(pendingId, action, trackId) {
-  const path =
-    action === "confirm"
-      ? `/api/links/${pendingId}/confirm`
-      : `/api/links/${pendingId}/reject`;
-  const body = action === "confirm" ? { track_id: trackId || null } : { create_new: true };
-  const data = await api(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!data || !data.ok) {
-    toast(`处理失败：${data?.detail || data?.error || "未知错误"}`);
-    return;
-  }
-  toast(action === "confirm" ? "已确认是同一件，观测已归入该物品" : "已按新物品建立档案", true);
-  await Promise.all([loadObjects(), loadStatus()]);
-}
-
-function initPendingLinks() {
-  const list = $("pending-list");
-  if (!list || list.dataset.bound) return;
-  list.dataset.bound = "1";
-  list.addEventListener("click", async (event) => {
-    const btn = event.target.closest("[data-pending-action]");
-    if (!btn) return;
-    const card = btn.closest("[data-pending-id]");
-    if (!card) return;
-    const pendingId = Number.parseInt(card.dataset.pendingId, 10);
-    if (!Number.isFinite(pendingId)) return;
-    btn.disabled = true;
-    try {
-      await resolvePendingLink(
-        pendingId,
-        btn.dataset.pendingAction,
-        Number.parseInt(btn.dataset.trackId || "", 10)
-      );
-      await loadPendingLinks();
-    } finally {
-      btn.disabled = false;
-    }
   });
 }
 

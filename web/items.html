@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
-  <link rel="stylesheet" href="/static/items-wall.css?v=20261120-3" />
+  <link rel="stylesheet" href="/static/items-wall.css?v=20261120-4" />
 </head>
 <body class="app-main items-wall-body" data-page="items">
   <header class="app-header items-wall-header">
@@ -40,12 +40,14 @@
     </div>
   </header>
 
-  <main class="items-wall-page" id="items-page" aria-label="物品图片墙">
-    <div class="items-wall-shell wm-enter">
-      <div class="items-photo-wall" id="objects" aria-live="polite">
-        <p class="items-wall-empty">正在读取本地物品库…</p>
+  <main class="items-drift-page" id="items-page" aria-label="物品图片墙">
+    <div class="drift-stage" id="drift-stage">
+      <div class="drift-wall wm-enter" id="drift-wall">
+        <div class="drift-plane" id="drift-plane">
+          <div class="drift-columns" id="objects"></div>
+        </div>
       </div>
-      <p class="items-wall-empty" id="items-wall-empty" hidden>还没有记录到物品</p>
+      <p class="drift-empty" id="items-wall-empty" hidden>还没有记录到物品</p>
     </div>
   </main>
 
@@ -91,6 +93,6 @@
 
   <a class="visually-hidden" href="/workbench">验收工作台</a>
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261120-5"></script>
+  <script src="/static/app.js?v=20261120-6"></script>
 </body>
 </html>
