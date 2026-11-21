@@ -44,7 +44,7 @@ from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
 from .recorder import FrameRecorder
-from . import unknowns, vlm_capture, vlm_ui
+from . import long_status, unknowns, vlm_capture, vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
@@ -637,6 +637,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
         if not path.exists():
             raise HTTPException(status_code=404, detail="物品照片不存在")
         return FileResponse(path, media_type="image/jpeg")
+
+    # ---------------- 48h 连续观察状态 ----------------
+    @app.get("/api/long-observe")
+    def long_observe_status():
+        return long_status.summary()
+
+    @app.get("/api/long-observe/latest-image")
+    def long_observe_latest_image():
+        path = long_status.latest_image()
+        if path is None:
+            raise HTTPException(status_code=404, detail="还没有连续观察帧")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     # ---------------- 查询 ----------------
     @app.post("/api/query")

@@ -125,4 +125,7 @@
     if (event.key === "Escape" && !$("unknown-detail").hidden) close();
   });
   load();
+  window.setInterval(() => {
+    if ($("unknown-detail").hidden) load();
+  }, 10000);
 })();

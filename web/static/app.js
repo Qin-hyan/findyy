@@ -3577,6 +3577,41 @@ async function loadTimeline() {
 }
 
 // ---------------- 页面初始化 ----------------
+async function loadLongObserve() {
+  const box = $("long-observe");
+  if (!box) return;
+  try {
+    const data = await api("/api/long-observe");
+    if (!data.ok) throw new Error("状态不可用");
+    const phase = data.phase === "5s" ? "5 秒阶段" : "2 秒阶段";
+    setText("long-phase", `${phase} · 第 ${data.frames || 0} 帧`);
+    const when = data.latest_frame_at ? new Date(data.latest_frame_at) : null;
+    setText("long-latest-time", when ? when.toLocaleString("zh-CN", { hour12: false }) : "—");
+    setText("long-frames", Number(data.frames || 0).toLocaleString("zh-CN"));
+    setText("long-errors", String(data.errors || 0));
+    setText("long-storage", `${Number(data.megabytes || 0).toFixed(1)} MB`);
+    const pct = Math.round(Number(data.progress || 0) * 100);
+    setText("long-progress", `${pct}% · ${Number(data.elapsed_hours || 0).toFixed(1)}h`);
+    const bar = $("long-progress-bar");
+    if (bar) bar.style.width = `${pct}%`;
+    const cloud = data.cloud?.[data.phase] || {};
+    setText("long-cloud-calls", `${cloud.calls || 0} 次`);
+    setText("long-cloud-cost", `¥${Number(cloud.cost_cny || 0).toFixed(3)}`);
+    const image = $("long-latest-image");
+    const noImage = $("long-no-image");
+    if (image && data.latest_image_url) {
+      image.src = data.latest_image_url;
+      image.hidden = false;
+      if (noImage) noImage.hidden = true;
+    } else {
+      if (image) image.hidden = true;
+      if (noImage) noImage.hidden = false;
+    }
+  } catch (error) {
+    setText("long-phase", "读取失败");
+  }
+}
+
 function initObserve() {
   const captureBtn = $("capture-btn");
   if (captureBtn) captureBtn.onclick = doCapture;
@@ -3590,6 +3625,8 @@ function initObserve() {
       summarize?.focus({ preventScroll: true });
     });
   }
+  loadLongObserve();
+  window.setInterval(loadLongObserve, 5000);
   $("record-btn")?.addEventListener("click", toggleRecord);
   $("record-analyze")?.addEventListener("click", analyzeRecordLatest);
   refreshRecordStatus();
