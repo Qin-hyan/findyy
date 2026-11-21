@@ -15,7 +15,7 @@
   <title>最近观察 · Findy</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261121-1" />
 </head>
 <body class="app-main" data-page="observe">
   <header class="app-header">
@@ -46,6 +46,33 @@
       </div>
       <span class="filter-pill" id="source-pill" title="当前采集源（由 /api/status 实时读取）">采集源读取中…</span>
     </header>
+
+    <section class="long-observe wm-enter" id="long-observe" style="--enter-delay: 150ms" aria-label="48小时连续观察">
+      <div class="section-head section-head-spaced">
+        <h2>连续观察 · 48h 实验</h2>
+        <span class="long-observe-phase" id="long-phase">正在读取</span>
+      </div>
+      <div class="long-observe-layout">
+        <div class="long-observe-stage">
+          <img id="long-latest-image" alt="连续观察最新一帧" hidden />
+          <p class="long-observe-no-image" id="long-no-image">正在读取连续观察帧…</p>
+        </div>
+        <div class="long-observe-side">
+          <p class="long-observe-time" id="long-latest-time">—</p>
+          <div class="long-observe-stats">
+            <div><span>已采集</span><strong id="long-frames">—</strong></div>
+            <div><span>进度</span><strong id="long-progress">—</strong></div>
+            <div><span>存储</span><strong id="long-storage">—</strong></div>
+            <div><span>失败</span><strong id="long-errors">—</strong></div>
+            <div><span>云端调用</span><strong id="long-cloud-calls">—</strong></div>
+            <div><span>云端估算</span><strong id="long-cloud-cost">—</strong></div>
+          </div>
+          <div class="long-observe-bar" aria-hidden="true"><i id="long-progress-bar"></i></div>
+          <p class="long-observe-note">2 秒阶段结束后自动切换到 5 秒阶段；观察画面来自本地隐私遮罩后的真实帧</p>
+          <a class="long-observe-link" href="/unknown">查看待认物品 <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </section>
 
     <section class="observe-feature wm-enter" style="--enter-delay: 90ms" aria-label="最近一次观察">
       <div class="capture-stage">
@@ -148,6 +175,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261120-10"></script>
+  <script src="/static/app.js?v=20261121-1"></script>
 </body>
 </html>

@@ -5315,3 +5315,101 @@ body.app-main #record-img {
   border-radius:12px;
   border:1px solid var(--site-line);
 }
+
+
+/* ===== 48h 连续观察状态（/observe） ===== */
+body.app-main .long-observe {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--site-line);
+  border-radius: var(--site-radius);
+  background: var(--site-surface);
+  box-shadow: var(--site-shadow-xs);
+}
+body.app-main .long-observe-phase {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--site-sage-deep);
+  background: var(--site-sage-wash);
+  border: 1px solid var(--site-line);
+  border-radius: 999px;
+  padding: 5px 10px;
+}
+body.app-main .long-observe-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, .9fr);
+  gap: 18px;
+  align-items: start;
+}
+body.app-main .long-observe-stage {
+  position: relative;
+  overflow: hidden;
+  min-height: 220px;
+  border: 1px solid var(--site-line);
+  border-radius: 15px;
+  background: var(--site-surface-soft);
+}
+body.app-main .long-observe-stage img {
+  display: block;
+  width: 100%;
+  max-height: 430px;
+  object-fit: contain;
+  background: #111;
+}
+body.app-main .long-observe-no-image {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 13px;
+}
+body.app-main .long-observe-side { padding: 4px 2px; }
+body.app-main .long-observe-time { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--site-text); }
+body.app-main .long-observe-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+body.app-main .long-observe-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--site-line);
+  border-radius: 10px;
+  background: var(--site-surface-soft);
+}
+body.app-main .long-observe-stats span { font-size: 10.5px; color: var(--site-muted); }
+body.app-main .long-observe-stats strong { font-size: 13px; color: var(--site-text); font-weight: 600; }
+body.app-main .long-observe-bar {
+  height: 6px;
+  margin-top: 13px;
+  border-radius: 999px;
+  background: var(--site-line);
+  overflow: hidden;
+}
+body.app-main .long-observe-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--site-sage-deep);
+  transition: width .6s ease;
+}
+body.app-main .long-observe-note { margin: 10px 0 12px; color: var(--site-muted); font-size: 11.5px; line-height: 1.6; }
+body.app-main .long-observe-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--site-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid var(--site-line-strong);
+  padding-bottom: 2px;
+}
+@media (max-width: 800px) {
+  body.app-main .long-observe-layout { grid-template-columns: 1fr; }
+  body.app-main .long-observe-stage img { max-height: 260px; }
+}

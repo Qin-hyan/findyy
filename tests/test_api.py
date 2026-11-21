@@ -186,6 +186,17 @@ def test_observe_uses_in_frame_summary_overlay(api_client):
         assert 'id="summary-panel"' not in api_client.get(path).text
 
 
+def test_long_observe_status_api(api_client):
+    response = api_client.get("/api/long-observe")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["phase"] in ("2s", "5s")
+    assert "cloud" in body
+    latest = api_client.get("/api/long-observe/latest-image")
+    assert latest.status_code in (200, 404)
+
+
 def test_unknown_page_and_api(api_client):
     page = api_client.get("/unknown")
     assert page.status_code == 200
