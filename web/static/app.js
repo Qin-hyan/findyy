@@ -3625,12 +3625,6 @@ function initObserve() {
       summarize?.focus({ preventScroll: true });
     });
   }
-  loadLongObserve();
-  window.setInterval(loadLongObserve, 5000);
-  $("record-btn")?.addEventListener("click", toggleRecord);
-  $("record-analyze")?.addEventListener("click", analyzeRecordLatest);
-  refreshRecordStatus();
-  setInterval(refreshRecordStatus, 5000);
   bindSummaryOverlay();
 }
 

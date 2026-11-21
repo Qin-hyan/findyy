@@ -47,33 +47,6 @@
       <span class="filter-pill" id="source-pill" title="当前采集源（由 /api/status 实时读取）">采集源读取中…</span>
     </header>
 
-    <section class="long-observe wm-enter" id="long-observe" style="--enter-delay: 150ms" aria-label="48小时连续观察">
-      <div class="section-head section-head-spaced">
-        <h2>连续观察 · 48h 实验</h2>
-        <span class="long-observe-phase" id="long-phase">正在读取</span>
-      </div>
-      <div class="long-observe-layout">
-        <div class="long-observe-stage">
-          <img id="long-latest-image" alt="连续观察最新一帧" hidden />
-          <p class="long-observe-no-image" id="long-no-image">正在读取连续观察帧…</p>
-        </div>
-        <div class="long-observe-side">
-          <p class="long-observe-time" id="long-latest-time">—</p>
-          <div class="long-observe-stats">
-            <div><span>已采集</span><strong id="long-frames">—</strong></div>
-            <div><span>进度</span><strong id="long-progress">—</strong></div>
-            <div><span>存储</span><strong id="long-storage">—</strong></div>
-            <div><span>失败</span><strong id="long-errors">—</strong></div>
-            <div><span>云端调用</span><strong id="long-cloud-calls">—</strong></div>
-            <div><span>云端估算</span><strong id="long-cloud-cost">—</strong></div>
-          </div>
-          <div class="long-observe-bar" aria-hidden="true"><i id="long-progress-bar"></i></div>
-          <p class="long-observe-note">2 秒阶段结束后自动切换到 5 秒阶段；观察画面来自本地隐私遮罩后的真实帧</p>
-          <a class="long-observe-link" href="/unknown">查看待认物品 <span aria-hidden="true">→</span></a>
-        </div>
-      </div>
-    </section>
-
     <section class="observe-feature wm-enter" style="--enter-delay: 90ms" aria-label="最近一次观察">
       <div class="capture-stage">
         <div class="viewport" id="viewport">
@@ -145,19 +118,6 @@
       <div id="cloud-vlm-body" class="cloud-vlm-body"></div>
     </section>
 
-    <section class="record-panel wm-enter" id="record-panel" style="--enter-delay: 150ms" aria-label="连续拍图记录">
-      <div class="section-head section-head-spaced">
-        <h2>连续拍图（只记录，不跑模型）</h2>
-        <span class="muted small" id="record-status">读取状态中…</span>
-      </div>
-      <div class="record-actions">
-        <button class="ghost" id="record-btn" type="button">开始连续拍图</button>
-        <button class="text-button" id="record-analyze" type="button">识别最新帧</button>
-      </div>
-      <img id="record-img" alt="最新录制帧" hidden />
-      <p class="muted small">采集与推理分离：录制每 2 秒一张，识别只处理最新帧；默认保留最近 300 张</p>
-    </section>
-
     <section class="observe-history wm-enter" style="--enter-delay: 170ms" aria-label="最近观察记录">
       <div class="section-head section-head-spaced">
         <h2>最近记录</h2>
@@ -175,6 +135,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261121-1"></script>
+  <script src="/static/app.js?v=20261121-2"></script>
 </body>
 </html>
