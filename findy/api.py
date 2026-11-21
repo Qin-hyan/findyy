@@ -270,6 +270,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def unknown_page():
         return _static_page("unknown.html", "待认物品")
 
+    @app.get("/experiments")
+    def experiments_page():
+        return _static_page("experiments.html", "持续观察实验台")
+
     @app.get("/timeline")
     def timeline_page():
         return _static_page("timeline.html", "观察时间线")

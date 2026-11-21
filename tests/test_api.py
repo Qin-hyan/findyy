@@ -197,6 +197,20 @@ def test_long_observe_status_api(api_client):
     assert latest.status_code in (200, 404)
 
 
+def test_experiments_page_is_separate_from_observe(api_client):
+    observe = api_client.get("/observe")
+    assert observe.status_code == 200
+    assert 'id="long-observe"' not in observe.text
+    assert 'id="record-panel"' not in observe.text
+    page = api_client.get("/experiments")
+    assert page.status_code == 200
+    assert 'data-page="experiments"' in page.text
+    assert 'id="long-observe"' in page.text
+    assert 'id="record-panel"' in page.text
+    workbench = api_client.get("/workbench")
+    assert 'href="/experiments"' in workbench.text
+
+
 def test_unknown_page_and_api(api_client):
     page = api_client.get("/unknown")
     assert page.status_code == 200
