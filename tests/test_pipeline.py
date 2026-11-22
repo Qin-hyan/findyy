@@ -56,6 +56,14 @@ def test_observe_creates_capture_detections_and_tracks(pipeline, config):
     assert capture["captured_at_utc"] == "2026-10-28T02:00:00Z"
     assert (config.images_dir / "2026/10/28").exists()
     assert (config.crops_dir / str(result.capture_id)).exists()
+    with pipeline.db.connect() as conn:
+        opportunity = conn.execute(
+            "SELECT valid, source_kind FROM observation_opportunities WHERE capture_id=?",
+            (result.capture_id,),
+        ).fetchone()
+    assert opportunity is not None
+    assert opportunity["valid"] == 1
+    assert opportunity["source_kind"] == "upload"
 
 
 def test_same_object_across_observations_is_linked(pipeline, config, catalog, regions):

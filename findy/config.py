@@ -134,6 +134,10 @@ class MatchingConfig:
     recency_tau_hours: float = 24.0
     prototype_alpha: float = 0.2
     spatial_bonus: float = 0.15
+    # 位置变化后的重识别：外观极强且 top-2 有足够间距时，不被区域先验拖入灰区。
+    # 这是对“同一物品换位置”必要的位置不变性保护，不代替外观证据。
+    strong_reid_embedding: float = 0.94
+    strong_reid_min_score: float = 0.72
 
 
 @dataclass
@@ -162,6 +166,26 @@ class MemoryConfig:
     log_link_window_days: float = 14.0
     fifo_enabled: bool = True
     record_observations: bool = True  # 关闭时 pipeline 不写位置样本/移动事件（测试/隔离用）
+    # 语义位置变化需要连续命中同一新位置才确认，避免单帧误检/摄像头抖动制造移动事件。
+    move_confirm_observations: int = 2
+    move_confirm_min_seconds: float = 10.0
+    # 同一位置的短暂重复观测不重复创建移动事件；该窗口只影响去抖，不删除历史。
+    move_debounce_seconds: float = 10.0
+
+
+@dataclass
+class LifecycleConfig:
+    """物品失效判定：时间阈值 + 有效观察机会 + 覆盖度，三者同时满足。"""
+
+    inactive_days: float = 7.0
+    min_valid_opportunities: int = 12
+    min_coverage_days: float = 5.0
+    max_opportunity_gap_hours: float = 36.0
+    # replay 是演示数据，不能作为物品失效/恢复的真实观察证据。
+    valid_sources: list[str] = field(
+        default_factory=lambda: ["esp32", "webcam", "android", "upload"]
+    )
+    refresh_on_read: bool = True
 
 
 @dataclass
@@ -181,6 +205,7 @@ class Config:
     quality: QualityConfig = field(default_factory=QualityConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    lifecycle: LifecycleConfig = field(default_factory=LifecycleConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -240,6 +265,12 @@ class Config:
             "cloud_include_replay": self.cloud.include_replay,
             "cloud_include_logs": self.cloud.include_logs,
             "db_path": str(self.db_path),
+            "lifecycle": {
+                "inactive_days": self.lifecycle.inactive_days,
+                "min_valid_opportunities": self.lifecycle.min_valid_opportunities,
+                "min_coverage_days": self.lifecycle.min_coverage_days,
+                "max_opportunity_gap_hours": self.lifecycle.max_opportunity_gap_hours,
+            },
         }
 
 
@@ -320,6 +351,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         quality=_from_dict(QualityConfig, merged.get("quality", {})),
         cloud=_from_dict(CloudConfig, merged.get("cloud", {})),
         memory=_from_dict(MemoryConfig, merged.get("memory", {})),
+        lifecycle=_from_dict(LifecycleConfig, merged.get("lifecycle", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )

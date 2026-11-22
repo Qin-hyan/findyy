@@ -115,9 +115,8 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
         "/": ("home", 'id="home-hero"'),
         "/observe": ("observe", 'id="capture-img"'),
         "/items": ("items", 'id="objects"'),
-        "/timeline": ("timeline", 'id="timeline"'),
     }
-    nav_hrefs = ['href="/"', 'href="/observe"', 'href="/items"', 'href="/timeline"']
+    nav_hrefs = ['href="/"', 'href="/observe"', 'href="/items"']
 
     for path, (page, marker) in pages.items():
         response = api_client.get(path)
@@ -133,12 +132,14 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
         for href in nav_hrefs:
             assert href in response.text
 
-    # 五个 URL 返回不同页面，而不是同一页面的隐藏区块。
+    # 页面是不同页面，而不是同一页面的隐藏区块；旧时间线 URL 只做重定向。
     bodies = {path: api_client.get(path).text for path in pages}
-    assert len({body for body in bodies.values()}) == 4
+    assert len({body for body in bodies.values()}) == 3
     assert 'id="home-hero"' not in bodies["/observe"]
     assert 'id="query-form"' not in bodies["/"]
-    assert 'id="objects"' not in bodies["/timeline"]
+    timeline = api_client.get("/timeline", follow_redirects=False)
+    assert timeline.status_code == 307
+    assert timeline.headers["location"] == "/observe"
 
     stylesheet = api_client.get("/static/main.css")
     assert stylesheet.status_code == 200
@@ -179,10 +180,10 @@ def test_observe_uses_in_frame_summary_overlay(api_client):
     assert 'id="capture-btn"' in page.text
     assert 'id="auto-btn"' in page.text
     assert 'id="observe-detail-btn"' in page.text
-    assert 'id="observe-recent"' in page.text
+    assert 'id="observe-items"' in page.text
     assert 'id="capture-meta"' not in page.text
 
-    for path in ("/", "/items", "/timeline"):
+    for path in ("/", "/items"):
         assert 'id="summary-panel"' not in api_client.get(path).text
 
 
@@ -316,7 +317,7 @@ def test_home_has_carousel_without_content_sections(api_client):
 
 
 def test_main_ui_copy_has_no_chinese_full_stop(api_client):
-    for path in ("/", "/observe", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert "\u3002" not in page.text
@@ -363,7 +364,7 @@ def test_product_and_universal_backgrounds_are_local_originals(api_client):
     home = api_client.get("/").text
     assert "/static/images/findy_homepage_camera_original_proportions.png" not in home
     assert "/static/images/findy-universal-background.png" not in home
-    for path in ("/observe", "/items", "/timeline"):
+    for path in ("/observe", "/items"):
         page = api_client.get(path).text
         assert "/static/images/findy_homepage_camera_original_proportions.png" not in page
         assert "/static/images/findy-universal-background.png" not in page
@@ -386,7 +387,7 @@ def test_search_and_items_expose_real_data_contracts(api_client):
 
 
 def test_main_pages_share_warm_entrance_motion(api_client):
-    for path in ("/", "/observe", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert "wm-enter" in page.text
@@ -404,49 +405,47 @@ def test_main_pages_share_warm_entrance_motion(api_client):
     assert ".app-main .object-tile {" in main.text
 
 
-def test_timeline_is_grouped_expandable_activity_feed(api_client):
-    page = api_client.get("/timeline")
+def test_timeline_is_merged_into_observe_movement_board(api_client):
+    timeline = api_client.get("/timeline", follow_redirects=False)
+    assert timeline.status_code == 307
+    assert timeline.headers["location"] == "/observe"
+
+    page = api_client.get("/observe")
     assert page.status_code == 200
-    assert 'class="timeline-board"' in page.text
-    assert 'class="page-subtitle"' not in page.text
-    assert 'class="card"' not in page.text
-    assert "timeline-card" not in page.text
-    assert 'id="timeline"' in page.text
-    assert 'id="timeline-end"' in page.text
+    assert 'id="object-movements"' in page.text
+    assert 'id="observe-items"' in page.text
+    assert 'data-nav="timeline"' not in page.text
+    assert "/timeline" not in page.text
+    assert 'id="observe-recent"' not in page.text
 
     script = api_client.get("/static/app.js")
     assert script.status_code == 200
     for token in (
-        "timelineDayKey",
-        "timelineDayMeta",
-        "timeline-event-card",
-        "timeline-detail-inner",
-        "timeline-detail-link",
-        "aria-expanded",
-        "timelineEntered",
-        "timelineSignature",
-        "if (signature === state.timelineSignature) return;",
+        "function loadObserveItems",
+        "function renderObserveItems",
+        "function expandMovementHistory",
+        "/api/observe/items",
+        "movement-card",
+        "movement-expand",
     ):
         assert token in script.text
+    assert "loadObserveRecent" not in script.text
 
-    theme = api_client.get("/static/warm.css")
+    theme = api_client.get("/static/movement.css")
     assert theme.status_code == 200
     for token in (
-        ".timeline-day-head",
-        ".timeline-events::before",
-        ".timeline-event-card",
-        ".timeline-event.is-latest .timeline-event-card",
-        ".timeline-event.is-latest .timeline-thumb-wrap",
-        ".timeline-detail-inner",
-        ".timeline-evidence-box",
-        "@keyframes findy-timeline-detail-in",
-        ".timeline-event.is-latest .timeline-node",
+        ".movement-card",
+        ".movement-evidence",
+        ".movement-box",
+        ".movement-item",
+        ".movement-expand",
+        "@media (max-width: 720px)",
     ):
         assert token in theme.text
 
 
 def test_warm_minimal_theme_is_isolated_from_workbench(api_client):
-    for path in ("/", "/observe", "/items", "/timeline"):
+    for path in ("/", "/observe", "/items"):
         page = api_client.get(path)
         assert page.status_code == 200
         assert 'name="theme-color" content="#111111"' in page.text
@@ -526,7 +525,7 @@ def test_brand_assets_and_manifest_are_served(api_client):
 
 
 def test_pages_use_brand_head_references_and_nav_lockups(api_client):
-    app_pages = ("/", "/observe", "/items", "/timeline")
+    app_pages = ("/", "/observe", "/items")
     for path in app_pages:
         page = api_client.get(path)
         assert page.status_code == 200

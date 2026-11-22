@@ -70,6 +70,9 @@ matching:
   prototype_alpha: 0.2
   # 固定机位空间先验：检测框与轨迹最近 bbox 的 IoU 作为加分项（0 表示关闭）
   spatial_bonus: 0.15
+  # 位置不变性：外观极强且 top-2 有间距时，区域变化不把同一物品打进灰区
+  strong_reid_embedding: 0.94
+  strong_reid_min_score: 0.72
 
 quality:
   # 抓拍质量门控：只把"疑似全遮挡/黑帧"和低分辨率判为不可用并跳过推理，
@@ -101,6 +104,20 @@ memory:
   long_gap_threshold_days: 180
   # 用户日志与上次移动时间的关联窗口（仅“时间接近”，不冒充已确认关联）
   log_link_window_days: 14
+  # 同一新语义位置需连续命中 2 次且间隔≥10 秒才确认移动；避免单帧误检/抖动
+  move_confirm_observations: 2
+  move_confirm_min_seconds: 10
+  move_debounce_seconds: 10
+
+# 失效判定：必须同时满足“超过 7 天”+“足够有效观察机会”+“机会覆盖足够天数”
+# 设备离线、黑帧/遮挡、检测服务故障都不计入有效机会。
+lifecycle:
+  inactive_days: 7
+  min_valid_opportunities: 12
+  min_coverage_days: 5
+  max_opportunity_gap_hours: 36
+  valid_sources: [esp32, webcam, android, upload]
+  refresh_on_read: true
 
 files:
   objects: config/objects.yaml
