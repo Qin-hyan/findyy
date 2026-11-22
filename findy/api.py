@@ -272,7 +272,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/experiments")
     def experiments_page():
-        return _static_page("experiments.html", "持续观察实验台")
+        return RedirectResponse(url="/workbench", status_code=307)
 
     @app.get("/timeline")
     def timeline_page():
