@@ -75,6 +75,7 @@ CREATE INDEX IF NOT EXISTS idx_captures_pending ON captures(id) WHERE captured_a
 
 CREATE TABLE IF NOT EXISTS tracks (
   id              INTEGER PRIMARY KEY,
+  object_uid      TEXT,                          -- 对外稳定身份号；id 仍是数据库主键
   class_id        INTEGER NOT NULL REFERENCES object_classes(id),
   label           TEXT,
   color           TEXT,                          -- 标准中文色名（红色/黑色…）
@@ -87,11 +88,26 @@ CREATE TABLE IF NOT EXISTS tracks (
   last_bbox_norm  TEXT,                          -- 最近一次检测框（归一化），用于固定机位 IoU 先验
   last_capture_id INTEGER REFERENCES captures(id),
   last_region_id  INTEGER REFERENCES regions(id),
-  status          TEXT NOT NULL DEFAULT 'active',
+  status          TEXT NOT NULL DEFAULT 'active', -- active | merged | archived（档案记录状态）
   user_confirmed  INTEGER NOT NULL DEFAULT 0,
   user_created    INTEGER NOT NULL DEFAULT 0,     -- 用户主动登记的物品档案
   description     TEXT,                           -- 用户填写的描述/备注
   cover_image_path TEXT,                          -- 用户建档照片（受保护，不参与 FIFO）
+  -- 永久首见证据：写入后不得被后续观测覆盖
+  first_capture_id   INTEGER REFERENCES captures(id),
+  first_detection_id INTEGER REFERENCES detections(id),
+  first_region_id    INTEGER REFERENCES regions(id),
+  first_region_name  TEXT,
+  first_bbox_norm    TEXT,
+  -- 生命周期与移动状态分开维护
+  lifecycle_status   TEXT NOT NULL DEFAULT 'ACTIVE',  -- ACTIVE | INACTIVE（PENDING 存于 pending_links）
+  lifecycle_changed_at_utc TEXT,
+  movement_status    TEXT NOT NULL DEFAULT 'UNKNOWN', -- NEVER_MOVED | MOVED_STABLE | MOVING | UNKNOWN
+  move_candidate_region_id   INTEGER REFERENCES regions(id),
+  move_candidate_region_name TEXT,
+  move_candidate_since_utc   TEXT,
+  move_candidate_hits        INTEGER NOT NULL DEFAULT 0,
+  move_candidate_first_detection_id INTEGER REFERENCES detections(id),
   created_at_utc  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_recent ON tracks(last_seen_utc DESC) WHERE status = 'active';
@@ -165,6 +181,68 @@ CREATE TABLE IF NOT EXISTS track_events (
 );
 CREATE INDEX IF NOT EXISTS idx_track_events_track ON track_events(track_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_track_events_kind ON track_events(kind, id DESC);
+
+-- 多视角身份特征：同一 Object ID 保留多个不同角度/光照的 DINOv2 视图。
+-- tracks.prototype 仍是主原型；匹配时取主原型与各视图的最大余弦相似度。
+CREATE TABLE IF NOT EXISTS track_views (
+  id                  INTEGER PRIMARY KEY,
+  track_id            INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  detection_id        INTEGER REFERENCES detections(id) ON DELETE SET NULL,
+  embedding           BLOB NOT NULL,
+  color_hist          BLOB,
+  bbox_norm           TEXT,
+  region_id           INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  observed_at_utc     TEXT,
+  created_at_utc      TEXT NOT NULL,
+  UNIQUE (track_id, detection_id)
+);
+CREATE INDEX IF NOT EXISTS idx_track_views_track ON track_views(track_id, id DESC);
+
+-- 有效观察机会：只有真实、时间可信、质量可用且检测流程成功完成的帧才计数。
+-- 设备离线、遮挡/黑帧、低质量、检测服务故障都不得成为判定物品失效的证据。
+CREATE TABLE IF NOT EXISTS observation_opportunities (
+  id               INTEGER PRIMARY KEY,
+  camera_id        INTEGER NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+  capture_id       INTEGER NOT NULL UNIQUE REFERENCES captures(id) ON DELETE CASCADE,
+  observed_at_utc  TEXT,
+  region_id        INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  source_kind      TEXT NOT NULL,
+  valid            INTEGER NOT NULL DEFAULT 0,
+  invalid_reason   TEXT,
+  created_at_utc   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_opportunities_time
+  ON observation_opportunities(valid, observed_at_utc, id);
+CREATE INDEX IF NOT EXISTS idx_opportunities_capture
+  ON observation_opportunities(capture_id);
+
+-- 生命周期事件（失效/重新出现），与移动事件分开审计。
+CREATE TABLE IF NOT EXISTS lifecycle_events (
+  id                    INTEGER PRIMARY KEY,
+  object_id             INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  kind                  TEXT NOT NULL,             -- became_inactive | reappeared
+  from_status           TEXT,
+  to_status             TEXT NOT NULL,
+  event_at_utc          TEXT NOT NULL,
+  evidence_detection_id INTEGER REFERENCES detections(id) ON DELETE SET NULL,
+  evidence_capture_id   INTEGER REFERENCES captures(id) ON DELETE SET NULL,
+  detail_json           TEXT,
+  created_at_utc        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lifecycle_object ON lifecycle_events(object_id, id DESC);
+
+-- AI 习惯推断与真实观察事实分开保存；本版本只建立结构与统计基础，不生成预测。
+CREATE TABLE IF NOT EXISTS ai_habit_inferences (
+  id             INTEGER PRIMARY KEY,
+  object_id      INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  kind           TEXT NOT NULL,                    -- common_region | routine | search_hint
+  payload_json   TEXT NOT NULL,
+  model_version  TEXT,
+  confidence     REAL,
+  is_prediction  INTEGER NOT NULL DEFAULT 1,
+  created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_inferences_object ON ai_habit_inferences(object_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS feedback (
   id              INTEGER PRIMARY KEY,
@@ -308,7 +386,8 @@ CREATE TABLE IF NOT EXISTS memory_storage_config (
   updated_at_utc         TEXT NOT NULL
 );
 
-PRAGMA user_version = 5;
+-- 版本号由 Database.init_schema() 在迁移成功后写入，避免失败时跳过重试。
+-- PRAGMA user_version = 6;
 
 -- 采集设备登记（本地清单；不是认证）
 CREATE TABLE IF NOT EXISTS devices (

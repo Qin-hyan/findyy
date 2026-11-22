@@ -676,7 +676,7 @@ async function doCapture() {
         (data.warnings?.length ? ` · ${data.warnings.join("；")}` : "")
     );
     await Promise.all([showCapture(data.capture_id), loadStatus()]);
-    await loadObserveRecent();
+    await loadObserveItems();
     setText("capture-status", "本地识别完成，正在调用云端 VLM…");
     try {
       const cloud = await api(`/api/captures/${data.capture_id}/cloud-analyze`, { method: "POST" });
@@ -763,7 +763,7 @@ async function analyzeRecordLatest() {
     if (!data.ok) throw new Error(data.error || "识别失败");
     setText("capture-status", `最新录制帧：${(data.detections || []).length} 个物品`);
     await Promise.all([showCapture(data.capture_id), loadStatus()]);
-    await loadObserveRecent();
+    await loadObserveItems();
   } catch (err) {
     setText("capture-status", `识别最新帧失败：${err.message || err}`);
   }
@@ -1869,7 +1869,7 @@ async function openItemDetail(trackId, origin) {
         </div>
         <div class="item-detail-actions">
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
-          <a href="/timeline">观察时间线</a>
+          <a href="/observe">最近观察</a>
           <button type="button" class="item-profile-btn" id="item-edit">编辑档案</button>
           <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
@@ -3160,86 +3160,221 @@ async function loadHome() {
   await Promise.all([loadTodaySummary(), loadLongTermMemory()]);
 }
 
-// ---------------- 最近观察 · 历史列表 ----------------
-function renderObserveRecent(captures, details) {
-  const box = $("observe-recent");
-  if (!box) return;
-  if (!captures.length) {
-    box.innerHTML = '<p class="empty-note">还没有历史抓拍</p>';
+// ---------------- 最近观察 · 按物品归类的移动记录 ----------------
+function movementTime(value, timeSynced = true) {
+  if (!timeSynced) return "时间未同步";
+  const raw = String(value || "");
+  if (/Z$|[+-]\d{2}:\d{2}$/.test(raw)) {
+    const date = new Date(raw);
+    if (!Number.isNaN(date.getTime())) {
+      return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+    }
+  }
+  const parts = captureDateParts(raw);
+  if (!parts) return "时间未知";
+  return `${parts.month}月${parts.day}日 ${pad2(parts.hour)}:${pad2(parts.minute)}`;
+}
+
+function movementBadge(label, tone = "") {
+  return `<span class="movement-badge${tone ? ` ${tone}` : ""}">${escapeHtml(label)}</span>`;
+}
+
+function movementEvidence(observation, label) {
+  if (!observation) {
+    return `<div class="movement-evidence"><span class="movement-evidence-empty">暂无截图</span></div>`;
+  }
+  const box = Array.isArray(observation.bbox_norm) ? observation.bbox_norm : null;
+  let overlay = "";
+  if (box && box.length >= 4) {
+    const x1 = Math.max(0, Math.min(1, Number(box[0]) || 0));
+    const y1 = Math.max(0, Math.min(1, Number(box[1]) || 0));
+    const x2 = Math.max(0, Math.min(1, Number(box[2]) || 0));
+    const y2 = Math.max(0, Math.min(1, Number(box[3]) || 0));
+    overlay = `<span class="movement-box" style="left:${(x1 * 100).toFixed(2)}%;top:${(y1 * 100).toFixed(2)}%;width:${(Math.max(0.01, x2 - x1) * 100).toFixed(2)}%;height:${(Math.max(0.01, y2 - y1) * 100).toFixed(2)}%"></span>`;
+  }
+  const src = observation.image_url
+    ? `<img src="${escapeHtml(observation.image_url)}" alt="${escapeHtml(label)}的原始观察截图" loading="lazy" decoding="async" data-fallback-class="movement-evidence-empty" data-fallback-text="截图不可用" />`
+    : '<span class="movement-evidence-empty">暂无截图</span>';
+  return `<div class="movement-evidence">${src}${overlay}</div>`;
+}
+
+function movementRoute(move) {
+  const from = move.from_region_name || "未知位置";
+  const to = move.to_region_name || "未知位置";
+  return `${escapeHtml(from)}<span class="arrow" aria-hidden="true">→</span>${escapeHtml(to)}`;
+}
+
+function renderMoveList(card, moves, expanded) {
+  const list = card.querySelector(".movement-list");
+  if (!list) return;
+  if (!moves.length) {
+    list.innerHTML = '<li class="movement-empty">还没有确认的位置变化</li>';
     return;
   }
-  const detailById = new Map();
-  captures.forEach((capture, index) => detailById.set(capture.id, details[index] || null));
-  const ordered = [...captures].sort((a, b) => captureTimestamp(b) - captureTimestamp(a));
-  const groups = new Map();
-  ordered.forEach((capture) => {
-    const key = timelineDayKey(capture);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(capture);
-  });
-  box.innerHTML = [...groups.entries()]
-    .map(([key, items]) => {
-      const meta = timelineDayMeta(key);
-      const rows = items
-        .map((capture) => {
-          const detail = detailById.get(capture.id);
-          const detections = detail?.detections || [];
-          const labels = [...new Set(detections.map((d) => d.class_zh).filter(Boolean))];
-          const zones = [...new Set(detections.map((d) => d.region).filter(Boolean))];
-          const clock = timelineClock(capture);
-          const thumb = capture.thumbnail_url
-            ? `<img src="${escapeHtml(capture.thumbnail_url)}" alt="抓拍 #${capture.id} 缩略图" loading="lazy" decoding="async" data-fallback-class="observe-row-empty" data-fallback-text="无图" />`
-            : '<span class="observe-row-empty">无图</span>';
-          return `<button class="observe-row" type="button" data-capture-id="${capture.id}">
-            ${thumb}
-            <span class="observe-row-copy">
-              <span class="observe-row-top">
-                <time>${escapeHtml(clock.text)}</time>
-                ${timelineSourceBadge(capture.source_kind)}
-              </span>
-              <span class="observe-row-objects">${labels.length ? labels.map(escapeHtml).join("、") : "没有识别到词表内物品"}</span>
-              <span class="observe-row-meta">${zones.length ? escapeHtml(zones.slice(0, 2).join(" / ")) : "未分区"} · ${capture.detections_count ?? detections.length} 个识别结果</span>
-            </span>
-            <span class="observe-row-chevron" aria-hidden="true">›</span>
-          </button>`;
-        })
-        .join("");
-      return `<div class="observe-day">
-        <h2 class="observe-day-head">${escapeHtml(meta.main)}<span>${escapeHtml(meta.sub)}</span></h2>
-        ${rows}
-      </div>`;
+  list.innerHTML = moves
+    .map(
+      (move) => `<li class="movement-item">
+        <span class="movement-item-time">${escapeHtml(movementTime(move.moved_at_utc, true))}</span>
+        <span class="movement-item-route">${movementRoute(move)}</span>
+        <span class="movement-item-confidence">${move.confidence != null ? `${Math.round(Number(move.confidence) * 100)}%` : "已确认身份"}</span>
+      </li>`
+    )
+    .join("");
+  const button = card.querySelector(".movement-expand");
+  if (button) {
+    button.textContent = expanded ? "收起移动历史" : "展开全部历史";
+  }
+}
+
+function renderObserveItems(data) {
+  const box = $("observe-items");
+  if (!box) return;
+  const items = data.items || [];
+  const summary = $("movement-summary");
+  const pendingPill = $("movement-pending-pill");
+  if (summary) {
+    summary.textContent = items.length
+      ? `共 ${items.length} 件物品 · 按物品归类，同一位置重复观察不会生成移动记录`
+      : "按物品归类 · 同一位置重复观察不会生成移动记录";
+  }
+  if (pendingPill) {
+    const pending = Number(data.pending_identity_count || 0);
+    pendingPill.hidden = !pending;
+    pendingPill.textContent = pending ? `${pending} 条身份待确认` : "";
+  }
+  if (!items.length) {
+    box.innerHTML = '<p class="empty-note">还没有可归到物品身份的观察记录，完成一次抓拍后这里会按物品展示</p>';
+    return;
+  }
+  box.innerHTML = items
+    .map((item) => {
+      const first = item.first_observation;
+      const last = item.last_observation;
+      const inactive = item.lifecycle_status === "INACTIVE";
+      const hero = inactive ? last || first : first || last;
+      const heroLabel = inactive ? "最后一次出现" : "首次观察";
+      const statusTone = inactive
+        ? "is-inactive"
+        : item.movement_status === "MOVING"
+          ? "is-moving"
+          : item.movement_status === "MOVED_STABLE"
+            ? "is-moved"
+            : "";
+      const lifecycleText = inactive
+        ? "已失效"
+        : item.movement_status === "MOVING"
+          ? "位置确认中"
+          : item.movement_status === "MOVED_STABLE"
+            ? "位置稳定"
+            : "正常观察";
+      const firstText = first
+        ? `${movementTime(first.captured_at_utc, first.time_synced)} · ${first.region || "未分区"}`
+        : "暂无首见记录";
+      const lastText = last
+        ? `${movementTime(last.captured_at_utc, last.time_synced)} · ${last.region || "未分区"}`
+        : "暂无最后观察";
+      const lastMoveText = item.last_move
+        ? `${movementTime(item.last_move.moved_at_utc, true)} · ${item.last_move.to_region_name || "未知位置"}`
+        : "从未移动";
+      const inactiveNote = inactive
+        ? `<p class="movement-inactive-note">该物品已超过失效阈值，且期间存在足够的有效观察机会 · 最后一次出现：${escapeHtml(lastText)} · 历史记录与首见证据均保留</p>`
+        : "";
+      const moveList =
+        item.move_count > 0
+          ? `<div class="movement-timeline-title"><span>移动历史（默认最近 3 条）</span><span>共 ${item.move_count} 次</span></div>
+             <ul class="movement-list"></ul>
+             ${item.moves_truncated ? '<button class="movement-expand" type="button" data-expand-object="' + item.object_id + '">展开全部历史</button>' : ""}`
+          : '<p class="movement-empty">从未发生位置变化，只展示首次观察与当前最后观察</p>';
+      return `<article class="movement-card" data-object-id="${item.object_id}">
+        <div class="movement-card-head">
+          <div class="movement-identity">
+            ${hero?.crop_url ? `<img class="movement-avatar" src="${escapeHtml(hero.crop_url)}" alt="" loading="lazy" decoding="async" data-fallback-class="movement-avatar is-empty" data-fallback-text="物" />` : '<span class="movement-avatar is-empty" aria-hidden="true">物</span>'}
+            <div>
+              <h3 class="movement-title">${escapeHtml(item.label || item.class_zh || "物品")}</h3>
+              <p class="movement-sub">Object ID ${escapeHtml(item.object_uid || `#${item.object_id}`)} · 共 ${item.sightings} 次有效观察</p>
+            </div>
+          </div>
+          <div class="movement-badges">
+            ${movementBadge(lifecycleText, statusTone)}
+            ${movementBadge(`移动 ${item.move_count} 次`)}
+          </div>
+        </div>
+        ${inactiveNote}
+        <div class="movement-summary-grid">
+          ${movementEvidence(hero, heroLabel)}
+          <div class="movement-meta">
+            <div class="movement-meta-row">
+              <span class="movement-meta-label">首次观察（永久保留）</span>
+              <span class="movement-meta-value">${escapeHtml(firstText)}</span>
+            </div>
+            <div class="movement-meta-row">
+              <span class="movement-meta-label">最后观察位置</span>
+              <span class="movement-meta-value">${escapeHtml(lastText)}</span>
+            </div>
+            <div class="movement-meta-row">
+              <span class="movement-meta-label">最后移动</span>
+              <span class="movement-meta-value">${escapeHtml(lastMoveText)}</span>
+            </div>
+            <div class="movement-stats">
+              <span class="movement-stat">移动 <strong>${item.move_count}</strong> 次</span>
+              <span class="movement-stat">首见 <strong>${escapeHtml(first ? movementTime(first.captured_at_utc, first.time_synced) : "—")}</strong></span>
+            </div>
+          </div>
+        </div>
+        ${moveList}
+      </article>`;
     })
     .join("");
-  box.querySelectorAll("[data-capture-id]").forEach((row) => {
-    row.addEventListener("click", async () => {
-      const id = Number(row.dataset.captureId);
-      if (!Number.isFinite(id)) return;
-      const ok = await showCapture(id);
-      if (ok) window.scrollTo({ top: 0, behavior: "smooth" });
-    });
+
+  box.querySelectorAll(".movement-card").forEach((card) => {
+    const item = items.find((row) => String(row.object_id) === card.dataset.objectId);
+    if (item && item.move_count) {
+      card.dataset.moves = JSON.stringify(item.moves || []);
+      renderMoveList(card, item.moves || [], false);
+    }
   });
 }
 
-async function loadObserveRecent() {
-  const box = $("observe-recent");
+async function loadObserveItems() {
+  const box = $("observe-items");
   if (!box) return;
-  const data = await api("/api/captures?limit=6");
-  if (!data.ok) {
-    box.innerHTML = '<p class="empty-note">读取历史抓拍失败，请确认本地服务正常</p>';
+  try {
+    const data = await api("/api/observe/items?limit=100&move_limit=3");
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    renderObserveItems(data);
+  } catch (error) {
+    box.innerHTML = '<p class="empty-note">读取物品移动记录失败，请确认本地服务正常</p>';
+  }
+}
+
+async function expandMovementHistory(button) {
+  const card = button.closest(".movement-card");
+  const objectId = button.dataset.expandObject;
+  if (!card || !objectId) return;
+  const expanded = card.classList.toggle("is-expanded");
+  if (!expanded) {
+    renderMoveList(card, JSON.parse(card.dataset.moves || "[]"), false);
+    button.textContent = "展开全部历史";
     return;
   }
-  const captures = data.captures || [];
-  const details = await Promise.all(
-    captures.map(async (capture) => {
-      try {
-        const detail = await api(`/api/captures/${capture.id}`);
-        return detail.ok ? detail : null;
-      } catch (error) {
-        return null;
-      }
-    })
-  );
-  renderObserveRecent(captures, details);
+  button.disabled = true;
+  button.textContent = "正在读取…";
+  try {
+    const data = await api(`/api/objects/${encodeURIComponent(objectId)}/movements?move_limit=200`);
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    renderMoveList(card, data.moves || [], true);
+  } catch (error) {
+    button.textContent = "读取失败，重试";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function initMovementBoard() {
+  $("observe-items")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-expand-object]");
+    if (button) expandMovementHistory(button);
+  });
 }
 function pad2(value) {
   return String(value).padStart(2, "0");
@@ -3626,6 +3761,7 @@ function initObserve() {
     });
   }
   bindSummaryOverlay();
+  initMovementBoard();
 }
 
 function initSearch() {
@@ -3836,7 +3972,7 @@ async function loadPageData() {
     } else {
       await loadLatestCapture();
     }
-    await loadObserveRecent();
+    await loadObserveItems();
     return;
   }
   if (PAGE === "search") {
@@ -3910,7 +4046,7 @@ async function initPage() {
     if (!state.autoRunning) return;
     if (PAGE === "observe") {
       await loadLatestCapture();
-      await loadObserveRecent();
+      await loadObserveItems();
     }
     if (PAGE === "timeline") await loadTimeline();
   }, 6000);

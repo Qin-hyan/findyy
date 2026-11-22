@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -15,7 +16,7 @@ from typing import Any, Iterator
 import numpy as np
 
 from .classes import ObjectCatalog, ObjectClass
-from .util import utc_now_iso
+from .util import parse_iso, utc_now_iso
 from .zones import Region
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
@@ -56,6 +57,7 @@ class Database:
     def init_schema(self) -> None:
         sql = SCHEMA_PATH.read_text(encoding="utf-8")
         with self.connect() as conn:
+            previous_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
             conn.executescript(sql)
             # 轻量迁移：老库补列，避免用户必须删库重来
             self._ensure_column(conn, "tracks", "last_bbox_norm", "TEXT")
@@ -80,6 +82,24 @@ class Database:
             self._ensure_column(conn, "tracks", "user_created", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "tracks", "description", "TEXT")
             self._ensure_column(conn, "tracks", "cover_image_path", "TEXT")
+            # v6：永久首见证据、生命周期、移动状态与多视角身份
+            self._ensure_column(conn, "tracks", "object_uid", "TEXT")
+            self._ensure_column(conn, "tracks", "first_capture_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "first_detection_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "first_region_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "first_region_name", "TEXT")
+            self._ensure_column(conn, "tracks", "first_bbox_norm", "TEXT")
+            self._ensure_column(conn, "tracks", "lifecycle_status", "TEXT NOT NULL DEFAULT 'ACTIVE'")
+            self._ensure_column(conn, "tracks", "lifecycle_changed_at_utc", "TEXT")
+            self._ensure_column(conn, "tracks", "movement_status", "TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            self._ensure_column(conn, "tracks", "move_candidate_region_id", "INTEGER")
+            self._ensure_column(conn, "tracks", "move_candidate_region_name", "TEXT")
+            self._ensure_column(conn, "tracks", "move_candidate_since_utc", "TEXT")
+            self._ensure_column(conn, "tracks", "move_candidate_hits", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "tracks", "move_candidate_first_detection_id", "INTEGER")
+            if previous_version < 6:
+                # 只在实际升级时回填历史；之后新观测由 pipeline 实时写入，避免每次启动全表扫描。
+                self._backfill_v6(conn)
             conn.execute(
                 "UPDATE captures SET device_seq_raw = device_seq"
                 " WHERE device_seq_raw IS NULL AND device_seq IS NOT NULL"
@@ -94,6 +114,7 @@ class Database:
                 " ELSE 'unknown' END"
                 " WHERE source_kind IS NULL OR source_kind = ''"
             )
+            conn.execute("PRAGMA user_version = 6")
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
@@ -102,6 +123,93 @@ class Database:
         cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+    def _backfill_v6(self, conn: sqlite3.Connection) -> None:
+        """v6 历史数据迁移：只从既有证据回填，不猜测、不强行合并。"""
+        conn.execute(
+            "UPDATE tracks SET object_uid = 'obj-' || printf('%06d', id)"
+            " WHERE object_uid IS NULL OR object_uid = ''"
+        )
+        # 首见：该 track 最早一条 detection 的真实截图/检测框/区域。
+        # 只在为空时写入，之后永不覆盖。
+        conn.execute(
+            "UPDATE tracks SET"
+            " first_detection_id = ("
+            "   SELECT d.id FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ),"
+            " first_capture_id = ("
+            "   SELECT d.capture_id FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ),"
+            " first_region_id = ("
+            "   SELECT d.region_id FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ),"
+            " first_region_name = ("
+            "   SELECT d.region_name FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ),"
+            " first_bbox_norm = ("
+            "   SELECT d.bbox_norm FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ),"
+            " first_seen_utc = COALESCE(first_seen_utc, ("
+            "   SELECT d.captured_at_utc FROM detections d WHERE d.track_id=tracks.id"
+            "   ORDER BY COALESCE(d.captured_at_utc, d.created_at_utc) ASC, d.id ASC LIMIT 1"
+            " ))"
+            " WHERE first_detection_id IS NULL AND EXISTS ("
+            "   SELECT 1 FROM detections d WHERE d.track_id=tracks.id"
+            " )"
+        )
+        conn.execute(
+            "UPDATE tracks SET movement_status = CASE"
+            " WHEN EXISTS (SELECT 1 FROM memory_events e WHERE e.object_id=tracks.id) THEN 'MOVED_STABLE'"
+            " WHEN last_confirmed_seen_at IS NOT NULL OR last_seen_utc IS NOT NULL THEN 'NEVER_MOVED'"
+            " ELSE 'UNKNOWN' END"
+            " WHERE movement_status IS NULL OR movement_status = 'UNKNOWN'"
+        )
+        conn.commit()
+        conn.execute(
+            "UPDATE tracks SET lifecycle_status='ACTIVE'"
+            " WHERE lifecycle_status IS NULL OR lifecycle_status = ''"
+        )
+        # 多视角历史：既有 detection 的 DINOv2 特征可直接作为视图，不重新跑模型。
+        conn.execute(
+            "INSERT OR IGNORE INTO track_views(track_id, detection_id, embedding, color_hist,"
+            " bbox_norm, region_id, observed_at_utc, created_at_utc)"
+            " SELECT d.track_id, d.id, d.embedding, d.color_hist, d.bbox_norm, d.region_id,"
+            " d.captured_at_utc, COALESCE(d.created_at_utc, ?)"
+            " FROM detections d WHERE d.track_id IS NOT NULL AND d.embedding IS NOT NULL",
+            (utc_now_iso(),),
+        )
+        conn.commit()
+        # 有效观察机会：只回填真实、时间可信、状态 ok 且无检测错误的帧；
+        # recorded（只采集未推理）、low_quality、detect_failed、replay 均不算。
+        conn.execute(
+            "INSERT OR IGNORE INTO observation_opportunities(camera_id, capture_id, observed_at_utc,"
+            " source_kind, valid, invalid_reason, created_at_utc)"
+            " SELECT c.camera_id, c.id, c.captured_at_utc, COALESCE(c.source_kind,'unknown'),"
+            " CASE WHEN c.status='ok' AND c.time_synced=1 AND c.detect_error IS NULL"
+            "           AND COALESCE(c.source_kind,'unknown') != 'replay' THEN 1 ELSE 0 END,"
+            " CASE WHEN c.status='recorded' THEN 'capture_only_no_inference'"
+            "      WHEN c.status='low_quality' THEN 'low_quality'"
+            "      WHEN c.status='detect_failed' THEN 'detect_failed'"
+            "      WHEN c.time_synced=0 THEN 'time_unsynced'"
+            "      WHEN COALESCE(c.source_kind,'unknown')='replay' THEN 'replay_not_real'"
+            "      ELSE NULL END,"
+            " COALESCE(c.received_at_utc, ?)"
+            " FROM captures c WHERE c.captured_at_utc IS NOT NULL",
+            (utc_now_iso(),),
+        )
+        conn.commit()
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_tracks_object_uid ON tracks(object_uid)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tracks_lifecycle"
+            " ON tracks(lifecycle_status, last_confirmed_seen_at)"
+        )
 
     def ping(self) -> bool:
         try:
@@ -245,6 +353,133 @@ class Database:
     def set_capture_status(self, capture_id: int, status: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE captures SET status=? WHERE id=?", (status, capture_id))
+
+    def record_opportunity(
+        self,
+        *,
+        camera_id: int,
+        capture_id: int,
+        observed_at_utc: str | None,
+        source_kind: str,
+        region_id: int | None = None,
+        valid: bool = True,
+        invalid_reason: str | None = None,
+    ) -> int:
+        """登记一次真实观察机会（幂等，按 capture_id 唯一）。"""
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO observation_opportunities(camera_id, capture_id, observed_at_utc,"
+                " region_id, source_kind, valid, invalid_reason, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(capture_id) DO UPDATE SET"
+                " observed_at_utc=excluded.observed_at_utc, source_kind=excluded.source_kind,"
+                " region_id=excluded.region_id, valid=excluded.valid,"
+                " invalid_reason=excluded.invalid_reason",
+                (
+                    int(camera_id), int(capture_id), observed_at_utc, region_id, source_kind,
+                    int(bool(valid)), invalid_reason, now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT id FROM observation_opportunities WHERE capture_id=?", (int(capture_id),)
+            ).fetchone()
+        return int(row["id"]) if row else 0
+
+    def opportunities_between(
+        self, start_utc: str, end_utc: str, valid_sources: list[str] | None = None
+    ) -> list[dict]:
+        where = ["valid=1", "observed_at_utc >= ?", "observed_at_utc < ?"]
+        params: list[Any] = [start_utc, end_utc]
+        if valid_sources:
+            where.append("source_kind IN (" + ",".join("?" * len(valid_sources)) + ")")
+            params.extend(valid_sources)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM observation_opportunities WHERE " + " AND ".join(where)
+                + " ORDER BY observed_at_utc ASC, id ASC",
+                params,
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def opportunity_stats(
+        self, start_utc: str, end_utc: str, valid_sources: list[str] | None = None
+    ) -> dict:
+        rows = self.opportunities_between(start_utc, end_utc, valid_sources)
+        days = sorted({str(r["observed_at_utc"])[:10] for r in rows if r.get("observed_at_utc")})
+        return {
+            "valid_opportunities": len(rows),
+            "covered_days": len(days),
+            "first_opportunity_at": rows[0]["observed_at_utc"] if rows else None,
+            "last_opportunity_at": rows[-1]["observed_at_utc"] if rows else None,
+        }
+
+    def last_opportunity(self, valid_sources: list[str] | None = None) -> dict | None:
+        where = ["valid=1"]
+        params: list[Any] = []
+        if valid_sources:
+            where.append("source_kind IN (" + ",".join("?" * len(valid_sources)) + ")")
+            params.extend(valid_sources)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM observation_opportunities WHERE " + " AND ".join(where)
+                + " ORDER BY observed_at_utc DESC, id DESC LIMIT 1",
+                params,
+            ).fetchone()
+        return dict(row) if row else None
+
+    def set_lifecycle_status(self, track_id: int, status: str, changed_at_utc: str | None = None) -> None:
+        if status not in {"ACTIVE", "INACTIVE"}:
+            raise ValueError(f"非法生命周期状态: {status}")
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET lifecycle_status=?, lifecycle_changed_at_utc=? WHERE id=?",
+                (status, changed_at_utc or utc_now_iso(), int(track_id)),
+            )
+
+    def add_lifecycle_event(
+        self,
+        *,
+        object_id: int,
+        kind: str,
+        from_status: str | None,
+        to_status: str,
+        event_at_utc: str,
+        evidence_detection_id: int | None = None,
+        evidence_capture_id: int | None = None,
+        detail: dict | None = None,
+    ) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO lifecycle_events(object_id, kind, from_status, to_status, event_at_utc,"
+                " evidence_detection_id, evidence_capture_id, detail_json, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    int(object_id), kind, from_status, to_status, event_at_utc,
+                    evidence_detection_id, evidence_capture_id,
+                    json.dumps(detail, ensure_ascii=False) if detail else None,
+                    utc_now_iso(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def lifecycle_events(self, object_id: int, limit: int = 20) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lifecycle_events WHERE object_id=? ORDER BY id DESC LIMIT ?",
+                (int(object_id), int(limit)),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            if item.get("detail_json"):
+                try:
+                    item["detail"] = json.loads(item["detail_json"])
+                except ValueError:
+                    item["detail"] = None
+            item.pop("detail_json", None)
+            out.append(item)
+        return out
 
     def set_capture_detections_count(self, capture_id: int, count: int) -> None:
         with self.connect() as conn:
@@ -494,22 +729,91 @@ class Database:
         region_id: int | None,
         bbox_norm: str | None = None,
         user_confirmed: bool = False,
+        *,
+        first_detection_id: int | None = None,
+        first_region_name: str | None = None,
+        movement_status: str = "NEVER_MOVED",
     ) -> int:
         now = utc_now_iso()
+        object_uid = f"obj-{uuid.uuid4().hex[:16]}"
         with self.connect() as conn:
             cur = conn.execute(
                 "INSERT INTO tracks(class_id, label, color, color_hex, prototype, color_hist, prototype_n,"
                 " first_seen_utc, last_seen_utc, last_bbox_norm, last_capture_id, last_region_id, status,"
-                " user_confirmed, created_at_utc)"
-                " VALUES (?,?,?,?,?,?,1,?,?,?,?,?,'active',?,?)",
+                " user_confirmed, created_at_utc, object_uid, first_capture_id, first_detection_id,"
+                " first_region_id, first_region_name, first_bbox_norm, lifecycle_status,"
+                " movement_status)"
+                " VALUES (?,?,?,?,?,?,1,?,?,?,?,?,'active',?,?,?,?,?,?,?,?,'ACTIVE',?)",
                 (
                     class_id, label, color, color_hex,
                     prototype.astype(np.float32).tobytes(),
                     color_hist.astype(np.float32).tobytes(),
                     seen_iso, seen_iso, bbox_norm, capture_id, region_id, int(user_confirmed), now,
+                    object_uid, capture_id, first_detection_id, region_id, first_region_name,
+                    bbox_norm, movement_status,
                 ),
             )
             return int(cur.lastrowid)
+
+    def add_track_view(
+        self,
+        track_id: int,
+        embedding: np.ndarray,
+        color_hist: np.ndarray | None,
+        *,
+        detection_id: int | None = None,
+        bbox_norm: str | None = None,
+        region_id: int | None = None,
+        observed_at_utc: str | None = None,
+    ) -> int | None:
+        """保存一个多视角身份样本；由调用方先做多样性筛选。"""
+        if embedding is None or embedding.size == 0:
+            return None
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO track_views(track_id, detection_id, embedding, color_hist,"
+                " bbox_norm, region_id, observed_at_utc, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    int(track_id),
+                    detection_id,
+                    embedding.astype(np.float32).tobytes(),
+                    color_hist.astype(np.float32).tobytes() if color_hist is not None else None,
+                    bbox_norm,
+                    region_id,
+                    observed_at_utc,
+                    utc_now_iso(),
+                ),
+            )
+            return int(cur.lastrowid) if cur.rowcount else None
+
+    def track_views(self, track_id: int, limit: int = 32) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM track_views WHERE track_id=? ORDER BY id DESC LIMIT ?",
+                (int(track_id), int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def track_views_for_classes(self, class_ids: list[int], max_per_track: int = 8) -> dict[int, list[dict]]:
+        """候选检索所需的多视角特征（按 track 分组，只取最近的若干视图）。"""
+        if not class_ids:
+            return {}
+        placeholders = ",".join("?" * len(class_ids))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT v.* FROM track_views v JOIN tracks t ON t.id=v.track_id"
+                f" WHERE t.class_id IN ({placeholders}) AND t.status='active'"
+                " ORDER BY v.track_id, v.id DESC",
+                list(class_ids),
+            ).fetchall()
+        grouped: dict[int, list[dict]] = {}
+        for row in rows:
+            tid = int(row["track_id"])
+            bucket = grouped.setdefault(tid, [])
+            if len(bucket) < max_per_track:
+                bucket.append(dict(row))
+        return grouped
 
     def update_track(
         self,
@@ -602,6 +906,27 @@ class Database:
                 (label, int(user_confirmed), track_id),
             )
 
+    def set_first_observation(
+        self,
+        track_id: int,
+        *,
+        capture_id: int,
+        detection_id: int,
+        region_id: int | None,
+        region_name: str | None,
+        bbox_norm: str | None,
+    ) -> None:
+        """只补空值；首次观察证据一旦存在，后续观测不得覆盖。"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET first_capture_id=COALESCE(first_capture_id, ?),"
+                " first_detection_id=COALESCE(first_detection_id, ?),"
+                " first_region_id=COALESCE(first_region_id, ?),"
+                " first_region_name=COALESCE(first_region_name, ?),"
+                " first_bbox_norm=COALESCE(first_bbox_norm, ?) WHERE id=?",
+                (int(capture_id), int(detection_id), region_id, region_name, bbox_norm, int(track_id)),
+            )
+
     def track_sighting_count(self, track_id: int) -> int:
         with self.connect() as conn:
             row = conn.execute(
@@ -641,6 +966,10 @@ class Database:
             )
             conn.execute(
                 "UPDATE link_candidates SET candidate_track_id=? WHERE candidate_track_id=?",
+                (target_track_id, source_track_id),
+            )
+            conn.execute(
+                "UPDATE track_views SET track_id=? WHERE track_id=?",
                 (target_track_id, source_track_id),
             )
 
@@ -685,6 +1014,19 @@ class Database:
                 " last_seen_utc=? WHERE id=?",
                 (proto_blob, hist_blob, proto_n, first_seen, last_seen, target_track_id),
             )
+            # 首次观察证据不可被覆盖：只在新来源更早时替换为更早的真实证据。
+            s_first_at = parse_iso(source["first_seen_utc"]) if source["first_seen_utc"] else None
+            t_first_at = parse_iso(target["first_seen_utc"]) if target["first_seen_utc"] else None
+            if s_first_at is not None and (t_first_at is None or s_first_at < t_first_at):
+                conn.execute(
+                    "UPDATE tracks SET first_capture_id=?, first_detection_id=?,"
+                    " first_region_id=?, first_region_name=?, first_bbox_norm=? WHERE id=?",
+                    (
+                        source["first_capture_id"], source["first_detection_id"],
+                        source["first_region_id"], source["first_region_name"],
+                        source["first_bbox_norm"], target_track_id,
+                    ),
+                )
             conn.execute("UPDATE tracks SET status='merged' WHERE id=?", (source_track_id,))
             conn.execute(
                 "INSERT INTO track_events(track_id, kind, from_track_id, to_track_id, detail_json, created_at_utc)"

@@ -41,6 +41,7 @@ from .duplicates import find_duplicate_candidates
 from .embedder import create_embedder
 from .imaging import color_features
 from .memory_events import MemoryEventTracker
+from .lifecycle import LifecycleManager
 from .pipeline import FindyPipeline
 from .position_memory import PositionMemoryStore
 from .recorder import FrameRecorder
@@ -161,6 +162,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     cloud_sync = CloudSyncClient(cfg, db)
     memory_events = MemoryEventTracker(db, cfg)
     position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
+    lifecycle = LifecycleManager(db, cfg)
     user_logs = UserLogStore(db, cfg.data_dir, cfg)
     backups = BackupManager(cfg.db_path, cfg.data_dir, keep=5)
     devices = DeviceRegistry(db)
@@ -276,7 +278,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/timeline")
     def timeline_page():
-        return _static_page("timeline.html", "观察时间线")
+        # 观察时间线已并入“最近观察”的物品移动记录，保留旧书签兼容。
+        return RedirectResponse(url="/observe", status_code=307)
 
     @app.get("/settings")
     def settings_page():
@@ -424,6 +427,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 ),
                 "match_margin": cfg.matching.match_margin,
                 "class_groups": cfg.matching.class_groups,
+                "multi_view": True,
+                "strong_reid": {
+                    "embedding_min": cfg.matching.strong_reid_embedding,
+                    "score_min": cfg.matching.strong_reid_min_score,
+                },
+            },
+            "lifecycle": {
+                "config": cfg.public_dict().get("lifecycle"),
+                "last_opportunity": db.last_opportunity(cfg.lifecycle.valid_sources),
             },
             "service": service.state.to_dict(),
             "source": {
@@ -877,6 +889,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 out[-1]["description"] = track.get("description")
                 out[-1]["cover_url"] = _cover_url(track)
                 out[-1]["user_created"] = bool(track.get("user_created"))
+                out[-1]["object_uid"] = track.get("object_uid")
+                out[-1]["lifecycle_status"] = track.get("lifecycle_status") or "ACTIVE"
+                out[-1]["movement_status"] = track.get("movement_status") or "UNKNOWN"
         return {"ok": True, "objects": out}
 
     @app.get("/api/tracks/{track_id}")
@@ -931,6 +946,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "last_confirmed_move_at": track.get("last_confirmed_move_at"),
                 "last_confirmed_move_location": track.get("last_confirmed_move_location"),
                 "last_confirmed_move_event_id": track.get("last_confirmed_move_event_id"),
+                "object_uid": track.get("object_uid"),
+                "lifecycle_status": track.get("lifecycle_status") or "ACTIVE",
+                "movement_status": track.get("movement_status") or "UNKNOWN",
+                "first_observation": (lifecycle.object_history(track_id, move_limit=1) or {}).get("first_observation"),
+                "lifecycle_events": db.lifecycle_events(track_id, limit=20),
+                "habit_stats": lifecycle.habit_stats(track_id),
+                "ai_inferences": lifecycle.ai_inferences(track_id),
                 "memory_stats": position_memory.stats(track_id),
                 "move_events": [
                     _event_public(e) for e in memory_events.list_events(object_id=track_id, limit=20)
@@ -998,6 +1020,58 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/backup/list")
     def list_backups():
         return {"ok": True, "backups": backups.list(), "keep": backups.keep}
+
+    @app.get("/api/observe/items")
+    def observe_items(limit: int = 100, move_limit: int = 3):
+        """最近观察页下方：按物品身份归类的首见/最后观察/移动记录。"""
+        data = lifecycle.grouped_objects(
+            move_limit=max(1, min(move_limit, 50)),
+            limit=max(1, min(limit, 500)),
+        )
+        return {"ok": True, **data}
+
+    @app.get("/api/objects/{object_id}/movements")
+    def object_movements(object_id: int, move_limit: int = 50):
+        data = lifecycle.object_history(object_id, move_limit=max(1, min(move_limit, 500)))
+        if data is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {"ok": True, **data}
+
+    @app.get("/api/objects/{object_id}/habits")
+    def object_habits(object_id: int):
+        if db.get_track(object_id) is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {
+            "ok": True,
+            "habits": lifecycle.habit_stats(object_id),
+            "ai_inferences": lifecycle.ai_inferences(object_id),
+            "note": "AI 推断单独保存，不冒充最后一次真实观察",
+        }
+
+    @app.get("/api/lifecycle/status")
+    def lifecycle_status():
+        rows = []
+        for track in db.list_tracks(status="active", limit=500):
+            rows.append(
+                {
+                    "object_id": track["id"],
+                    "object_uid": track.get("object_uid"),
+                    "label": track.get("label") or track.get("name_zh"),
+                    "lifecycle_status": track.get("lifecycle_status") or "ACTIVE",
+                    "movement_status": track.get("movement_status") or "UNKNOWN",
+                    "evidence": lifecycle.evidence_for(track),
+                }
+            )
+        return {
+            "ok": True,
+            "config": cfg.public_dict().get("lifecycle"),
+            "last_opportunity": db.last_opportunity(cfg.lifecycle.valid_sources),
+            "objects": rows,
+        }
+
+    @app.post("/api/lifecycle/refresh")
+    def lifecycle_refresh():
+        return {"ok": True, **lifecycle.refresh()}
 
     @app.get("/api/memory/storage")
     def memory_storage():
@@ -1200,8 +1274,25 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 det.get("region_id"),
                 bbox_norm=det.get("bbox_norm"),
             )
+            pipeline._remember_view(
+                track_id,
+                emb,
+                hist,
+                detection_id=int(det["id"]),
+                bbox_norm=det.get("bbox_norm"),
+                region_id=det.get("region_id"),
+                observed_at_utc=det.get("captured_at_utc"),
+            )
         db.attach_detection(
             int(det["id"]), track_id, float(det.get("link_score") or 0.0), method, "manual"
+        )
+        db.set_first_observation(
+            track_id,
+            capture_id=int(det["capture_id"]),
+            detection_id=int(det["id"]),
+            region_id=det.get("region_id"),
+            region_name=det.get("region_name"),
+            bbox_norm=det.get("bbox_norm"),
         )
 
     @app.get("/api/links/pending")
@@ -1288,6 +1379,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 region_id=det.get("region_id"),
                 bbox_norm=det.get("bbox_norm"),
                 user_confirmed=True,
+                first_region_name=det.get("region_name"),
+            )
+            db.set_first_observation(
+                new_track_id,
+                capture_id=int(det["capture_id"]),
+                detection_id=int(det["id"]),
+                region_id=det.get("region_id"),
+                region_name=det.get("region_name"),
+                bbox_norm=det.get("bbox_norm"),
+            )
+            db.add_track_view(
+                new_track_id,
+                emb,
+                hist,
+                detection_id=int(det["id"]),
+                bbox_norm=det.get("bbox_norm"),
+                region_id=det.get("region_id"),
+                observed_at_utc=det.get("captured_at_utc"),
             )
             db.attach_detection(
                 int(det["id"]),

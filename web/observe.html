@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
   <link rel="stylesheet" href="/static/warm.css?v=20261121-1" />
+  <link rel="stylesheet" href="/static/movement.css?v=20261122-1" />
 </head>
 <body class="app-main" data-page="observe">
   <header class="app-header">
@@ -28,7 +29,6 @@
         <a href="/observe" data-nav="observe" class="is-active" aria-current="page">最近观察</a>
         <a href="/items" data-nav="items">我的物品</a>
         <a href="/unknown" data-nav="unknown">待认物品</a>
-        <a href="/timeline" data-nav="timeline">观察时间线</a>
         <a href="/logs" data-nav="logs">物品日志</a>
       </nav>
       <div class="app-header-actions">
@@ -118,13 +118,16 @@
       <div id="cloud-vlm-body" class="cloud-vlm-body"></div>
     </section>
 
-    <section class="observe-history wm-enter" style="--enter-delay: 170ms" aria-label="最近观察记录">
+    <section class="observe-history wm-enter" id="object-movements" style="--enter-delay: 170ms" aria-label="物品移动记录">
       <div class="section-head section-head-spaced">
-        <h2>最近记录</h2>
-        <a href="/timeline">观察时间线 <span aria-hidden="true">→</span></a>
+        <div>
+          <h2>物品移动记录</h2>
+          <p class="muted small" id="movement-summary">按物品归类 · 同一位置重复观察不会生成移动记录</p>
+        </div>
+        <span class="filter-pill" id="movement-pending-pill" hidden></span>
       </div>
-      <div class="observe-feed" id="observe-recent">
-        <p class="empty-note">正在读取历史抓拍…</p>
+      <div class="movement-board" id="observe-items">
+        <p class="empty-note">正在读取物品观察历史…</p>
       </div>
     </section>
   </main>
@@ -135,6 +138,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261121-3"></script>
+  <script src="/static/app.js?v=20261122-1"></script>
 </body>
 </html>
