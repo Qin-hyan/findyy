@@ -73,6 +73,51 @@ def test_v4l2_read_failure_raises_source_error():
     source.close()
 
 
+class _RecordingCap:
+    """记录 set() 调用，用于验证 FOURCC 是否被显式设置。"""
+
+    def __init__(self):
+        self.sets = []
+
+    def isOpened(self):
+        return True
+
+    def set(self, prop, value):
+        self.sets.append((prop, value))
+        return True
+
+    def read(self):
+        import numpy as np
+
+        return True, np.zeros((8, 8, 3), dtype=np.uint8)
+
+    def get(self, *_args):
+        return 0
+
+    def release(self):
+        pass
+
+
+def test_v4l2_sets_mjpg_fourcc_by_default():
+    """R1 实测：1080p 下 YUYV 只有 5fps，必须显式选 MJPG。"""
+    cap = _RecordingCap()
+    source = V4L2Source(capture=cap, width=1920, height=1080, fps=30)
+    source.probe()
+    props = [p for p, _ in cap.sets]
+    # cv2.CAP_PROP_FOURCC == 6
+    assert 6 in props, f"未设置 FOURCC，实际 set 调用: {cap.sets}"
+    assert source.status()["fourcc"] == "MJPG"
+    source.close()
+
+
+def test_v4l2_fourcc_can_be_overridden():
+    cap = _RecordingCap()
+    source = V4L2Source(capture=cap, fourcc="YUYV")
+    source.probe()
+    assert source.status()["fourcc"] == "YUYV"
+    source.close()
+
+
 def test_picamera2_missing_dependency_is_reported_clearly():
     pytest.importorskip
     try:
