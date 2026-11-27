@@ -119,6 +119,9 @@ embedder:
 matching:
   accept_threshold: 0.82
   uncertain_threshold: 0.70
+architecture:
+  enabled: true
+  legacy_api_enabled: true
 memory:
   move_confirm_observations: 1
   move_confirm_min_seconds: 0
