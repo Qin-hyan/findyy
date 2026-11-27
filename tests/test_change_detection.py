@@ -122,6 +122,37 @@ def test_tiny_noise_does_not_trigger():
     assert a.has_change is False
 
 
+def test_dark_frame_is_skipped_as_too_dark():
+    """Pi 实测：夜间全黑画面会在平坦区域产生极大 z 分数 → 必须早退。"""
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    normal = make_frame(base=120)
+    det.analyze(normal, ts=0.0)
+    dark = make_frame(base=2, seed=3)     # 几乎全黑
+    a = det.analyze(dark, ts=1.0)
+    assert a.has_change is False
+    assert a.trigger_reason == "too_dark"
+
+
+def test_tile_abs_floor_suppresses_flat_region_noise():
+    """平坦区域 1–2 个灰度抖动不应被放大成 z 分数。"""
+    from findy.edge.change_detection import TileStats, tile_means
+
+    cfg = cfg_for_test(tile_abs_floor=3.0)
+    stats = TileStats(cfg.tile_rows, cfg.tile_cols, history=10)
+    base = make_frame(base=100)
+    means = tile_means(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY), cfg.tile_rows, cfg.tile_cols)
+    for _ in range(10):
+        stats.update(means)
+    jitter = means + 1.0        # 只差 1 个灰度，低于 abs_floor
+    z = stats.zscores(jitter, abs_floor=cfg.tile_abs_floor)
+    assert float(z.max()) == 0.0
+
+    bigger = means + 6.0        # 超过 abs_floor
+    z2 = stats.zscores(bigger, abs_floor=cfg.tile_abs_floor)
+    assert float(z2.max()) > 0.0
+
+
 def test_config_roundtrip_and_defaults():
     cfg = ChangeDetectionConfig()
     d = cfg.to_dict()

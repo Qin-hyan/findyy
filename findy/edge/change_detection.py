@@ -61,6 +61,10 @@ class ChangeDetectionConfig:
     ssim_silence: float = 0.97
     phash_silence: float = 0.03     # 汉明距离 / 64
 
+    # 亮度下限：低于该值视为黑帧/遮挡（Pi 实测夜间全黑画面会在平坦区域
+    # 产生极大 z 分数，必须先排除，否则整晚都在误报）
+    min_brightness: float = 8.0
+
     # 候选门（局部变化）
     ssim_local_candidate: float = 0.90
     min_area_ratio: float = 0.0002  # 相对分析图面积；1280x720 → ≈138px
@@ -281,7 +285,13 @@ class TileStats:
                 self._samples[r * self.cols + c].append(float(tile_means[r, c]))
         self._frames += 1
 
-    def zscores(self, tile_means: np.ndarray) -> np.ndarray:
+    def zscores(self, tile_means: np.ndarray, abs_floor: float = 0.0) -> np.ndarray:
+        """逐块 z 分数。
+
+        ``abs_floor``：均值变化低于该灰度值时直接置 0。没有它，几乎全黑的
+        平坦区域（MAD≈0）会把 1–2 个灰度的噪声放大成 z=50，实测在 Pi 上
+        会产生误报。
+        """
         z = np.zeros((self.rows, self.cols), dtype=np.float64)
         for r in range(self.rows):
             for c in range(self.cols):
@@ -290,9 +300,12 @@ class TileStats:
                     continue
                 arr = np.fromiter(samples, dtype=np.float64, count=len(samples))
                 med = float(np.median(arr))
+                delta = abs(float(tile_means[r, c]) - med)
+                if delta < abs_floor:
+                    continue
                 mad = float(np.median(np.abs(arr - med)))
                 scale = max(1.4826 * mad, 1e-6)
-                z[r, c] = abs(float(tile_means[r, c]) - med) / scale
+                z[r, c] = delta / scale
         return z
 
     def record_activity(self, z: np.ndarray, threshold: float) -> None:
@@ -517,8 +530,15 @@ class ChangeDetector:
             self.tiles.update(tile_means(gray, self.cfg.tile_rows, self.cfg.tile_cols))
             return ChangeAssessment(has_change=False, score=0.0, trigger_reason="reference_init", ts=ts)
 
+        # 0) 黑帧/遮挡早退：全黑画面里平坦区域噪声会被 z 分数放大，分析无意义
         ref = self.ref.reference
         assert ref is not None
+        brightness = float(gray.mean())
+        if brightness < self.cfg.min_brightness:
+            return ChangeAssessment(
+                has_change=False, score=0.0, trigger_reason="too_dark",
+                ssim_global=_ssim_global(ref, gray), ts=ts,
+            )
 
         # 1) 抖动补偿
         dx, dy = _phase_shift(ref, gray)
@@ -538,7 +558,7 @@ class ChangeDetector:
 
         # 3) 分块
         means = tile_means(cur, self.cfg.tile_rows, self.cfg.tile_cols)
-        z = self.tiles.zscores(means)
+        z = self.tiles.zscores(means, abs_floor=self.cfg.tile_abs_floor)
         duty = self.tiles.duty_cycle()
         z_eff = z.copy()
         dyn = duty >= self.cfg.dynamic_duty_threshold
@@ -577,7 +597,9 @@ class ChangeDetector:
         elif g1_candidate:
             has_change = True
             reason = "tile_z" if tile_max_z >= self.cfg.tile_z_threshold else "ssim_local"
-        elif not g0_silence:
+        elif g0_silence:
+            reason = "silent"
+        else:
             reason = "below_threshold"
 
         score = 0.0
