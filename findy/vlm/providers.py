@@ -155,6 +155,9 @@ class VlmRequest:
     image_mime_b: str = "image/jpeg"
     prompt: str = VLM_PROMPT
     estimated_cost_cny: float | None = None
+    max_tokens: int = 4096
+    # v8 的 VisionResult 由 findy.refactor.models 校验；legacy 模式保留旧 schema 校验。
+    schema_mode: str = "legacy"
 
 
 @dataclass
@@ -583,6 +586,9 @@ class VlmProvider:
             "messages": [{"role": "user", "content": parts}],
             "temperature": 0.0,
             "stream": False,
+            # A desk image can otherwise produce a very long detections array and
+            # the provider default truncates the JSON mid-string (schema_invalid).
+            "max_tokens": int(request.max_tokens),
         }
 
     # -- 响应解析 ---------------------------------------------------------
@@ -751,7 +757,10 @@ class VlmProvider:
                 cost_cny=cost,
             )
 
-        validation_errors = validate_vlm_payload(parsed)
+        if request.schema_mode == "raw":
+            validation_errors: list[str] = []
+        else:
+            validation_errors = validate_vlm_payload(parsed)
         return VlmResult(
             provider=self.name,
             model_id=self.model_id,
@@ -794,6 +803,8 @@ class VlmProvider:
                 raise VlmRequestError("image_mime_b 必须形如 image/jpeg")
         if not isinstance(request.prompt, str) or not request.prompt.strip():
             raise VlmRequestError("prompt 不能为空")
+        if request.schema_mode not in {"legacy", "raw"}:
+            raise VlmRequestError("schema_mode 只支持 legacy/raw")
 
     def _backoff(self, attempt: int, reason: str) -> None:
         delay = min(0.5 * (2 ** (attempt - 1)), 8.0)

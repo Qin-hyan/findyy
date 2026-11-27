@@ -214,7 +214,7 @@ def _result_from_track(db: Database, cfg: Config, track: dict, last: dict) -> di
         "uncertainty": uncertainty,
         "sightings": db.track_sighting_count(int(track["id"])),
         "evidence_image_url": f"/api/captures/{last.get('capture_id')}/image",
-        "evidence_crop_url": f"/api/detections/{last.get('id')}/crop",
+        "evidence_crop_url": f"/api/detections/{last.get('id')}/crop?enhanced=1",
         "bbox_norm": bbox,
         "capture_id": last.get("capture_id"),
         "detection_id": last.get("id"),
@@ -324,7 +324,7 @@ def _answer_history(db: Database, cfg: Config, catalog: ObjectCatalog, plan: Que
                 "confidence": round(float(d.get("conf") or 0), 4),
                 "source_kind": d.get("source_kind") or "unknown",
                 "evidence_image_url": f"/api/captures/{d.get('capture_id')}/image",
-                "evidence_crop_url": f"/api/detections/{d.get('id')}/crop",
+                "evidence_crop_url": f"/api/detections/{d.get('id')}/crop?enhanced=1",
                 "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
                 "capture_id": d.get("capture_id"),
             }
@@ -570,7 +570,7 @@ def _answer_list(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryP
                 "confidence": round(float(d.get("conf") or 0), 4),
                 "zone": d.get("region_name") or "未分区",
                 "source_kind": d.get("source_kind") or "unknown",
-                "crop_url": f"/api/detections/{d.get('id')}/crop",
+                "crop_url": f"/api/detections/{d.get('id')}/crop?enhanced=1",
                 "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
             }
         )

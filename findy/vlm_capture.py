@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import time
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,101 @@ def _jpeg(img: Image.Image, max_edge: int = 1600) -> bytes:
     return buf.getvalue()
 
 
+def analyze_bytes(
+    jpeg: bytes,
+    cfg: Config,
+    *,
+    capture_id: int | None = None,
+    provider_override=None,
+) -> dict[str, Any]:
+    """把已经过隐私门/质量/超分的图像送入已配置 VLM；不读取原始文件。"""
+    picked = _pick(cfg)
+    if provider_override is not None:
+        name, entry, provider = provider_override
+    elif picked is None:
+        return {
+            "ok": False,
+            "stage": "config",
+            "error": "没有已启用的云端 VLM Provider；请到 /vlm-config 填 Key、模型 ID 并启用",
+        }
+    else:
+        name, entry = picked
+        provider_cls = vlm_ui.PROVIDER_CLASSES[name]
+        provider = provider_cls(
+            model_id=str(entry.get("model_id")),
+            base_url=str(entry.get("base_url") or vlm_ui.PROVIDER_SPECS[name]["base_url"]),
+            api_key=str(entry.get("api_key")),
+            timeout_seconds=float(entry.get("timeout_seconds") or cfg.vision.vlm_timeout_seconds),
+            max_retries=0,
+        )
+    started = time.perf_counter()
+    try:
+        result = provider.generate(
+            VlmRequest(image_bytes=jpeg, prompt=CLOUD_CAPTURE_PROMPT)
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "stage": "provider",
+            "provider": name,
+            "model_id": entry.get("model_id") if isinstance(entry, dict) else None,
+            "error": f"{type(exc).__name__}: {exc}",
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+    finally:
+        try:
+            provider.close()
+        except Exception:
+            pass
+    payload = result.payload if result.schema_valid else None
+    detections = []
+    if isinstance(payload, dict) and isinstance(payload.get("detections"), list):
+        for d in payload["detections"]:
+            if not isinstance(d, dict):
+                continue
+            bbox = d.get("bbox")
+            if not (isinstance(bbox, list) and len(bbox) == 4):
+                continue
+            try:
+                bbox_norm = [max(0.0, min(1.0, float(v))) for v in bbox]
+            except (TypeError, ValueError):
+                continue
+            if bbox_norm[2] <= bbox_norm[0] or bbox_norm[3] <= bbox_norm[1]:
+                continue
+            detections.append(
+                {
+                    "category": str(d.get("category") or "未知物品"),
+                    "bbox_norm": bbox_norm,
+                    "attributes": d.get("attributes") if isinstance(d.get("attributes"), dict) else {},
+                    "description": str(d.get("description") or ""),
+                    "confidence": None,
+                    "source": "vlm",
+                }
+            )
+            if len(detections) >= int(cfg.vision.vlm_max_detections):
+                break
+    return {
+        "ok": bool(result.ok and result.schema_valid),
+        "stage": "response",
+        "provider": name,
+        "model_id": result.model_id or (entry.get("model_id") if isinstance(entry, dict) else None),
+        "schema_valid": bool(result.schema_valid),
+        "status_code": result.status_code,
+        "latency_ms": round(result.latency_ms or 0.0, 1),
+        "error": result.error,
+        "validation_errors": result.validation_errors[:8],
+        "detections": detections,
+        "detections_count": len(detections),
+        "candidate_matches": payload.get("candidate_matches") if isinstance(payload, dict) else [],
+        "event_hypothesis": payload.get("event_hypothesis") if isinstance(payload, dict) else None,
+        "uncertainty": payload.get("uncertainty") if isinstance(payload, dict) else None,
+        "raw_text": (result.raw_text or "")[:2000],
+        "usage": result.usage,
+        "cost_cny": result.cost_cny,
+        "capture_id": capture_id,
+    }
+
+
 def analyze_capture(db: Database, cfg: Config, capture_id: int) -> dict[str, Any]:
     picked = _pick(cfg)
     if picked is None:
@@ -78,7 +174,6 @@ def analyze_capture(db: Database, cfg: Config, capture_id: int) -> dict[str, Any
             "stage": "config",
             "error": "没有已启用的云端 VLM Provider；请到 /vlm-config 填 Key、模型 ID 并启用",
         }
-    name, entry = picked
     capture = db.get_capture(int(capture_id))
     if not capture:
         return {"ok": False, "stage": "capture", "error": "抓拍记录不存在"}
@@ -92,49 +187,39 @@ def analyze_capture(db: Database, cfg: Config, capture_id: int) -> dict[str, Any
         return {"ok": False, "stage": "capture", "error": f"图像不存在: {path.name}"}
     try:
         with Image.open(path) as img:
-            image_bytes = _jpeg(img)
+            image = img.convert("RGB")
     except Exception as exc:
         return {"ok": False, "stage": "image", "error": f"读取图像失败: {exc}"}
 
-    provider_cls = vlm_ui.PROVIDER_CLASSES[name]
-    provider = provider_cls(
-        model_id=str(entry.get("model_id")),
-        base_url=str(entry.get("base_url") or vlm_ui.PROVIDER_SPECS[name]["base_url"]),
-        api_key=str(entry.get("api_key")),
-        timeout_seconds=float(entry.get("timeout_seconds") or 90),
-        max_retries=0,
-    )
-    try:
-        result = provider.generate(VlmRequest(image_bytes=image_bytes, prompt=CLOUD_CAPTURE_PROMPT))
-    finally:
-        provider.close()
-    payload = result.payload if result.schema_valid else None
-    detections = []
-    if isinstance(payload, dict) and isinstance(payload.get("detections"), list):
-        for d in payload["detections"]:
-            if not isinstance(d, dict):
-                continue
-            detections.append(
-                {
-                    "category": d.get("category"),
-                    "bbox_norm": d.get("bbox"),
-                    "attributes": d.get("attributes"),
-                    "description": d.get("description"),
-                }
-            )
-    return {
-        "ok": bool(result.ok and result.schema_valid),
-        "stage": "response",
-        "provider": name,
-        "model_id": result.model_id or entry.get("model_id"),
-        "schema_valid": bool(result.schema_valid),
-        "status_code": result.status_code,
-        "latency_ms": round(result.latency_ms or 0.0, 1),
-        "error": result.error,
-        "validation_errors": result.validation_errors[:8],
-        "detections": detections,
-        "detections_count": len(detections),
-        "raw_text": (result.raw_text or "")[:2000],
-        "usage": result.usage,
-        "cost_cny": result.cost_cny,
-    }
+    # 旧 capture 没有新隐私元数据：在上传前现场重新过隐私门，失败关闭。
+    if capture.get("privacy_status") not in {"passed"}:
+        from .privacy import PrivacyProcessor
+
+        privacy = PrivacyProcessor(cfg).process(
+            image, source_kind=str(capture.get("source_kind") or "esp32")
+        )
+        if not privacy.passed:
+            return {
+                "ok": False,
+                "stage": "privacy",
+                "error": privacy.error or "隐私检测失败，拒绝上传",
+            }
+        image = privacy.image
+    if cfg.superres.enabled:
+        from .superres import enhance_if_needed
+
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG", quality=cfg.superres.jpeg_quality)
+        enhanced, _meta = enhance_if_needed(
+            buf.getvalue(),
+            enabled=True,
+            min_edge=cfg.superres.min_edge,
+            blur_threshold=cfg.superres.blur_threshold,
+            quality_flags=[],
+            quality=cfg.superres.jpeg_quality,
+            max_scale=cfg.superres.max_scale,
+        )
+        image_bytes = enhanced
+    else:
+        image_bytes = _jpeg(image)
+    return analyze_bytes(image_bytes, cfg, capture_id=capture_id)

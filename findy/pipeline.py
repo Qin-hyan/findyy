@@ -163,8 +163,15 @@ class FindyPipeline:
                     self.class_group_ids[zh] = ids
 
     def warmup(self) -> None:
-        """提前加载模型；失败记录到 model_errors，由界面如实展示。"""
-        for component in (self.detector, self.embedder):
+        """提前加载本地模型；VLM 主链路不依赖它们，可选模型失败不阻塞服务。"""
+        mode = getattr(self.cfg.vision, "detector_mode", "optional") if hasattr(self.cfg, "vision") else "active"
+        embedder_mode = getattr(self.cfg.vision, "embedder_mode", "optional") if hasattr(self.cfg, "vision") else "active"
+        for component, component_mode in (
+            (self.detector, mode),
+            (self.embedder, embedder_mode),
+        ):
+            if component_mode in {"optional", "shadow", "deprecated", "disabled"}:
+                continue
             load = getattr(component, "load", None)
             if load is None:
                 continue

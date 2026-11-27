@@ -67,6 +67,23 @@ CREATE TABLE IF NOT EXISTS captures (
   process_ms      INTEGER,                       -- 本帧检测+关联+入库总耗时（毫秒）
   detect_error    TEXT,                          -- 检测失败原因（成功时为 NULL）
   quality_json    TEXT,                          -- 抓拍质量评估（亮度/过曝/Laplacian/门控 flags; NULL=未评估）
+  task_id         TEXT,                          -- 连续采集任务 ID（手动抓拍为 NULL）
+  original_path   TEXT,                          -- 原始图片仅本地保存；VLM 永远只读处理图
+  privacy_status  TEXT,                          -- passed | failed | disabled | pending
+  privacy_json    TEXT,                          -- 人物/屏幕检测、遮挡区域、处理耗时
+  enhanced_path   TEXT,                          -- 超分后的本地处理图（VLM 只用这版）
+  superres_json   TEXT,                          -- 超分方法/倍率/耗时/输入输出尺寸
+  processing_status TEXT NOT NULL DEFAULT 'captured', -- captured | queued | processing | done | failed | skipped
+  processing_error TEXT,
+  processing_started_at_utc TEXT,
+  processing_finished_at_utc TEXT,
+  skip_reason     TEXT,
+  phash           TEXT,                          -- 感知哈希，用于场景变化触发
+  scene_change_score REAL,
+  vlm_provider    TEXT,
+  vlm_model       TEXT,
+  pipeline_version TEXT NOT NULL DEFAULT 'legacy',   -- legacy | v8
+  vlm_upload_authorized INTEGER NOT NULL DEFAULT 0,  -- 本次图像是否有显式云视觉授权
   UNIQUE (camera_id, device_seq)
 );
 CREATE INDEX IF NOT EXISTS idx_captures_time ON captures(captured_at_utc DESC, id DESC);
@@ -92,6 +109,8 @@ CREATE TABLE IF NOT EXISTS tracks (
   user_confirmed  INTEGER NOT NULL DEFAULT 0,
   user_created    INTEGER NOT NULL DEFAULT 0,     -- 用户主动登记的物品档案
   description     TEXT,                           -- 用户填写的描述/备注
+  visual_description TEXT,                         -- VLM 可见外观描述（系统证据，非用户备注）
+  attributes_json TEXT,                            -- VLM 结构化可见属性
   cover_image_path TEXT,                          -- 用户建档照片（受保护，不参与 FIFO）
   -- 永久首见证据：写入后不得被后续观测覆盖
   first_capture_id   INTEGER REFERENCES captures(id),
@@ -243,6 +262,102 @@ CREATE TABLE IF NOT EXISTS ai_habit_inferences (
   created_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_inferences_object ON ai_habit_inferences(object_id, id DESC);
+
+-- ============================================================
+-- 持续观察任务 / 解耦处理队列 / VLM 结果 / 历史图片实验室（v7）
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS capture_tasks (
+  id                 TEXT PRIMARY KEY,
+  state              TEXT NOT NULL,                -- STOPPED | STARTING | RUNNING | STOPPING | ERROR | DEGRADED
+  interval_seconds   REAL NOT NULL,
+  started_at_utc     TEXT,
+  stopped_at_utc     TEXT,
+  cycles             INTEGER NOT NULL DEFAULT 0,
+  successes          INTEGER NOT NULL DEFAULT 0,
+  failures           INTEGER NOT NULL DEFAULT 0,
+  last_success_at_utc TEXT,
+  last_error         TEXT,
+  last_error_at_utc  TEXT,
+  last_capture_id    INTEGER,
+  queue_depth        INTEGER NOT NULL DEFAULT 0,
+  created_at_utc     TEXT NOT NULL,
+  updated_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_capture_tasks_state ON capture_tasks(state, updated_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS processing_jobs (
+  id              INTEGER PRIMARY KEY,
+  capture_id      INTEGER NOT NULL UNIQUE REFERENCES captures(id) ON DELETE CASCADE,
+  task_id         TEXT,
+  status          TEXT NOT NULL DEFAULT 'queued', -- queued | running | done | failed | skipped | paused
+  stage           TEXT,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  error           TEXT,
+  skip_reason     TEXT,
+  queued_at_utc   TEXT NOT NULL,
+  started_at_utc  TEXT,
+  finished_at_utc TEXT,
+  privacy_ms      INTEGER,
+  superres_ms     INTEGER,
+  vlm_latency_ms  INTEGER,
+  identity_ms     INTEGER,
+  total_ms        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_processing_jobs_status ON processing_jobs(status, id);
+CREATE INDEX IF NOT EXISTS idx_processing_jobs_task ON processing_jobs(task_id, id);
+
+CREATE TABLE IF NOT EXISTS vlm_observations (
+  id              INTEGER PRIMARY KEY,
+  capture_id      INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+  provider        TEXT,
+  model_id        TEXT,
+  status          TEXT NOT NULL,                  -- ok | schema_invalid | error | skipped
+  detections_json TEXT,
+  latency_ms      REAL,
+  cost_cny        REAL,
+  error           TEXT,
+  raw_text        TEXT,
+  created_at_utc  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vlm_obs_capture ON vlm_observations(capture_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS history_batches (
+  id              INTEGER PRIMARY KEY,
+  name            TEXT NOT NULL,
+  source_dir      TEXT NOT NULL,
+  time_from       TEXT,
+  time_to         TEXT,
+  limit_count     INTEGER NOT NULL,
+  concurrency     INTEGER NOT NULL DEFAULT 1,
+  mode            TEXT NOT NULL DEFAULT 'preview', -- preview | mock_vlm | cloud_vlm
+  status          TEXT NOT NULL DEFAULT 'pending', -- pending | running | paused | done | failed | cancelled
+  processed       INTEGER NOT NULL DEFAULT 0,
+  succeeded       INTEGER NOT NULL DEFAULT 0,
+  failed          INTEGER NOT NULL DEFAULT 0,
+  skipped         INTEGER NOT NULL DEFAULT 0,
+  cursor          INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  created_at_utc  TEXT NOT NULL,
+  started_at_utc  TEXT,
+  finished_at_utc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_history_batches_status ON history_batches(status, id DESC);
+
+CREATE TABLE IF NOT EXISTS history_batch_items (
+  id              INTEGER PRIMARY KEY,
+  batch_id        INTEGER NOT NULL REFERENCES history_batches(id) ON DELETE CASCADE,
+  source_path     TEXT NOT NULL,
+  sha256          TEXT,
+  status          TEXT NOT NULL,                  -- done | failed | skipped
+  privacy_status  TEXT,
+  superres_method TEXT,
+  error           TEXT,
+  result_json     TEXT,
+  processed_at_utc TEXT,
+  UNIQUE (batch_id, source_path)
+);
+CREATE INDEX IF NOT EXISTS idx_history_items_batch ON history_batch_items(batch_id, id);
 
 CREATE TABLE IF NOT EXISTS feedback (
   id              INTEGER PRIMARY KEY,
@@ -400,3 +515,205 @@ CREATE TABLE IF NOT EXISTS devices (
   status         TEXT NOT NULL DEFAULT 'active'
 );
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_utc DESC);
+
+-- ============================================================
+-- v8：Object / Observation / Track / Identity Candidate 分层
+-- ============================================================
+-- 旧 tracks/detections 保留为历史证据和兼容投影；v8 新链路只读写以下表。
+-- 旧 Track 不会被自动视为已确认 Object。
+
+CREATE TABLE IF NOT EXISTS objects (
+  object_id          INTEGER PRIMARY KEY,
+  object_uid         TEXT NOT NULL UNIQUE,       -- 对外稳定身份
+  display_name       TEXT NOT NULL,
+  category           TEXT,
+  description        TEXT,
+  status             TEXT NOT NULL DEFAULT 'ACTIVE',
+                     -- ACTIVE | ARCHIVED | MERGED | UNCONFIRMED_LEGACY
+  user_confirmed     INTEGER NOT NULL DEFAULT 1,
+  cover_path         TEXT,
+  first_observation_uid TEXT,
+  last_observation_uid  TEXT,
+  legacy_track_id    INTEGER UNIQUE,
+  created_at_utc     TEXT NOT NULL,
+  updated_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_objects_status ON objects(status, updated_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_objects_legacy ON objects(legacy_track_id);
+
+CREATE TABLE IF NOT EXISTS observations (
+  id                 INTEGER PRIMARY KEY,
+  observation_uid    TEXT NOT NULL UNIQUE,       -- 对外观察 ID
+  capture_id         INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+  camera_id          INTEGER REFERENCES cameras(id),
+  device_id          TEXT,
+  observed_at_utc    TEXT,
+  image_path         TEXT,                       -- 裁切/整图证据路径
+  bbox_norm          TEXT NOT NULL,
+  region_id          INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  region_name        TEXT,
+  category           TEXT NOT NULL,
+  description        TEXT,
+  appearance_json    TEXT,                       -- 可解释外观特征（不依赖 DINO）
+  confidence         REAL NOT NULL DEFAULT 0,
+  recognition_status TEXT NOT NULL DEFAULT 'recognized',
+                     -- recognized | unknown | failed
+  identity_status    TEXT NOT NULL DEFAULT 'unresolved',
+                     -- unresolved | candidate | linked | confirmed | rejected | legacy_unverified
+  object_uid         TEXT REFERENCES objects(object_uid) ON DELETE SET NULL,
+  identification_status TEXT,                    -- matched | ambiguous | new | legacy_unverified
+  uncertainty_reason TEXT,
+  raw_vision_json    TEXT,
+  prompt_version     TEXT,
+  model_version      TEXT,
+  legacy_detection_id INTEGER UNIQUE,
+  created_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_observations_capture ON observations(capture_id, id);
+CREATE INDEX IF NOT EXISTS idx_observations_object ON observations(object_uid, observed_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_observations_status ON observations(identity_status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_observations_time ON observations(observed_at_utc DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS identity_candidates (
+  id                 INTEGER PRIMARY KEY,
+  candidate_uid      TEXT NOT NULL UNIQUE,
+  observation_uid    TEXT NOT NULL REFERENCES observations(observation_uid) ON DELETE CASCADE,
+  object_uid         TEXT REFERENCES objects(object_uid) ON DELETE CASCADE,
+  candidate_type     TEXT NOT NULL DEFAULT 'existing_object',
+                     -- existing_object | reassign | new_object | legacy_object
+  score              REAL NOT NULL DEFAULT 0,
+  margin             REAL,
+  reason             TEXT,
+  evidence_json      TEXT,
+  status             TEXT NOT NULL DEFAULT 'pending',
+                     -- pending | accepted | rejected | superseded
+  created_at_utc     TEXT NOT NULL,
+  resolved_at_utc    TEXT,
+  resolved_by        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_candidates_observation ON identity_candidates(observation_uid, status);
+CREATE INDEX IF NOT EXISTS idx_candidates_object ON identity_candidates(object_uid, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_unique
+  ON identity_candidates(observation_uid, COALESCE(object_uid, ''), candidate_type, status)
+  WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS claims (
+  id                 INTEGER PRIMARY KEY,
+  claim_uid          TEXT NOT NULL UNIQUE,
+  observation_uid    TEXT NOT NULL REFERENCES observations(observation_uid) ON DELETE CASCADE,
+  object_uid         TEXT NOT NULL REFERENCES objects(object_uid) ON DELETE CASCADE,
+  user_name          TEXT,
+  status             TEXT NOT NULL DEFAULT 'active',   -- active | undone
+  created_at_utc     TEXT NOT NULL,
+  updated_at_utc     TEXT NOT NULL,
+  undone_at_utc      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_claims_object ON claims(object_uid, status);
+
+CREATE TABLE IF NOT EXISTS identity_events (
+  id                 INTEGER PRIMARY KEY,
+  event_uid          TEXT NOT NULL UNIQUE,
+  event_type         TEXT NOT NULL,
+  object_uid         TEXT,
+  observation_uid    TEXT,
+  from_object_uid    TEXT,
+  to_object_uid      TEXT,
+  actor              TEXT NOT NULL DEFAULT 'system',
+  payload_json       TEXT,
+  created_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_identity_events_object ON identity_events(object_uid, id DESC);
+CREATE INDEX IF NOT EXISTS idx_identity_events_obs ON identity_events(observation_uid, id DESC);
+
+CREATE TABLE IF NOT EXISTS object_tracks (
+  id                 INTEGER PRIMARY KEY,
+  track_uid          TEXT NOT NULL UNIQUE,
+  object_uid         TEXT NOT NULL REFERENCES objects(object_uid) ON DELETE CASCADE,
+  camera_id          INTEGER REFERENCES cameras(id) ON DELETE SET NULL,
+  started_at_utc     TEXT,
+  ended_at_utc       TEXT,
+  status             TEXT NOT NULL DEFAULT 'open',     -- open | closed
+  legacy_track_id    INTEGER UNIQUE,
+  created_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_object_tracks_object ON object_tracks(object_uid, started_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS observation_tracks (
+  observation_uid    TEXT NOT NULL REFERENCES observations(observation_uid) ON DELETE CASCADE,
+  track_uid          TEXT NOT NULL REFERENCES object_tracks(track_uid) ON DELETE CASCADE,
+  linked_at_utc      TEXT NOT NULL,
+  PRIMARY KEY (observation_uid, track_uid)
+);
+
+CREATE TABLE IF NOT EXISTS object_moves (
+  id                 INTEGER PRIMARY KEY,
+  object_uid         TEXT NOT NULL REFERENCES objects(object_uid) ON DELETE CASCADE,
+  from_observation_uid TEXT REFERENCES observations(observation_uid) ON DELETE SET NULL,
+  to_observation_uid   TEXT REFERENCES observations(observation_uid) ON DELETE SET NULL,
+  from_region_name   TEXT,
+  to_region_name     TEXT,
+  moved_at_utc       TEXT NOT NULL,
+  confidence         REAL,
+  evidence_json      TEXT,
+  created_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_object_moves_object ON object_moves(object_uid, moved_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS vision_results (
+  id                 INTEGER PRIMARY KEY,
+  vision_result_uid  TEXT NOT NULL UNIQUE,
+  capture_id         INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+  provider           TEXT,
+  model_id           TEXT,
+  model_version      TEXT,
+  prompt_version     TEXT,
+  background_json    TEXT,
+  detections_json    TEXT,
+  raw_text           TEXT,
+  status             TEXT NOT NULL DEFAULT 'ok',       -- ok | error | schema_invalid
+  latency_ms         REAL,
+  cost_cny           REAL,
+  error              TEXT,
+  created_at_utc     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vision_results_capture ON vision_results(capture_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS vision_jobs (
+  id                 INTEGER PRIMARY KEY,
+  job_uid            TEXT NOT NULL UNIQUE,
+  capture_id         INTEGER NOT NULL UNIQUE REFERENCES captures(id) ON DELETE CASCADE,
+  status             TEXT NOT NULL DEFAULT 'queued',   -- queued | running | done | failed | skipped
+  attempts           INTEGER NOT NULL DEFAULT 0,
+  error              TEXT,
+  skip_reason        TEXT,
+  queued_at_utc      TEXT NOT NULL,
+  started_at_utc     TEXT,
+  finished_at_utc    TEXT,
+  metrics_json       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_vision_jobs_status ON vision_jobs(status, id);
+
+CREATE TABLE IF NOT EXISTS migration_runs (
+  id                 INTEGER PRIMARY KEY,
+  version            TEXT NOT NULL,
+  status             TEXT NOT NULL,                     -- running | done | failed
+  stats_json         TEXT,
+  error              TEXT,
+  started_at_utc     TEXT NOT NULL,
+  finished_at_utc    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS legacy_id_map (
+  legacy_table       TEXT NOT NULL,
+  legacy_id          INTEGER NOT NULL,
+  new_uid            TEXT NOT NULL,
+  migration_version  TEXT NOT NULL,
+  created_at_utc     TEXT NOT NULL,
+  PRIMARY KEY (legacy_table, legacy_id, migration_version)
+);
+
+-- 运行配置：v8 迁移只在新库/显式迁移时执行，不在测试 create_app 时自动写正式库。
+CREATE TABLE IF NOT EXISTS architecture_meta (
+  key                TEXT PRIMARY KEY,
+  value              TEXT
+);
