@@ -160,28 +160,51 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
     assert "端到端验收工作台" in workbench.text
 
 
-def test_observe_uses_in_frame_summary_overlay(api_client):
+def test_observe_keeps_detection_details_in_sidebar(api_client):
     page = api_client.get("/observe")
     assert page.status_code == 200
     assert 'class="capture-stage"' in page.text
-    assert 'id="summary-panel"' in page.text
-    assert 'id="summary-trigger"' in page.text
-    assert ">识别摘要</button>" in page.text
-    assert "summary-trigger-pulse" not in page.text
-    assert 'id="summary-trigger-count"' not in page.text
-    assert "summary-trigger-caret" not in page.text
+    assert 'id="observe-detected-list"' in page.text
+    assert 'id="observe-detected-count"' in page.text
+    assert 'id="summary-panel"' not in page.text
+    assert 'id="summary-trigger"' not in page.text
+    assert 'id="summary-hotzone"' not in page.text
+    assert 'id="overlay"' not in page.text
+    assert ">识别摘要</button>" not in page.text
+    assert 'id="auto-status-panel"' not in page.text
+    assert "自动采集未运行" not in page.text
     script = api_client.get("/static/app.js")
-    assert "summary-trigger-count" not in script.text
-    assert "summary-trigger-pulse" not in script.text
-    assert 'aria-expanded="false"' in page.text
-    assert 'id="summary-hotzone"' in page.text
+    assert "summary-trigger" not in script.text
+    assert "summary-panel" not in script.text
+    assert "capture-summary" not in script.text
     assert 'id="stage-detections"' in page.text
     assert 'id="capture-source"' in page.text
+    assert 'id="observe-auto-state"' in page.text
+    # M2: manual observation trigger is part of the observe page now
     assert 'id="capture-btn"' in page.text
-    assert 'id="auto-btn"' in page.text
-    assert 'id="observe-detail-btn"' in page.text
+    assert 'id="capture-status"' in page.text
+    assert 'id="auto-btn"' not in page.text
+    assert 'id="auto-vlm-toggle"' not in page.text
+    assert 'id="observe-detail-btn"' not in page.text
     assert 'id="observe-items"' in page.text
     assert 'id="capture-meta"' not in page.text
+    assert 'href="/settings"' in page.text
+
+    # 手动抓拍/开始采集是开发者能力，必须保留在验收工作台。
+    workbench = api_client.get("/workbench")
+    assert 'id="capture-btn"' in workbench.text
+    assert 'id="auto-start-btn"' in workbench.text
+
+    # 首页是状态面板，不是技术操作面板。
+    home = api_client.get("/")
+    assert 'id="home-system"' in home.text
+    assert 'id="home-camera-state"' in home.text
+    assert 'id="home-last-observation"' in home.text
+    assert 'id="capture-btn"' not in home.text
+
+    unknown = api_client.get("/unknown")
+    assert 'id="unknown-claim-banner"' in unknown.text
+    assert 'id="unknown-existing"' in unknown.text
 
     for path in ("/", "/items"):
         assert 'id="summary-panel"' not in api_client.get(path).text
@@ -281,10 +304,13 @@ def test_home_has_carousel_without_content_sections(api_client):
     assert "自然界的Ctrl+F" in page.text
     assert page.text.count("data-hero-slide") == 2
     assert page.text.count("data-hero-dot") == 2
-    # 首页只保留 Hero 轮播与搜索，不恢复数据内容区。
+    # 首页是 Hero + 真实系统状态；不恢复旧的数据内容区。
     assert "home-sections" not in page.text
     assert "home-overview" not in page.text
-    assert 'id="home-object-count"' not in page.text
+    assert 'id="home-system"' in page.text
+    assert 'id="home-camera-state"' in page.text
+    assert 'id="home-last-observation"' in page.text
+    assert 'id="home-pending-count"' in page.text
     assert 'id="home-capture-count"' not in page.text
     assert 'id="home-device-state"' not in page.text
     assert 'id="home-capture-img"' not in page.text

@@ -1,0 +1,485 @@
+"""v8 architecture tests: pure VLM chain, Observation/Object separation, migration."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from findy.config import Config
+from findy.db import Database
+from findy.refactor.capture import V8CaptureEngine
+from findy.refactor.identity import ObjectIdentityEngine
+from findy.refactor.memory import V8MemoryEngine
+from findy.refactor.migrate import run_shadow_migration
+from findy.refactor.observations import V8ObservationEngine
+from findy.refactor.pipeline import V8VisionPipeline
+from findy.refactor.runtime import V8Runtime
+from findy.sources import CaptureMeta
+
+
+def _jpeg(color=(150, 80, 60), size=(320, 240)) -> bytes:
+    image = Image.new("RGB", size, (120, 120, 124))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((20, 100, 100, 190), fill=color)
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def _meta(iso: str = "2026-11-23T01:00:00Z") -> CaptureMeta:
+    return CaptureMeta(
+        source="upload",
+        source_ref="v8-test.jpg",
+        camera_name="v8-test",
+        time_synced=True,
+        time_source="client",
+        captured_at_utc=iso,
+        captured_at_local="2026-11-23 09:00:00",
+        device_id="test-device",
+    )
+
+
+def _fake_vision(*, category="红色盒子", bbox=None, confidence=0.9, background=True):
+    def call(jpeg, cfg, capture_id=None):
+        return {
+            "ok": True,
+            "schema_valid": True,
+            "provider": "fake",
+            "model_id": "fake-vlm",
+            "model_version": "test",
+            "prompt_version": "v2",
+            "latency_ms": 8,
+            "background": (
+                {"description": "灰色桌面", "color": "灰色", "material": "木质",
+                 "texture": "平滑", "confidence": 0.9}
+                if background else {}
+            ),
+            "detections": [
+                {
+                    "observation_candidate_id": "d1",
+                    "category": category,
+                    "description": f"{category}可见外观",
+                    "appearance_features": {"color": "红色"},
+                    "bbox": bbox or [0.05, 0.35, 0.35, 0.85],
+                    "confidence": confidence,
+                    "identification_status": "identified" if confidence >= 0.5 else "unknown",
+                    "uncertainty_reason": "" if confidence >= 0.5 else "低置信度",
+                }
+            ],
+            "uncertainty": "low",
+            "evidence_level": "direct_visual",
+            "error": None,
+        }
+    return call
+
+
+@pytest.fixture()
+def v8(tmp_path):
+    cfg = Config()
+    cfg.app.data_dir = str(tmp_path / "data")
+    cfg.app.db_path = str(tmp_path / "data" / "v8.sqlite")
+    cfg.app.images_dir = str(tmp_path / "data" / "images")
+    cfg.app.crops_dir = str(tmp_path / "data" / "crops")
+    cfg.privacy.use_yolo = False
+    cfg.privacy.detect_faces = False
+    cfg.privacy.detect_people = False
+    cfg.privacy.detect_screens = False
+    cfg.superres.enabled = False
+    cfg.vision.v2_cloud_upload_authorized = True
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    db.init_schema()
+    runtime = V8Runtime(cfg, db)
+    return runtime
+
+
+def _capture(runtime, color=(150, 80, 60), iso="2026-11-23T01:00:00Z"):
+    return runtime.capture.capture(
+        _jpeg(color), _meta(iso), enqueue=False, cloud_authorized=True
+    )
+
+
+def test_capture_creates_unresolved_observation_not_object(v8):
+    result = _capture(v8)
+    assert result["ok"] is True
+    assert result["capture"]["pipeline_version"] == "v8"
+    assert result["capture"]["original_path"] is None
+    v8.vision.vision_callable = _fake_vision()
+    processed = v8.vision.process_capture(result["capture_id"])
+    assert processed["ok"] is True
+    assert processed["count"] == 1
+    observations = v8.store.list_observations(limit=10)
+    assert len(observations) == 1
+    assert observations[0]["identity_status"] == "unresolved"
+    assert observations[0]["object_uid"] is None
+    assert v8.store.list_objects() == []
+    assert v8.store.vision_result_for_capture(result["capture_id"])["status"] == "ok"
+
+
+def test_unknown_detection_is_kept_in_pending(v8):
+    result = _capture(v8)
+    v8.vision.vision_callable = _fake_vision(category="未知物品-模糊块", confidence=0.2)
+    v8.vision.process_capture(result["capture_id"])
+    pending = v8.identity.pending_items()
+    assert len(pending) == 1
+    assert pending[0]["recognition_status"] == "unknown"
+    assert pending[0]["object_uid"] is None
+    assert v8.store.list_objects() == []
+
+
+def test_claim_creates_stable_object_and_links_history(v8):
+    first = _capture(v8, iso="2026-11-23T01:00:00Z")
+    v8.vision.vision_callable = _fake_vision()
+    v8.vision.process_capture(first["capture_id"])
+    second = _capture(v8, color=(152, 82, 62), iso="2026-11-23T01:05:00Z")
+    v8.vision.process_capture(second["capture_id"])
+    observations = v8.store.list_observations(limit=10)
+    assert len(observations) == 2
+    obs_uid = observations[-1]["observation_uid"] if observations[-1]["observed_at_utc"] <= observations[0]["observed_at_utc"] else observations[0]["observation_uid"]
+    # choose the earlier observation explicitly
+    obs_uid = sorted(observations, key=lambda o: o["observed_at_utc"])[0]["observation_uid"]
+    claim = v8.identity.create_object_from_observation(obs_uid, name="ESP32 盒子")
+    assert claim["object_uid"].startswith("obj-")
+    obj = v8.store.get_object(claim["object_uid"])
+    assert obj["status"] == "ACTIVE"
+    assert obj["first_observation_uid"] == obs_uid
+    timeline = v8.identity.object_timeline(claim["object_uid"])
+    assert timeline["observation_count"] >= 1
+    # The second unresolved observation is either auto-linked by the claim
+    # backfill or retained as a candidate; both are valid, but it must never
+    # create a second Object.
+    assert len(v8.store.list_objects()) == 1
+
+
+def test_backfill_includes_observations_assigned_to_another_object(v8):
+    first = _capture(v8, iso="2026-11-23T01:00:00Z")
+    v8.vision.vision_callable = _fake_vision(category="黑色盒子")
+    v8.vision.process_capture(first["capture_id"])
+    obs1 = v8.store.list_observations(limit=1)[0]
+    obj1 = v8.identity.create_object_from_observation(obs1["observation_uid"], name="盒子 A")
+
+    second = _capture(v8, color=(10, 10, 10), iso="2026-11-23T01:05:00Z")
+    v8.vision.process_capture(second["capture_id"])
+    obs2 = v8.store.list_observations(limit=1)[0]
+    obj2 = v8.identity.create_object_from_observation(obs2["observation_uid"], name="盒子 B")
+    assert obj2["object_uid"] != obj1["object_uid"]
+
+    result = v8.identity.backfill(obj1["object_uid"], actor="test")
+    assert result["reassign_candidates"] >= 1
+    # Assigned observations are never silently moved.
+    assert v8.store.get_observation(obs2["observation_uid"])["object_uid"] == obj2["object_uid"]
+
+
+def test_merge_split_and_undo_are_audited(v8):
+    cap1 = _capture(v8, iso="2026-11-23T01:00:00Z")
+    v8.vision.vision_callable = _fake_vision()
+    v8.vision.process_capture(cap1["capture_id"])
+    cap2 = _capture(v8, iso="2026-11-23T01:05:00Z")
+    v8.vision.process_capture(cap2["capture_id"])
+    obs = sorted(v8.store.list_observations(limit=10), key=lambda o: o["observed_at_utc"])
+    obj1 = v8.identity.create_object_from_observation(
+        obs[0]["observation_uid"], name="合并源", backfill=False
+    )
+    obj2 = v8.identity.create_object_from_observation(
+        obs[1]["observation_uid"], name="合并目标", backfill=False
+    )
+    merged = v8.identity.merge_objects(obj1["object_uid"], obj2["object_uid"])
+    assert merged["moved_observations"] >= 1
+    assert v8.store.get_object(obj1["object_uid"])["status"] == "MERGED"
+    assert v8.store.get_observation(obs[0]["observation_uid"])["object_uid"] == obj2["object_uid"]
+
+    split = v8.identity.split_object(obj2["object_uid"], [obs[0]["observation_uid"]], name="拆分物")
+    assert split["new_object_uid"] != obj2["object_uid"]
+    assert v8.store.get_observation(obs[0]["observation_uid"])["object_uid"] == split["new_object_uid"]
+    events = v8.store.list_events(limit=100)
+    assert any(e["event_type"] == "objects_merged" for e in events)
+    assert any(e["event_type"] == "object_split" for e in events)
+
+    # Use a dedicated claim to verify undo keeps the observation evidence.
+    cap3 = _capture(v8, iso="2026-11-23T01:10:00Z")
+    v8.vision.process_capture(cap3["capture_id"])
+    o3 = v8.store.list_observations(limit=1)[0]
+    c3 = v8.identity.create_object_from_observation(o3["observation_uid"], name="撤销物")
+    undone = v8.identity.undo_claim(c3["claim_uid"])
+    assert undone["ok"] is True
+    assert v8.store.get_observation(o3["observation_uid"])["object_uid"] is None
+    assert v8.db.get_capture(o3["capture_id"]) is not None
+
+
+def test_subsequent_observation_links_confirmed_object(v8):
+    first = _capture(v8, iso="2026-11-23T01:00:00Z")
+    v8.vision.vision_callable = _fake_vision()
+    v8.vision.process_capture(first["capture_id"])
+    obs1 = v8.store.list_observations(limit=1)[0]
+    obj = v8.identity.create_object_from_observation(obs1["observation_uid"], name="持续物品")
+    second = _capture(v8, iso="2026-11-23T01:06:00Z")
+    v8.vision.process_capture(second["capture_id"])
+    observations = v8.store.list_observations(limit=10)
+    linked = [o for o in observations if o["observation_uid"] != obs1["observation_uid"]]
+    assert linked and linked[0]["object_uid"] == obj["object_uid"]
+    assert v8.identity.object_timeline(obj["object_uid"])["observation_count"] >= 2
+
+
+def test_same_class_different_objects_can_remain_separate(v8):
+    v8.cfg.vision.v2_auto_link_existing = False
+    first = _capture(v8, color=(160, 40, 40), iso="2026-11-23T01:00:00Z")
+    v8.vision.vision_callable = _fake_vision(category="同款盒子")
+    v8.vision.process_capture(first["capture_id"])
+    obs1 = v8.store.list_observations(limit=1)[0]
+    obj1 = v8.identity.create_object_from_observation(obs1["observation_uid"], name="盒子一")
+
+    second = _capture(v8, color=(30, 50, 170), iso="2026-11-23T01:03:00Z")
+    v8.vision.process_capture(second["capture_id"])
+    obs2 = [o for o in v8.store.list_observations(limit=10) if o["observation_uid"] != obs1["observation_uid"]][0]
+    # No silent merge: the second observation is still unresolved/candidate.
+    assert v8.store.get_observation(obs2["observation_uid"])["object_uid"] is None
+    obj2 = v8.identity.create_object_from_observation(obs2["observation_uid"], name="盒子二")
+    assert obj2["object_uid"] != obj1["object_uid"]
+    assert len(v8.store.list_objects()) == 2
+
+
+def test_capture_records_source_and_privacy_without_original(v8):
+    result = _capture(v8)
+    cap = v8.db.get_capture(result["capture_id"])
+    assert cap["source_kind"] == "upload"
+    assert cap["privacy_status"] == "passed"
+    assert cap["original_path"] is None
+    assert cap["pipeline_version"] == "v8"
+
+
+def test_v8_api_unauthorized_upload_does_not_call_vlm(api_config, monkeypatch):
+    monkeypatch.setenv("FINDY_MOCK_ANNOTATIONS", json.dumps([]))
+    from fastapi.testclient import TestClient
+    from findy.api import create_app
+
+    app = create_app(str(api_config))
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v2/captures/upload",
+            files={"file": ("x.jpg", _jpeg(), "image/jpeg")},
+            data={
+                "captured_at_utc": "2026-11-23T01:00:00Z",
+                "source_type": "upload",
+                "authorize_cloud": "false",
+                "process": "true",
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["ok"] is True
+        assert body["vision"]["skipped"] == "cloud_upload_not_authorized"
+        capture_id = body["capture"]["id"]
+        assert app.state.db.get_capture(capture_id)["processing_status"] == "skipped"
+        assert app.state.v8.store.list_observations(limit=10) == []
+
+
+def test_default_app_disables_legacy_write_and_never_initializes_owl_dino(api_config, tmp_path, monkeypatch):
+    text = Path(api_config).read_text(encoding="utf-8")
+    text = text.replace("architecture:\n  enabled: true\n  legacy_api_enabled: true", "architecture:\n  enabled: true\n  legacy_api_enabled: false")
+    path = tmp_path / "v8_default.yaml"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("FINDY_MOCK_ANNOTATIONS", json.dumps([]))
+    from fastapi.testclient import TestClient
+    from findy.api import create_app
+
+    app = create_app(str(path))
+    assert app.state.pipeline.detector.name == "mock"
+    assert app.state.pipeline.embedder.name == "hash"
+    with TestClient(app) as client:
+        assert client.post("/api/capture").status_code == 410
+        assert client.post("/api/observe", files={"file": ("x.jpg", _jpeg(), "image/jpeg")}).status_code == 410
+        status = client.get("/api/v2/status")
+        assert status.status_code == 200
+        assert status.json()["architecture"] == "v8"
+
+
+def test_vision_result_v2_rejects_missing_confidence():
+    from findy.refactor.models import validate_vision_payload
+
+    obj, errors = validate_vision_payload(
+        {
+            "background": {"description": "桌面"},
+            "detections": [
+                {"observation_candidate_id": "d1", "category": "盒子", "bbox": [0.1, 0.1, 0.2, 0.2]}
+            ],
+            "uncertainty": "low",
+            "evidence_level": "direct_visual",
+        }
+    )
+    assert obj is None
+    assert any("confidence" in e for e in errors)
+
+
+def test_vision_engine_returns_background_and_structured_candidates(v8):
+    from findy.refactor.vision import analyze_vision
+    from findy.vlm.providers import VlmResult
+
+    class FakeProvider:
+        def generate(self, request):
+            return VlmResult(
+                provider="fake", model_id="fake-v2", ok=True, schema_valid=True,
+                payload={
+                    "background": {
+                        "description": "浅木色桌面", "color": "浅木色", "material": "木质",
+                        "texture": "木纹", "confidence": 0.9,
+                    },
+                    "detections": [{
+                        "observation_candidate_id": "d1", "category": "白色键盘",
+                        "description": "白色按键", "appearance_features": {"color": "白色"},
+                        "bbox": [0.1, 0.2, 0.5, 0.7], "confidence": 0.84,
+                        "identification_status": "identified", "uncertainty_reason": "",
+                    }],
+                    "uncertainty": "low", "evidence_level": "direct_visual",
+                },
+                latency_ms=5,
+            )
+
+        def close(self):
+            pass
+
+    result = analyze_vision(
+        _jpeg(), v8.cfg,
+        provider_override=("fake", {"model_id": "fake-v2"}, FakeProvider()),
+    )
+    assert result["ok"] is True
+    assert result["background"]["color"] == "浅木色"
+    assert result["detections"][0]["confidence"] == 0.84
+    assert result["prompt_version"]
+
+
+def test_replay_is_marked_replay_and_goes_through_privacy(v8):
+    demo = Path(__file__).resolve().parent.parent / "data" / "demo_frames"
+    if not demo.exists():
+        pytest.skip("demo frames are not present")
+    v8.cfg.capture.source = "replay"
+    v8.cfg.capture.replay.dir = str(demo)
+    v8.service.reset_source()
+    result = v8.service.capture_once()
+    assert result["ok"] is True
+    cap = v8.db.get_capture(result["capture_id"])
+    assert cap["source_kind"] == "replay"
+    assert cap["privacy_status"] == "passed"
+    assert cap["pipeline_version"] == "v8"
+
+
+def test_refactor_modules_do_not_import_owl_or_dino():
+    root = Path(__file__).resolve().parent.parent / "findy" / "refactor"
+    forbidden = {"findy.detector", "findy.embedder", "findy.pipeline"}
+    for path in root.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imports = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                imports.add(node.module)
+            elif isinstance(node, ast.Import):
+                imports.update(alias.name for alias in node.names)
+        for module in imports:
+            assert not any(module == bad or module.startswith(bad + ".") for bad in forbidden), (
+                path.name, module
+            )
+
+
+def test_shadow_migration_is_idempotent(tmp_path, catalog):
+    cfg = Config()
+    cfg.app.db_path = str(tmp_path / "legacy.sqlite")
+    cfg.app.data_dir = str(tmp_path / "data")
+    cfg.app.images_dir = str(tmp_path / "data" / "images")
+    cfg.app.crops_dir = str(tmp_path / "data" / "crops")
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    db.init_schema()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO cameras(name, source, model, width, height, tz_name, created_at_utc)"
+            " VALUES ('legacy','replay','x',0,0,'Asia/Shanghai','2026-01-01T00:00:00Z')"
+        )
+        camera_id = int(conn.execute("SELECT id FROM cameras WHERE name='legacy'").fetchone()[0])
+        cls = conn.execute("SELECT id FROM object_classes LIMIT 1").fetchone()
+        if cls is None:
+            conn.execute(
+                "INSERT INTO object_classes(name_zh,name_en,is_open_vocab) VALUES ('杯子','cup',1)"
+            )
+            class_id = int(conn.execute("SELECT id FROM object_classes LIMIT 1").fetchone()[0])
+        else:
+            class_id = int(cls[0])
+        conn.execute(
+            "INSERT INTO captures(camera_id,received_at_utc,file_path,image_width,image_height,"
+            "image_bytes,time_source,status,pipeline_version) VALUES (?,?,?,?,?,?,?,?,?)",
+            (camera_id, "2026-01-01T00:00:00Z", "x.jpg", 100, 100, 10, "manual", "ok", "legacy"),
+        )
+        cap_id = int(conn.execute("SELECT id FROM captures LIMIT 1").fetchone()[0])
+        conn.execute(
+            "INSERT INTO tracks(class_id,label,prototype,color_hist,prototype_n,first_seen_utc,"
+            "last_seen_utc,last_capture_id,status,user_confirmed,created_at_utc,object_uid,"
+            "first_capture_id,first_detection_id)"
+            " VALUES (?,?,?,?,1,?,?,?, 'active',1,?,?,?,NULL)",
+            (class_id, "旧杯子", np.ones(4, dtype=np.float32).tobytes(),
+             np.ones(4, dtype=np.float32).tobytes(), "2026-01-01T00:00:00Z",
+             "2026-01-01T00:00:00Z", cap_id,
+             "2026-01-01T00:00:00Z", "obj-old-1", cap_id),
+        )
+        track_id = int(conn.execute("SELECT id FROM tracks LIMIT 1").fetchone()[0])
+        conn.execute(
+            "INSERT INTO detections(capture_id,track_id,class_id,region_name,bbox_norm,bbox_px,"
+            "conf,created_at_utc) VALUES (?,?,?,?,?,?,?,?)",
+            (cap_id, track_id, class_id, "未知", "0.1,0.1,0.3,0.3", "10,10,30,30", 0.9,
+             "2026-01-01T00:00:00Z"),
+        )
+    first = run_shadow_migration(db, make_backup=False)
+    second = run_shadow_migration(db, make_backup=False)
+    assert first["legacy_tracks"] == 1
+    assert first["observations"] == 1
+    assert first["objects_active"] == 1
+    assert second["skipped"] is True
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM objects").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 1
+
+
+def test_v8_api_claim_and_timeline(api_config, monkeypatch):
+    """Use the real app wiring with a fake VLM callable."""
+    monkeypatch.setenv("FINDY_MOCK_ANNOTATIONS", json.dumps([]))
+    from fastapi.testclient import TestClient
+    from findy.api import create_app
+
+    app = create_app(str(api_config))
+    assert app.state.v8 is not None
+    app.state.v8.vision.vision_callable = _fake_vision()
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v2/captures/upload",
+            files={"file": ("x.jpg", _jpeg(), "image/jpeg")},
+            data={
+                "captured_at_utc": "2026-11-23T01:00:00Z",
+                "source_type": "upload",
+                "authorize_cloud": "true",
+                "process": "true",
+            },
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["ok"] is True
+        assert body["vision"]["count"] == 1
+        pending = client.get("/api/v2/pending")
+        assert pending.status_code == 200
+        items = pending.json()["items"]
+        assert len(items) == 1
+        obs_uid = items[0]["observation_uid"]
+        claim = client.post(
+            f"/api/v2/observations/{obs_uid}/claim", json={"name": "我的红盒"}
+        )
+        assert claim.status_code == 200, claim.text
+        object_uid = claim.json()["object_uid"]
+        detail = client.get(f"/api/v2/objects/{object_uid}")
+        assert detail.status_code == 200
+        assert detail.json()["object"]["display_name"] == "我的红盒"
+        timeline = client.get(f"/api/v2/objects/{object_uid}/timeline")
+        assert timeline.status_code == 200
+        assert timeline.json()["observation_count"] == 1
