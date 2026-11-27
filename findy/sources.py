@@ -42,6 +42,12 @@ class CaptureMeta:
     uptime_ms: int | None = None
     device_seq: int | None = None
     device_id: str | None = None
+    # M2 hardware link: evidence produced by (and verified after) on-device
+    # ESP32 privacy processing. Never synthesised on the host.
+    device_privacy: dict | None = None
+    device_metrics: dict | None = None
+    # local motion snapshot (frame-difference) that triggered this observation
+    motion: dict | None = None
 
 
 @dataclass
@@ -304,6 +310,59 @@ class WebcamSource:
         return Frame(jpeg=jpeg, meta=meta)
 
 
+class SerialEsp32Source:
+    """M2 真实硬件链路：本机 USB 摄像头 → USB 串口 → ESP32-S3 本地隐私处理。
+
+    ESP32 必须在设备上完成 JPEG 解码、固定区域纯色遮挡、JPEG 重编码并把处理后的
+    图像返回；本类只负责把设备返回的、已在上游校验过的帧交给 v8 Capture API。
+    设备离线、处理失败、遮挡校验失败都会抛出 SourceError，由调用方如实展示并
+    丢弃该帧（fail-closed），绝不会退回原图。
+    """
+
+    name = "esp32_serial"
+
+    def __init__(self, cfg, app_cfg, device_link):
+        self.cfg = cfg
+        self.tz = ZoneInfo(app_cfg.tz)
+        self.link = device_link
+
+    def probe(self) -> dict:
+        try:
+            return self.link.probe().raw
+        except Exception as exc:  # DeviceLinkError
+            raise SourceError(f"ESP32 串口设备不可用: {exc}") from exc
+
+    def motion(self) -> dict:
+        """Local motion state used by the adaptive cadence scheduler."""
+        try:
+            return self.link.camera_motion()
+        except Exception:
+            return {}
+
+    def capture(self) -> Frame:
+        try:
+            verified = self.link.capture_verified()
+        except Exception as exc:
+            raise SourceError(f"硬件采集/设备隐私处理失败: {exc}") from exc
+        now = datetime.now(timezone.utc)
+        captured_at = getattr(verified, "captured_at_utc", None)
+        meta = CaptureMeta(
+            source="esp32_serial",
+            source_ref=f"{self.cfg.port}:{verified.camera_device}",
+            camera_name=f"USB {verified.camera_device} + ESP32-S3 隐私处理",
+            time_synced=True,
+            time_source="host",
+            captured_at_utc=captured_at or to_iso(now),
+            captured_at_local=now.astimezone(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
+            epoch_s=now.timestamp(),
+            device_seq=verified.frame_id,
+            device_id=verified.device.get("mac"),
+            device_privacy=verified.privacy_metadata(),
+            device_metrics=verified.metrics,
+        )
+        return Frame(jpeg=verified.jpeg, meta=meta)
+
+
 def list_cameras(max_index: int = 8) -> list[dict]:
     """探测常见摄像头索引；返回可用 index 与分辨率。可能较慢（每 index 尝试打开）。"""
     try:
@@ -339,6 +398,18 @@ def create_source(cfg: CaptureConfig, app_cfg: AppConfig, repo_root: Path):
         return ReplaySource(cfg.replay.dir if Path(cfg.replay.dir).is_absolute() else repo_root / cfg.replay.dir, app_cfg.tz, cfg.replay.loop)
     if source == "webcam":
         return WebcamSource(cfg.webcam, app_cfg.tz)
+    if source == "esp32_serial":
+        from .serial_bridge import get_device_link
+
+        link = get_device_link(
+            port=cfg.esp32_serial.port,
+            ffmpeg_path=cfg.esp32_serial.ffmpeg_path or None,
+            data_dir=app_cfg.data_dir,
+            camera_backend=cfg.esp32_serial.camera_backend,
+            camera_index=cfg.esp32_serial.camera_index,
+            daemon_url=cfg.esp32_serial.daemon_url,
+        )
+        return SerialEsp32Source(cfg.esp32_serial, app_cfg, link)
     raise SourceError(f"未知采集源: {cfg.source}")
 
 

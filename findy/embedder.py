@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Protocol
 
@@ -41,21 +42,24 @@ class Dinov2Embedder:
         self._model = None
         self._load_error: str | None = None
         self.dim = 0
+        self._lock = threading.RLock()
 
     def _load(self) -> None:
-        if self._model is not None:
-            return
-        import torch
-        from transformers import AutoImageProcessor, AutoModel
+        with self._lock:
+            if self._model is not None:
+                return
+            import torch
+            from transformers import AutoImageProcessor, AutoModel
 
-        torch.set_num_threads(max(1, min(4, (os.cpu_count() or 4))))
-        log.info("loading DINOv2 from %s", self.model_id)
-        self._processor = AutoImageProcessor.from_pretrained(self.model_id)
-        self._model = AutoModel.from_pretrained(self.model_id)
-        self._model.eval()
-        self._model.to(self.cfg.device)
-        self.dim = int(getattr(self._model.config, "hidden_size", 0) or 0)
-        log.info("DINOv2 ready: dim=%s", self.dim)
+            torch.set_num_threads(max(1, min(4, (os.cpu_count() or 4))))
+            log.info("loading DINOv2 from %s", self.model_id)
+            self._processor = AutoImageProcessor.from_pretrained(self.model_id)
+            self._model = AutoModel.from_pretrained(self.model_id)
+            self._model.eval()
+            self._model.to(self.cfg.device)
+            self.dim = int(getattr(self._model.config, "hidden_size", 0) or 0)
+            self._load_error = None
+            log.info("DINOv2 ready: dim=%s", self.dim)
 
     def load(self) -> None:
         try:
@@ -75,6 +79,10 @@ class Dinov2Embedder:
         }
 
     def embed(self, crops: list[Image.Image]) -> np.ndarray:
+        with self._lock:
+            return self._embed_locked(crops)
+
+    def _embed_locked(self, crops: list[Image.Image]) -> np.ndarray:
         import torch
 
         if not crops:
