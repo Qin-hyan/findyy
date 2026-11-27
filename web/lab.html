@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
+  <title>历史图片实验室 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
+  <style>
+    .lab-page { max-width: 1120px; }
+    .lab-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+    .lab-stat { padding: 12px 14px; border: 1px solid var(--site-line); border-radius: 14px; background: #fff; }
+    .lab-stat span { display: block; color: #8a8275; font-size: 11.5px; }
+    .lab-stat strong { display: block; margin-top: 4px; font-size: 18px; }
+    .lab-form { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 8px; align-items: end; margin: 14px 0 20px; }
+    .lab-form label { display: grid; gap: 4px; font-size: 12px; color: #7b7468; }
+    .lab-form input, .lab-form select { width: 100%; padding: 8px 10px; border: 1px solid var(--site-line); border-radius: 9px; background: #fff; }
+    .lab-form button, .lab-batch button { padding: 9px 14px; border: 1px solid #29251e; border-radius: 999px; background: #111; color: #fff; cursor: pointer; }
+    .lab-batch { border: 1px solid var(--site-line); border-radius: 16px; padding: 14px; margin-bottom: 12px; background: #fff; }
+    .lab-batch-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .lab-batch-meta { color: #7b7468; font-size: 12px; margin-top: 4px; }
+    .lab-progress { height: 7px; border-radius: 99px; background: #eee9df; margin: 10px 0; overflow: hidden; }
+    .lab-progress i { display: block; height: 100%; background: #aeb98d; }
+    .lab-items { display: flex; gap: 8px; overflow-x: auto; padding-top: 8px; }
+    .lab-item { flex: 0 0 auto; width: 94px; font-size: 10px; color: #7b7468; }
+    .lab-item img { width: 94px; height: 70px; object-fit: cover; border-radius: 8px; background: #eee9df; }
+    .lab-actions { display: flex; gap: 8px; }
+    .lab-actions button { background: #fff; color: #29251e; }
+    @media (max-width: 860px) { .lab-form { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body class="app-main" data-page="lab">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="app-page lab-page">
+    <header class="page-heading wm-enter">
+      <div>
+        <h1>历史图片实验室</h1>
+        <p class="muted">独立批次处理历史 2 秒观察素材，不写入实时物品库；默认只做本地隐私/超分预览，不自动上云</p>
+      </div>
+    </header>
+
+    <section class="lab-stats" id="lab-stats"><p class="empty-note">正在盘点历史图片…</p></section>
+
+    <form class="lab-form" id="lab-form">
+      <label>批次名称<input id="lab-name" value="历史图片预览" maxlength="80" /></label>
+      <label>模式<select id="lab-mode"><option value="preview">本地预览（不上云）</option><option value="mock_vlm">Mock VLM</option><option value="cloud_vlm">真实云端（需授权）</option></select></label>
+      <label>数量<input id="lab-limit" type="number" value="20" min="1" max="2000" /></label>
+      <label>并发<input id="lab-concurrency" type="number" value="1" min="1" max="4" /></label>
+      <button type="submit">创建批次</button>
+    </form>
+    <p class="muted small" id="lab-note"></p>
+    <section id="lab-batches"><p class="empty-note">还没有历史批次</p></section>
+  </main>
+
+  <footer class="app-footer"><p>Findy · 历史图片仅在本机处理 · 云端批次必须显式授权</p></footer>
+  <script src="/static/app.js?v=20261127-revert1"></script>
+  <script>
+    const labBatches = document.getElementById("lab-batches");
+    const labStats = document.getElementById("lab-stats");
+    const form = document.getElementById("lab-form");
+
+    function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+    function humanBytes(n) { const units=["B","KB","MB","GB"]; let x=Number(n||0), i=0; while(x>=1024&&i<units.length-1){x/=1024;i++;} return `${x.toFixed(1)} ${units[i]}`; }
+    function pct(b) { return b.limit_count ? Math.min(100, Math.round((b.processed / b.limit_count) * 100)) : 0; }
+
+    async function loadStats() {
+      try {
+        const r = await fetch("/api/history/stats", { cache: "no-store" });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.detail || "盘点失败");
+        const s = d.stats;
+        labStats.innerHTML = [
+          ["图片总数", s.images], ["总容量", humanBytes(s.total_bytes)], ["时间范围", `${s.first_captured_at || "—"} → ${s.last_captured_at || "—"}`],
+          ["中位间隔", s.median_interval_seconds != null ? `${s.median_interval_seconds}s` : "—"],
+          ["缺失时间戳", s.missing_timestamp], ["抽样损坏", `${s.sampled_corrupt}/${s.sampled_images}`],
+        ].map(([k, v]) => `<div class="lab-stat"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join("");
+        document.getElementById("lab-note").textContent = s.note;
+      } catch (e) { labStats.innerHTML = `<p class="empty-note">盘点失败：${esc(e.message || e)}</p>`; }
+    }
+
+    async function loadBatches() {
+      try {
+        const r = await fetch("/api/history/batches?limit=20", { cache: "no-store" });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.detail || "读取失败");
+        if (!d.batches.length) { labBatches.innerHTML = '<p class="empty-note">还没有历史批次</p>'; return; }
+        const detailMap = new Map();
+        await Promise.all(d.batches.slice(0, 4).map(async (b) => {
+          try {
+            const dr = await fetch(`/api/history/batches/${b.id}`, { cache: "no-store" });
+            const dj = await dr.json();
+            if (dj.ok) detailMap.set(b.id, dj.batch);
+          } catch (_) {}
+        }));
+        labBatches.innerHTML = d.batches.map((b) => {
+          const actions = b.status === "running"
+            ? `<button data-action="pause" data-id="${b.id}">暂停</button>`
+            : `<button data-action="resume" data-id="${b.id}">继续</button>`;
+          const detail = detailMap.get(b.id);
+          const items = (detail?.items || []).filter((i) => i.status === "done").slice(0, 6);
+          const previews = items.length
+            ? `<div class="lab-items">${items.map((i) => `<div class="lab-item">
+                <a href="/api/history/items/${i.id}/image?kind=privacy" target="_blank" rel="noopener">
+                  <img src="/api/history/items/${i.id}/image?kind=privacy" alt="历史隐私处理图" loading="lazy" />
+                </a>
+                <span>#${i.id} · ${esc(i.privacy_status || "")} · ${esc(i.superres_method || "")}</span>
+                <span><a href="/api/history/items/${i.id}/image?kind=original" target="_blank" rel="noopener">原图</a> · <a href="/api/history/items/${i.id}/image?kind=enhanced" target="_blank" rel="noopener">增强</a></span>
+              </div>`).join("")}</div>`
+            : "";
+          return `<article class="lab-batch">
+            <div class="lab-batch-head">
+              <div><strong>${esc(b.name)}</strong><div class="lab-batch-meta">#${b.id} · ${esc(b.mode)} · ${b.status} · ${b.processed}/${b.limit_count} · 成功 ${b.succeeded} / 失败 ${b.failed} · 并发 ${b.concurrency}</div></div>
+              <div class="lab-actions">${actions}</div>
+            </div>
+            <div class="lab-progress"><i style="width:${pct(b)}%"></i></div>
+            ${b.last_error ? `<p class="auto-error">${esc(b.last_error)}</p>` : ""}
+            ${previews}
+          </article>`;
+        }).join("");
+      } catch (e) { labBatches.innerHTML = `<p class="empty-note">读取批次失败：${esc(e.message || e)}</p>`; }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const mode = document.getElementById("lab-mode").value;
+      const body = {
+        name: document.getElementById("lab-name").value,
+        mode,
+        limit: Number(document.getElementById("lab-limit").value || 20),
+        concurrency: Number(document.getElementById("lab-concurrency").value || 1),
+        authorize_cloud: mode === "cloud_vlm" ? confirm("确认为该批次调用真实云端 VLM 并产生费用？") : false,
+      };
+      if (mode === "cloud_vlm" && !body.authorize_cloud) return;
+      const r = await fetch("/api/history/batches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { alert(d.detail || d.error || "创建失败"); return; }
+      await loadBatches();
+    });
+
+    labBatches.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      btn.disabled = true;
+      await fetch(`/api/history/batches/${btn.dataset.id}/${btn.dataset.action}`, { method: "POST" });
+      await loadBatches();
+    });
+
+    loadStats();
+    loadBatches();
+    setInterval(loadBatches, 4000);
+  </script>
+</body>
+</html>

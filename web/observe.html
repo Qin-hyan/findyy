@@ -13,10 +13,10 @@
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <title>最近观察 · Findy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261121-1" />
-  <link rel="stylesheet" href="/static/movement.css?v=20261122-1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/movement.css?v=20261127-revert1" />
 </head>
 <body class="app-main" data-page="observe">
   <header class="app-header">
@@ -30,6 +30,7 @@
         <a href="/items" data-nav="items">我的物品</a>
         <a href="/unknown" data-nav="unknown">待认物品</a>
         <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
       </nav>
       <div class="app-header-actions">
         <span class="avatar" aria-hidden="true">
@@ -47,35 +48,19 @@
       <span class="filter-pill" id="source-pill" title="当前采集源（由 /api/status 实时读取）">采集源读取中…</span>
     </header>
 
-    <section class="observe-feature wm-enter" style="--enter-delay: 90ms" aria-label="最近一次观察">
+    <section class="observe-feature wm-enter" style="--enter-delay: 50ms" aria-label="最近一次观察">
       <div class="capture-stage">
         <div class="viewport" id="viewport">
           <div class="placeholder" id="viewport-placeholder">
             <p>还没有抓拍记录</p>
           </div>
           <img id="capture-img" alt="最近一次抓拍" hidden />
-          <div class="overlay" id="overlay"></div>
-
-          <div class="summary-hotzone" id="summary-hotzone" aria-hidden="true"></div>
-          <button class="summary-trigger" id="summary-trigger" type="button"
-                  aria-expanded="false" aria-controls="summary-panel" aria-label="展开识别摘要">识别摘要</button>
-
-          <section class="summary-panel" id="summary-panel" aria-hidden="true" aria-label="本帧识别摘要">
-            <div class="summary-panel-head">
-              <div>
-                <h2>识别摘要</h2>
-              </div>
-              <button class="summary-pin" id="summary-pin" type="button" aria-pressed="false">固定</button>
-            </div>
-            <p class="summary-copy" id="capture-summary">正在读取最近一次观察…</p>
-            <div class="detection-list" id="detections-list">
-              <p class="empty-note">正在加载检测结果…</p>
-            </div>
-          </section>
 
           <div class="stage-badges" aria-live="polite">
             <span class="stage-badge stage-time" id="capture-time">—</span>
             <span class="stage-badge stage-quality" id="capture-quality" hidden></span>
+            <span class="stage-badge" id="stage-privacy" hidden></span>
+            <span class="stage-badge" id="stage-superres" hidden></span>
             <span class="stage-badge" id="stage-detections">—</span>
             <span class="source-badge src-unknown" id="capture-source">未知来源</span>
           </div>
@@ -84,11 +69,12 @@
 
       <aside class="observe-summary">
         <div class="observe-summary-top">
-          <span class="source-badge src-esp32" id="observe-feature-source">真实设备</span>
+          <span class="source-badge src-unknown" id="observe-feature-source">来源读取中</span>
           <span class="observe-id" id="observe-capture-id">—</span>
         </div>
         <time class="observe-time" id="observe-time">正在读取…</time>
         <p class="observe-zone" id="observe-zone">最近一次抓拍</p>
+        <a class="last-recognized-link" id="last-recognized-link" href="#" hidden>最近识别帧 →</a>
 
         <div class="observe-detected">
           <div class="observe-detected-head">
@@ -101,19 +87,20 @@
         </div>
 
         <div class="observe-actions">
-          <button class="primary" id="capture-btn" type="button">立即抓拍</button>
-          <button class="ghost" id="auto-btn" type="button">开始自动采集</button>
-          <button class="text-button" id="observe-detail-btn" type="button">查看识别详情 <span aria-hidden="true">→</span></button>
-        <a class="text-button" href="/mobile" target="_blank" rel="noopener">手机采集端 <span aria-hidden="true">↗</span></a>
+          <button type="button" class="pending-btn is-primary" id="capture-btn">立即观察一次</button>
+          <span class="observe-auto-state" id="observe-auto-state">智能观察状态读取中…</span>
+          <a class="text-button" href="/settings">观察与识别设置 <span aria-hidden="true">→</span></a>
+          <a class="text-button" href="/mobile" target="_blank" rel="noopener">手机采集端 <span aria-hidden="true">↗</span></a>
           <span class="observe-status" id="capture-status"></span>
+          <a class="pending-btn" id="capture-next" href="/unknown" hidden></a>
         </div>
       </aside>
     </section>
 
     <section class="cloud-vlm-panel wm-enter" id="cloud-vlm-panel" hidden style="--enter-delay: 140ms" aria-label="云端视觉识别">
       <div class="section-head section-head-spaced">
-        <h2>云端 VLM 识别</h2>
-        <span class="muted small" id="cloud-vlm-meta">仅在手动抓拍时调用</span>
+        <h2>识别结果</h2>
+        <span class="muted small" id="cloud-vlm-meta"></span>
       </div>
       <div id="cloud-vlm-body" class="cloud-vlm-body"></div>
     </section>
@@ -134,10 +121,10 @@
 
   <footer class="app-footer">
     <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
-    <p class="muted small"><a href="/workbench">验收工作台</a></p>
+    <p class="muted small"><a href="/workbench">验收工作台</a> · <a href="/lab">历史图片实验室</a></p>
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261122-1"></script>
+  <script src="/static/app.js?v=20261127-revert1"></script>
 </body>
 </html>

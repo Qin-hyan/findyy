@@ -9,10 +9,10 @@
   <link rel="apple-touch-icon" sizes="192x192" href="/brand/png/app-icon/findy-app-192.png?v=c360e51c8471" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>待认物品 · Findy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261121-1" />
-  <link rel="stylesheet" href="/static/unknown.css?v=20261121-1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/unknown.css?v=20261127-revert1" />
 </head>
 <body class="app-main" data-page="unknown">
   <header class="app-header">
@@ -26,6 +26,7 @@
         <a href="/items" data-nav="items">我的物品</a>
         <a href="/unknown" data-nav="unknown" class="is-active" aria-current="page">待认物品</a>
         <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
       </nav>
       <div class="app-header-actions">
         <span class="avatar" aria-hidden="true">
@@ -36,6 +37,14 @@
   </header>
 
   <main class="unknown-page" aria-label="待认物品">
+    <div class="unknown-claim-banner" id="unknown-claim-banner" hidden>
+      <span id="unknown-claim-text">已完成认领</span>
+      <a class="unknown-claim-link" id="unknown-claim-link" href="#" hidden>查看物品 →</a>
+      <button type="button" class="unknown-verify" id="unknown-verify" hidden>再观察一次，验证自动识别</button>
+      <button type="button" class="unknown-verify" id="unknown-verify-accept" hidden>确认关联候选</button>
+      <button type="button" id="unknown-undo-last">撤销这次认领</button>
+      <p class="unknown-verify-result" id="unknown-verify-result" hidden></p>
+    </div>
     <div class="unknown-grid" id="unknown-grid">
       <p class="unknown-empty">正在读取待认物品…</p>
     </div>
@@ -47,28 +56,36 @@
       <button class="unknown-detail-close" type="button" data-unknown-close aria-label="关闭">×</button>
       <div class="unknown-detail-visual">
         <div class="unknown-shot">
-          <img id="unknown-shot-image" alt="首次发现该物品的完整桌面截图" />
-          <span class="unknown-bbox" id="unknown-bbox"></span>
+          <div class="unknown-zoom" id="unknown-zoom">
+            <img id="unknown-shot-image" alt="该物品被发现时的观察画面" />
+            <span class="unknown-bbox" id="unknown-bbox" hidden></span>
+          </div>
+          <span class="unknown-zoom-hint">滚轮缩放 · 拖动查看 · 双击复位</span>
         </div>
       </div>
       <div class="unknown-detail-form">
         <h2 id="unknown-detail-title">这是什么东西？</h2>
         <label for="unknown-name">物品名称</label>
-        <input id="unknown-name" type="text" maxlength="60" placeholder="例如：白色游戏手柄" />
-        <label for="unknown-log">物品日志</label>
-        <textarea id="unknown-log" rows="5" maxlength="2000" placeholder="它在哪里、什么时候出现、有什么特征"></textarea>
-        <label class="unknown-photo-label" for="unknown-photo">物品照片（可选）</label>
-        <input id="unknown-photo" type="file" accept="image/jpeg,image/png" />
-        <img id="unknown-photo-preview" alt="物品照片预览" hidden />
+        <input id="unknown-name" type="text" maxlength="60" placeholder="物品名称" />
+        <label for="unknown-existing">关联已有物品</label>
+        <select id="unknown-existing">
+          <option value="">新建物品</option>
+        </select>
+        <label class="unknown-rename-row" id="unknown-rename-row" for="unknown-rename" hidden>
+          <input type="checkbox" id="unknown-rename" />
+          <span>同时重命名</span>
+        </label>
+        <label for="unknown-description">描述（可选）</label>
+        <textarea id="unknown-description" rows="3" maxlength="2000" placeholder="描述（可选）"></textarea>
         <div class="unknown-actions">
           <button type="button" class="unknown-cancel" data-unknown-close>取消</button>
-          <button type="button" class="unknown-save" id="unknown-save">保存</button>
+          <button type="button" class="unknown-save" id="unknown-save">确认并回溯历史</button>
         </div>
       </div>
     </section>
   </div>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/unknown.js?v=20261121-1"></script>
+  <script src="/static/unknown.js?v=20261127-revert1"></script>
 </body>
 </html>

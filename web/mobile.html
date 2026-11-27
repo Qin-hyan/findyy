@@ -299,8 +299,10 @@
       form.append("device_id", state.deviceId);
       form.append("captured_at_utc", capturedAt.toISOString());
       form.append("captured_at_local", isoLocal(capturedAt));
+      form.append("authorize_cloud", "true");
+      form.append("process", "true");
       try {
-        const resp = await fetch("/api/observe", { method: "POST", body: form });
+        const resp = await fetch("/api/v2/captures/upload", { method: "POST", body: form });
         const text = await resp.text();
         let body = null;
         try { body = JSON.parse(text); } catch (e) { body = null; }
@@ -313,9 +315,9 @@
         }
         state.uploads += 1;
         const cap = body.capture || {};
-        const quality = body.quality || {};
+        const quality = cap.quality || body.quality || {};
         setStatus(
-          `上传成功：${cap.source_kind || "android"} · capture #${body.capture_id ?? "?"} · ${latency} ms`,
+          `上传成功：${cap.source_kind || "android"} · capture #${cap.id ?? "?"} · ${latency} ms`,
           true
         );
         setMeta({
