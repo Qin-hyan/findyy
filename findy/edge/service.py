@@ -252,9 +252,13 @@ def build_default_service(config_path: str | None = None) -> EdgeCaptureService:
 
     cfg = load_config(config_path)
     db = Database(cfg.db_path)
+    # 与 FindyPipeline.initialize() 一致：Edge 服务独立运行时也必须先建表，
+    # 否则 V8CaptureEngine 里 ensure_camera() 会因缺表失败。
+    db.init_schema()
     engine = V8CaptureEngine(cfg, db)
     kind = _edge_source_kind(cfg)
-    source = create_edge_source(kind, width=_source_size(cfg)[0], height=_source_size(cfg)[1])
+    width, height = _source_size(cfg)
+    source = create_edge_source(kind, width=width, height=height)
     return EdgeCaptureService(
         source,
         V8CaptureSink(engine),
