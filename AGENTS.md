@@ -17,8 +17,16 @@
 
 ## 既有红线
 
-- 只在 `dev/esp32-mainline` 开发；不 push、不合并 main、不 force-push；
+- 开发分支：`feature/pi5-edge-architecture`（R0 迁移基线分支）；不 push、不合并 main、不 force-push；
 - 不伪造 PASS；回放/模拟必须标注；
 - 隐私：不读用户相册/文件/通知；不上传图像/日志到未授权云；
-- 树莓派冻结；ESP32-S3 唯一硬件主线；
 - 高成本模型调用先小规模实验；峰值期先保存检查点。
+
+## 硬件路线（2026-11-27 更新，用户授权）
+
+- **正式硬件主线：Raspberry Pi 5 8GB + Raspberry Pi AI Kit + 摄像头（CSI NoIR Camera V2 / 1080P USB）**；
+- ESP32-S3-EYE 降级为**历史 M1 验证设备**，代码与固件归档保留，不再是正式架构的必要依赖；
+- 原「树莓派冻结；ESP32-S3 唯一硬件主线」约束**已由用户于 2026-11-27 授权解除**；历史原文保留在 `docs/long_term_roadmap.md` §6（已标注解除日期），不做无痕删除；
+- 架构与迁移基线见：`docs/architecture/findy_r0_baseline_and_migration_readiness.md`、`docs/architecture/pi5_desktop_target_architecture.md`、`docs/architecture/pi5_desktop_api_contract.md`、`docs/architecture/findy_r1_r7_stage_plan.md`；
+- **Pi 必须能独立运行**：Windows 桌面端退出或关机，不得影响 Pi 的采集、变化检测、本地事件缓存与数据库；
+- 不恢复 DINOv2 / OWLv2 旧依赖（见 `docs/architecture/identity_appearance_embedding_research.md`）。
