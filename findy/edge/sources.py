@@ -90,6 +90,7 @@ class V4L2Source:
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
         tz_name: str = "Asia/Shanghai",
         camera_name: str | None = None,
+        fourcc: str = "MJPG",
         capture: Any = None,
     ) -> None:
         self.device_index = int(device_index)
@@ -99,11 +100,29 @@ class V4L2Source:
         self.jpeg_quality = int(jpeg_quality)
         self.tz_name = tz_name
         self.camera_name = camera_name or f"usb-{self.device_index}"
+        # R1 实测（Pi 5 + 1080P USB Camera）：MJPG 支持 1920x1080@30；
+        # YUYV 在 1080p 只有 5fps。必须显式指定 FOURCC，否则 OpenCV 默认
+        # 走 YUYV，帧率掉到 5fps 而不报错。
+        self.fourcc = (fourcc or "MJPG").upper()
         self._seq = _SeqCounter()
         self._cap = capture  # 测试注入点
         self._opened = False
 
     # -- lifecycle -----------------------------------------------------
+    def _configure(self, cap) -> None:
+        """把分辨率/像素格式/帧率写进驱动。
+
+        MJPG 必须显式设置：Pi5 + 1080P USB Camera 在 YUYV 下 1080p 只有 5fps，
+        而 OpenCV 默认格式是 YUYV，不报错但帧率会悄悄掉到 5fps。
+        """
+        import cv2
+
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        if self.fourcc and len(self.fourcc) == 4:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))
+        cap.set(cv2.CAP_PROP_FPS, self.fps)
+
     def open(self) -> None:
         if self._opened:
             return
@@ -124,10 +143,8 @@ class V4L2Source:
                     f"无法打开 /dev/video{self.device_index}："
                     "请检查 v4l2-ctl --list-devices、用户是否在 video 组、设备是否被占用"
                 )
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            cap.set(cv2.CAP_PROP_FPS, self.fps)
             self._cap = cap
+        self._configure(self._cap)
         self._opened = True
 
     def close(self) -> None:
@@ -189,6 +206,7 @@ class V4L2Source:
             "width": self.width,
             "height": self.height,
             "fps": self.fps,
+            "fourcc": self.fourcc,
         }
 
 
