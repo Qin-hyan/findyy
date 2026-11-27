@@ -3,7 +3,7 @@
 - 日期：2026-11-25（Asia/Shanghai）
 - 主项目：`<repo>`，分支 `feature/product-identity-autonomy`，HEAD `161125f`（工作区含本轮改动，未 commit/push/reset）
 - 固件项目：`D:\Findy\Findy-Firmware`，分支 `main`，HEAD `8294b4d`（工作区含本轮改动，未 commit）
-- 硬件：1080P USB 摄像头（DirectShow "1080P USB Camera"）＋ ESP32-S3-EYE（MAC `E0:72:A1:AF:99:04`，USB-Serial/JTAG `COM10`，8 MB Flash / 8 MB PSRAM）
+- 硬件：1080P USB 摄像头（DirectShow "1080P USB Camera"）＋ ESP32-S3-EYE（MAC `<device-mac>`，USB-Serial/JTAG `COM10`，8 MB Flash / 8 MB PSRAM）
 - 工具链：ESP-IDF v5.4.3，`espressif/esp_new_jpeg` 1.0.2（本地缓存，无新增下载），Python 3.14 项目 venv ＋ Python 3.11 摄像头守护进程
 - 服务：`http://127.0.0.1:8765`（v8 架构，配置 `.tmp_store/friday_hw.yaml`）
 
@@ -107,7 +107,7 @@ USB 摄像头（daemon, 1280×720@3fps, 原始 JPEG 仅在内存）
 - 设备不可达/解码失败/编码失败/CRC 不符/配置版本不符 → 帧丢弃，`capture` 不创建（负向验证：停掉摄像头后 `/api/v2/captures` 返回 503，DB 无新 capture，VLM 调用为 0）。
 - 设备证据缺失时 Capture Engine 直接判 `privacy_passed=false`（不允许"来源不明"的帧入库）。
 - 主机侧隐私引擎仍作为第二道防线运行（`methods` 中可见 `yolo_privacy` 等）；它不是设备端动态检测的替代证据。
-- `privacy_json` 持久化示例（capture 30101）：`device.frame_id=245898348`、`config_version=1`、`mask_verified=true`、`firmware=0.2.0-m2`、`mac=E0:72:A1:AF:99:04`、`metrics={decode 184ms, mask 10ms, encode 552ms, total 747ms, psram_used 2149249, out 99992B}`。
+- `privacy_json` 持久化示例（capture 30101）：`device.frame_id=245898348`、`config_version=1`、`mask_verified=true`、`firmware=0.2.0-m2`、`mac=<device-mac>`、`metrics={decode 184ms, mask 10ms, encode 552ms, total 747ms, psram_used 2149249, out 99992B}`。
 - 入库图像像素抽检（同一 capture）：两个遮挡区域均值 RGB ≈ `[1.0,1.0,1.0]`/`[0.8,0.8,0.8]`，最大 1 → **设备端打码真实存在于最终保存/上传的图中**。
 
 ---
