@@ -170,3 +170,76 @@ python3 -m pytest tests/test_edge_sources.py -q      # Mock 路径（无需相�
 python3 -m findy.edge probe --kind v4l2              # 真实 USB 相机探测（需 A4 授权）
 python3 -m findy.edge once --config config/findy.yaml
 ```
+
+---
+
+## 11. 实机验证结果（2026-11-28 01:35–02:20，用户已授权）
+
+### 11.1 依赖与部署
+
+| 步骤 | 结果 |
+|---|---|
+| 仓库部署 | `~/findy`（41MB，tar over ssh，排除 `data/models/.git` 等）；清理了误带入的本地调研文件 |
+| Python 环境 | 独立 venv `~/findy/.venv`（Python 3.13.5） |
+| 依赖安装 | ✅ `opencv-contrib-python-headless 4.14.0`（含 `cv2.quality` SSIM）、`onnxruntime 1.32.0`、`numpy 2.5.5`、`pillow 13.0.0`、`fastapi`、`pydantic`、`pyyaml`、`uvicorn`、`httpx` |
+| 走过的弯路 | ① `apt install python3-opencv` 会拉 72 个包 / **519MB**（VTK/LLVM/Qt），在热点网络上下载卡死 → 改用 venv + pip 轻量方案；② 同时装了 opencv-python 与 opencv-contrib 导致 `cv2` 半损坏（无 `__version__`）→ 卸载重复包并重装 contrib 修复；③ PyPI 直连超时 → 使用清华镜像 |
+| 隐私模型 | 复制 `models/privacy_yolo26s.onnx`（37MB）到 Pi，ONNX 推理可用 |
+
+### 11.2 真实采集闭环（✅ 通过）
+
+```
+python -m findy.edge probe --kind v4l2
+→ ok: true, device /dev/video0, 配置 1920x1080, MJPG
+
+python -m findy.edge once --config config/findy.pi.yaml
+→ ok: true, capture_id=1, elapsed_ms=1608, queued=true
+```
+
+| 校验项 | 实测 |
+|---|---|
+| 落盘图像 | `data/images/2026/11/27/20261127T174313Z_10d7f985.jpg`，**1920×1080**，48,206 B |
+| 数据库 | Pi 上新建 `data/findy.sqlite`：43 表、`user_version=8`、captures=1、vision_jobs=1（status=queued） |
+| 隐私处理 | `privacy_status=passed`，`methods=['yolo_privacy']`，**elapsed 680ms**（1080p，Pi CPU） |
+| 采集来源标记 | `source_kind='webcam'`（正确） |
+| 质量门控 | `usable=false`，flags=`[underexposed, too_dark, blurry, covered_or_black_frame]` —— **因为当时是凌晨、房间无灯**，画面接近全黑；这是"正确的质量判定"，不是采集失败 |
+
+> **重要**：该次采集发生在深夜无照明环境，图像本身不可用于视觉评测。R1 的"采集链路可用"已证明；"图像质量可用"需要白天/开灯复测。
+
+### 11.3 Pi 上实测性能（1080p / USB MJPG）
+
+| 算子 | 实测（中位） | 备注 |
+|---|---|---|
+| 相机取帧 + JPEG 编码（1280 宽配置） | 31.9 ms | 20 帧统计，max 40.2 |
+| JPEG 解码到 BGR（1080p） | 未单独计时 | 包含在分析前处理 |
+| `cv2.resize` 1080p → 480×270 | 0.86 ms | — |
+| `cv2.absdiff` 480×270 | 0.011 ms | 极快 |
+| SSIM 480×270（contrib） | 4.07 ms | — |
+| JPEG 编码 1080p q90 | 12.26 ms | — |
+| 隐私 YOLO ONNX（1080p） | 675.8 ms | **关键约束**：不能每帧都做 |
+| 变化检测 `analyze()` 全流程 | **24.9 ms**（max 30.2） | 40 帧统计；含 resize+SSIM+pHash+相位相关+分块+区域提取 |
+
+**推导**：1 fps 分析 → 单核约 **2.5%**；即使 5 fps 也不到 13%。隐私 676ms/帧 说明**只能对关键帧做隐私**（每小时几十张），这与 R0 设计一致。
+
+### 11.4 变化检测引擎实机冒烟（✅ 无误报）
+
+在 Pi 上用真实 USB 相机连续 40 帧（静态暗场景）跑 `ChangeDetector`：
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| `has_change` 次数 | 2（误报） | **0** |
+| 分析耗时中位 | 40.5 ms | **24.9 ms** |
+| 事件数 | 0 | 0（状态 STABLE） |
+
+修复内容：① 全黑/遮挡画面早退（`too_dark`）；② 分块 z 分数加灰度地板（`abs_floor`），避免平坦区 MAD≈0 把 1–2 灰度噪声放大成 z=50。
+
+> 该结果只证明"静态场景不误报"，**不构成准确率证据**——正常桌面变化的召回/精度必须用真实 GT 视频测（当前 `BLOCKED / AWAITING USER DATA`）。
+
+### 11.5 仍未通过的 R1 项
+
+| 项 | 状态 | 需要 |
+|---|---|---|
+| CSI 摄像头枚举 | ❌ `No cameras available!` | 用户断电重插排线（15→22pin 转接），或先只用 USB |
+| 30min 连续取帧丢帧率 | ⏸ 未测 | 可在无人值守时跑（不阻塞） |
+| 白天/开灯画质 | ⏸ 未测 | 需白天或开灯 |
+| Hailo NPU | ❌ 驱动未装、设备未启用 | 本轮不需要（v1 纯 CPU） |
+| 双摄并存 | ⏸ 未测 | 依赖 CSI 修复 |
