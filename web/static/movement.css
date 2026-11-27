@@ -280,3 +280,107 @@
     grid-column: 2;
   }
 }
+
+/* 持续采集任务状态：刷新页面也直接读取后端真实状态。 */
+.auto-status-panel {
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--line, #e4ded2);
+  border-radius: 16px;
+  background: rgba(251, 250, 247, 0.92);
+  display: grid;
+  gap: 10px;
+}
+.auto-status-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.auto-state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #d8d0c1;
+  background: #f1ece2;
+  color: #6b6357;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.auto-state-badge.is-running {
+  background: #eef2df;
+  border-color: #d5dfb8;
+  color: #5d6d2f;
+}
+.auto-state-badge.is-error {
+  background: #f8e9e2;
+  border-color: #e8c7b8;
+  color: #9c4b2f;
+}
+.auto-status-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.auto-status-copy strong {
+  font-size: 14px;
+  color: #2c2822;
+}
+.auto-status-copy span {
+  font-size: 12px;
+  color: #8a8275;
+}
+.auto-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: #7c7468;
+}
+.auto-metrics strong {
+  color: #39342c;
+}
+.auto-error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #fbf1ec;
+  color: #8f4a31;
+  font-size: 12px;
+}
+.auto-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.auto-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #f4f0e8;
+  color: #6b6357;
+  font-size: 11px;
+}
+.auto-vlm-toggle {
+  padding: 4px 10px;
+  border: 1px solid #d8d0c1;
+  border-radius: 999px;
+  background: #fff;
+  color: #5f584c;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.auto-vlm-toggle.is-on {
+  border-color: #aeb98d;
+  background: #eef2df;
+  color: #516229;
+}
+.last-recognized-link {
+  display: inline-flex;
+  margin-top: 4px;
+  color: #7b6a43;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

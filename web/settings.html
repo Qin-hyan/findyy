@@ -7,10 +7,10 @@
   <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <title>存储与记忆设置 · Findy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261116-9" />
-  <link rel="stylesheet" href="/static/main.css?v=20261116-9" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261121-1" />
+  <title>设置 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
 </head>
 <body class="app-main" data-page="settings">
   <header class="app-header">
@@ -24,6 +24,7 @@
         <a href="/items" data-nav="items">我的物品</a>
         <a href="/unknown" data-nav="unknown">待认物品</a>
         <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings" class="is-active" aria-current="page">设置</a>
       </nav>
       <div class="app-header-actions">
         <a class="filter-pill" href="/items">返回物品库</a>
@@ -34,10 +35,92 @@
   <main class="app-page settings-page" id="settings-page">
     <header class="page-heading wm-enter" style="--enter-delay: 0ms">
       <div>
-        <h1>存储与记忆设置</h1>
-        <p class="muted">位置学习使用可回收的循环存储；物品档案、用户日志与日志图片永不被清理</p>
+        <h1>设置</h1>
       </div>
     </header>
+
+    <section class="storage-card wm-enter device-card" id="device-card" style="--enter-delay: 40ms" aria-label="硬件设备与隐私设置">
+      <div class="storage-head">
+        <h2>采集设备</h2>
+        <span class="source-badge src-unknown" id="device-link-badge">读取中</span>
+      </div>
+      <p class="storage-usage" id="device-status-line"></p>
+      <dl class="storage-facts">
+        <div><dt>COM 端口</dt><dd id="device-port">—</dd></div>
+        <div><dt>固件版本</dt><dd id="device-firmware">—</dd></div>
+        <div><dt>设备名称</dt><dd id="device-name">—</dd></div>
+        <div><dt>最后联系</dt><dd id="device-last-contact">—</dd></div>
+        <div><dt>可用 PSRAM</dt><dd id="device-psram">—</dd></div>
+        <div><dt>处理帧（成功/失败）</dt><dd id="device-frames">—</dd></div>
+      </dl>
+      <p class="storage-note" id="device-error" hidden></p>
+
+      <div class="device-sub" aria-label="本机 USB 相机">
+        <h3>USB 相机</h3>
+        <div class="storage-form">
+          <label for="camera-device">相机设备</label>
+          <select id="camera-device">
+            <option value="">读取设备列表…</option>
+          </select>
+          <label for="camera-resolution">分辨率</label>
+          <select id="camera-resolution">
+            <option value="1280x720">1280 × 720</option>
+            <option value="1920x1080">1920 × 1080</option>
+          </select>
+          <button type="button" class="pending-btn" id="camera-save">保存相机配置</button>
+          <button type="button" class="pending-btn is-primary" id="camera-test">测试采集</button>
+        </div>
+        <p class="storage-note" id="camera-status">读取中</p>
+        <div class="device-test" id="camera-test-result" hidden>
+          <div class="device-steps" id="camera-test-steps"></div>
+          <p class="device-test-meta" id="camera-test-meta"></p>
+        </div>
+      </div>
+
+      <div class="device-sub" aria-label="隐私遮挡区域">
+        <h3>隐私遮挡</h3>
+        <p class="storage-usage" id="privacy-status">读取中</p>
+        <div class="privacy-layout">
+          <div class="privacy-stage" id="privacy-stage">
+            <img id="privacy-preview" alt="预览" hidden />
+            <div class="privacy-overlay" id="privacy-overlay"></div>
+            <p class="privacy-empty" id="privacy-preview-empty">暂无预览：先点击“测试采集”</p>
+          </div>
+          <div class="privacy-editor">
+            <div class="storage-form">
+              <button type="button" class="pending-btn" id="privacy-add-region">添加区域</button>
+              <button type="button" class="pending-btn is-primary" id="privacy-save">保存隐私配置</button>
+              <button type="button" class="pending-btn" id="privacy-reload-preview">刷新预览</button>
+            </div>
+            <div class="privacy-regions" id="privacy-regions"></div>
+            <p class="storage-note" id="privacy-editor-hint">未选择区域</p>
+          </div>
+        </div>
+        <p class="storage-note" id="privacy-sync-note"></p>
+      </div>
+
+      <div class="device-sub" aria-label="云端上传授权">
+        <h3>云端识别授权</h3>
+        <label class="device-consent" for="upload-consent">
+          <input type="checkbox" id="upload-consent" />
+          <span>允许上传已处理图像</span>
+        </label>
+        <p class="storage-note" id="upload-consent-status">读取中</p>
+      </div>
+    </section>
+
+    <section class="storage-card wm-enter" id="observe-settings-card" style="--enter-delay: 60ms" aria-label="智能观察设置">
+      <div class="storage-head">
+        <h2>智能观察</h2>
+        <span class="source-badge" id="observe-settings-badge">读取中</span>
+      </div>
+      <p class="storage-usage" id="observe-settings-status">正在读取观察状态…</p>
+      <div class="storage-form">
+        <button type="button" class="pending-btn is-primary" id="observe-pause-btn">暂停观察</button>
+        <button type="button" class="pending-btn" id="observe-resume-btn">恢复观察</button>
+        <button type="button" class="auto-vlm-toggle" id="auto-vlm-toggle">自动 VLM：读取中</button>
+      </div>
+    </section>
 
     <section class="storage-card wm-enter" id="storage-card" style="--enter-delay: 80ms" aria-label="位置学习存储额度">
       <div class="storage-head">
@@ -87,10 +170,10 @@
   </main>
 
   <footer class="app-footer">
-    <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
+    <p>Findy · 本地运行</p>
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261121-3"></script>
+  <script src="/static/app.js?v=20261127-revert1"></script>
 </body>
 </html>

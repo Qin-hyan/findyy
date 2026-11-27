@@ -6,9 +6,6 @@ const state = {
   autoRunning: false,
   warmupDone: false,
   busy: false,
-  highlightedDetectionId: null,
-  summaryPinned: false,
-  summaryTimer: null,
   objects: [],
   objectsSignature: null,
   itemsHoverCapable: true,
@@ -81,7 +78,8 @@ async function api(path, options = {}) {
 
 function sourceLabel(kind) {
   return {
-    esp32: "真机",
+    esp32: "设备",
+    esp32_serial: "设备",
     replay: "回放",
     upload: "上传",
     android: "手机",
@@ -91,19 +89,26 @@ function sourceLabel(kind) {
 }
 
 function sourceBadge(kind) {
-  const key = ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
-  return `<span class="source-badge src-${key}">${sourceLabel(key)}</span>`;
+  const key = kind === "esp32_serial"
+    ? "esp32"
+    : ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
+  return `<span class="source-badge src-${key}">${sourceLabel(kind)}</span>`;
 }
 
 function sourceName(kind) {
   return {
-    esp32: "ESP32 真机",
+    esp32: "设备",
+    esp32_serial: "USB 相机",
     replay: "图片回放",
     upload: "上传图片",
     android: "Android 手机",
     webcam: "本机摄像头",
     unknown: "未知来源",
   }[kind] || "未知来源";
+}
+
+function isRealDeviceSource(kind) {
+  return kind === "esp32" || kind === "esp32_serial";
 }
 
 // ---------------- 数据来源横幅（防止把回放/模拟当真实设备） ----------------
@@ -131,7 +136,7 @@ function renderProvenanceBanner(src, statusOk) {
   }
   const type = src?.type || "unknown";
   const remaining = src?.replay_remaining;
-  if (type === "esp32") {
+  if (isRealDeviceSource(type)) {
     // 真实设备不额外显示绿色横幅；采集来源仍由页面徽标标注
     el.hidden = true;
     el.innerHTML = "";
@@ -143,7 +148,7 @@ function renderProvenanceBanner(src, statusOk) {
     el.innerHTML =
       `<strong>图片回放演示（DEMO_SIMULATED）</strong> · 当前数据来自回放帧，不是真实设备画面` +
       (remaining != null ? ` · 剩余 ${remaining} 张` : "") +
-      '；真机验收请到 <a href="/workbench">端到端验收工作台</a>';
+      '';
   } else if (type === "upload") {
     el.className = "provenance-banner is-other";
     el.innerHTML = "<strong>用户上传图片</strong> · 非实时采集画面";
@@ -220,58 +225,116 @@ function observeTimeLabel(cap) {
   return sameDay ? `今天 ${clock}` : `${parts.month}月${parts.day}日 ${clock}`;
 }
 
+// 采集源徽标：真实来源只由后端状态推导，接口不可用/未知时如实显示“未知/未验证”
+function observeSourceInfo() {
+  const capKind = state.currentCapture?.capture?.source_kind;
+  const type = capKind || state.status?.source?.type || "unknown";
+  const device = deviceState?.status?.device || state.observeDevice;
+  if (isRealDeviceSource(type)) {
+    const online = !!device?.online;
+    return { text: online ? "在线" : "未连接", cls: online ? "src-esp32" : "src-unknown" };
+  }
+  if (type === "replay") return { text: "回放", cls: "src-replay" };
+  if (type === "upload") return { text: "上传", cls: "src-upload" };
+  if (type === "webcam") return { text: "相机", cls: "src-unknown" };
+  if (type === "android") return { text: "手机", cls: "src-android" };
+  return { text: "未知", cls: "src-unknown" };
+}
+
+function renderObserveSourceBadge() {
+  const source = $("observe-feature-source");
+  if (!source) return;
+  const info = observeSourceInfo();
+  source.className = `source-badge ${info.cls}`;
+  source.textContent = info.text;
+}
+
+function detectionChips(cap, detection) {
+  const chips = [];
+  const privacy = cap?.privacy_status;
+  let methods = [];
+  if (cap?.privacy && Array.isArray(cap.privacy.methods)) {
+    methods = cap.privacy.methods;
+  } else if (typeof cap?.privacy_json === "string") {
+    try {
+      const parsed = JSON.parse(cap.privacy_json);
+      methods = Array.isArray(parsed?.methods) ? parsed.methods : [];
+    } catch (error) {
+      methods = [];
+    }
+  }
+  const deviceMasked = methods.some((m) => /device/i.test(String(m)))
+    || !!cap?.privacy?.device_masked
+    || !!detection?.privacy_device_masked;
+  const recognition = detection?.recognition_status;
+  if (recognition === "recognized") chips.push(["已识别", "is-ok"]);
+  else if (recognition === "unknown" || recognition === "uncertain") {
+    chips.push(["不确定", "is-warn"]);
+  } else if (recognition) chips.push([`识别 ${recognition}`, ""]);
+  else chips.push(["识别未返回", ""]);
+  const identity = detection?.identity_status;
+  let identityChip = null;
+  if (identity === "confirmed") identityChip = ["已关联物品", "is-ok"];
+  else if (identity === "candidate") identityChip = ["待确认", "is-warn"];
+  else if (identity === "unresolved" || identity === "rejected") identityChip = ["未确认", ""];
+  else if (detection?.link_status) identityChip = [linkStatusLabel(detection.link_status), detection.link_status === "matched" ? "is-ok" : "is-warn"];
+  if (identityChip) chips.push(identityChip);
+  const confidence = Number(detection?.confidence);
+  if (Number.isFinite(confidence) && confidence > 0) {
+    chips.push([`置信度 ${Math.round(confidence * 100)}%`, confidence < 0.7 ? "is-warn" : ""]);
+  }
+  return chips
+    .map(([text, cls]) => `<span class="observe-chip${cls ? ` ${cls}` : ""}">${escapeHtml(text)}</span>`)
+    .join("");
+}
+
 function renderObserveFeature(cap, detections) {
   const list = $("observe-detected-list");
   const count = $("observe-detected-count");
   const time = $("observe-time");
   const zone = $("observe-zone");
   const id = $("observe-capture-id");
-  const source = $("observe-feature-source");
 
   if (!cap) {
     if (list) list.innerHTML = '<span class="muted small">还没有检测结果</span>';
     if (count) count.textContent = "—";
     if (time) time.textContent = "还没有抓拍记录";
-    if (zone) zone.textContent = "点击“立即抓拍”开始记录";
+    if (zone) zone.textContent = "点击“立即观察一次”开始记录";
     if (id) id.textContent = "—";
-    if (source) {
-      source.className = "source-badge src-unknown";
-      source.textContent = "未知来源";
-    }
+    renderObserveSourceBadge();
     return;
   }
 
   if (time) time.textContent = observeTimeLabel(cap);
   if (zone) {
     const zones = [...new Set((detections || []).map((d) => d.region).filter(Boolean))];
-    zone.textContent = zones.length ? `${zones.slice(0, 2).join(" / ")} · 最近一次观察` : "最近一次观察";
+    zone.textContent = zones.length ? zones.slice(0, 2).join(" / ") : "";
   }
   if (id) id.textContent = `#${cap.id}`;
   if (count) count.textContent = `${(detections || []).length} 个`;
-  if (source) {
-    const kind = ["esp32", "replay", "upload", "android", "webcam"].includes(cap.source_kind)
-      ? cap.source_kind
-      : "unknown";
-    source.className = `source-badge src-${kind}`;
-    source.textContent = sourceName(kind);
-  }
+  renderObserveSourceBadge();
+  const privacy = $("stage-privacy");
+  if (privacy) privacy.hidden = true;
+  const superres = $("stage-superres");
+  if (superres) superres.hidden = true;
   if (!list) return;
   if (!detections?.length) {
     list.innerHTML = '<span class="muted small">这一帧没有识别到词表内物品</span>';
     return;
   }
   list.innerHTML = detections
-    .slice(0, 4)
     .map((detection) => {
-      const label = escapeHtml(detection.class_zh || "物品");
-      const thumb = detection.crop_url
-        ? `<img src="${escapeHtml(detection.crop_url)}" alt="" loading="lazy" decoding="async" />`
+      const label = escapeHtml(detection.class_zh || detection.category || "物品");
+      const thumb = detection.crop_url || detection.observation_uid
+        ? `<img src="${escapeHtml(detection.crop_url || `/api/v2/observations/${encodeURIComponent(detection.observation_uid)}/crop`)}" alt="" loading="lazy" decoding="async" />`
         : '<span class="is-empty">无图</span>';
+      const chips = detectionChips(cap, detection);
       return `<span class="observe-object">
         ${thumb}
         <span class="observe-object-copy">
           <strong>${label}</strong>
-          <span>${escapeHtml(detection.region || "未分区")} · ${Math.round(Number(detection.confidence || 0) * 100)}%</span>
+          <span>${escapeHtml(detection.region || detection.region_name || "未分区")}</span>
+          <span class="observe-object-chips">${chips}</span>
         </span>
       </span>`;
     })
@@ -294,39 +357,53 @@ async function loadStatus() {
     if (!data.ok) throw new Error(data.error || "状态读取失败");
     state.status = data;
     state.warmupDone = !!data.warmup_done;
-    state.autoRunning = !!(data.service && data.service.running);
+    const liveService = data.v8?.capture || data.service || {};
+    state.autoRunning = !!liveService.running;
 
     const stats = data.pipeline?.stats || {};
-    setPill("pill-db", `数据库 · ${stats.captures ?? 0} 帧 / ${stats.active_tracks ?? 0} 物品`, "ok");
+    const v8 = data.v8 || {};
+    const activeObjects = v8.objects ?? stats.active_tracks ?? 0;
+    const pendingCount = v8.pending ?? data.identity?.pending_links ?? 0;
+    setPill("pill-db", `数据库 · ${stats.captures ?? 0} 帧 / ${activeObjects} 物品`, "ok");
 
     const det = data.pipeline?.detector || {};
     const emb = data.pipeline?.embedder || {};
-    if (det.loaded && emb.loaded) {
+    const vision = data.vision || {};
+    if (vision.primary === "vlm") {
+      setPill(
+        "pill-model",
+        vision.auto_vlm_enabled ? "模型 · VLM 主识别" : "模型 · VLM 主链路（自动调用未启用）",
+        vision.auto_vlm_enabled ? "ok" : "warn"
+      );
+    } else if (det.loaded && emb.loaded) {
       setPill("pill-model", "模型 · OWLv2 + DINOv2 就绪", "ok");
     } else if (data.warmup_done) {
-      setPill("pill-model", "模型 · 加载失败", "bad");
+      setPill("pill-model", "模型 · 可选本地模型未加载", "warn");
     } else {
       setPill("pill-model", "模型 · 加载中…", "warn");
     }
 
     const src = data.source || {};
-    if (src.type === "esp32") {
-      setPill("pill-source", "采集源 · ESP32 真机", "");
-      const el = $("pill-source");
-      if (el) el.title = "真实设备采集";
+    if (isRealDeviceSource(src.type)) {
+      setPill("pill-source", "", "");
     } else if (src.type === "replay") {
       setPill("pill-source", `采集源 · 图片回放（剩 ${src.replay_remaining ?? "?"} 张）`, "");
     } else {
       setPill("pill-source", `采集源 · ${src.type || "未知"}`, "");
     }
     renderProvenanceBanner(src, true);
-    setText("source-pill", src.type === "esp32" ? "ESP32 真机" : sourceName(src.type));
+    setText("source-pill", isRealDeviceSource(src.type)
+      ? (state.observeDevice?.online ? "在线" : "未连接")
+      : sourceName(src.type));
 
     setPill("pill-auto", `自动采集 · ${state.autoRunning ? "运行中" : "停止"}`, state.autoRunning ? "ok" : "");
 
     const btn = $("capture-btn");
     if (btn) {
-      if (!state.warmupDone) {
+      if (PAGE === "observe") {
+        btn.disabled = state.busy;
+        btn.textContent = state.busy ? "观察中…" : "立即观察一次";
+      } else if (!state.warmupDone) {
         btn.disabled = true;
         btn.textContent = "模型加载中…";
       } else if (!state.busy) {
@@ -337,6 +414,13 @@ async function loadStatus() {
 
     const autoBtn = $("auto-btn");
     if (autoBtn) autoBtn.textContent = state.autoRunning ? "停止自动采集" : "开始自动采集";
+    renderAutoStatus(liveService, {
+      ...data.vision,
+      auto_vlm_enabled: data.v8?.upload_authorized ?? data.vision?.auto_vlm_enabled,
+    });
+    renderHomeSystem(data);
+    renderSettingsStatus(data);
+    if (PAGE === "observe") renderObserveSourceBadge();
 
     if (data.pipeline?.model_errors?.length) {
       setText("capture-status", "模型错误：" + data.pipeline.model_errors.join(" | "));
@@ -347,62 +431,195 @@ async function loadStatus() {
   }
 }
 
-// ---------------- 最近观察 ----------------
-function clearOverlay() {
-  const overlay = $("overlay");
-  if (overlay) overlay.innerHTML = "";
+function formatAutoTime(iso) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-function drawDetections(detections, highlightId = null) {
-  const overlay = $("overlay");
-  if (!overlay) return;
-  overlay.innerHTML = "";
-  (detections || []).forEach((d) => {
-    const b = d.bbox_norm || [0, 0, 1, 1];
-    const box = document.createElement("div");
-    box.className = "bbox" + (d.link_status === "ambiguous" ? " ambiguous" : "");
-    box.style.left = `${b[0] * 100}%`;
-    box.style.top = `${b[1] * 100}%`;
-    box.style.width = `${Math.max(1, (b[2] - b[0]) * 100)}%`;
-    box.style.height = `${Math.max(1, (b[3] - b[1]) * 100)}%`;
-    box.style.opacity = highlightId && d.detection_id !== highlightId ? "0.28" : "1";
-    const tag = document.createElement("span");
-    tag.className = "tag";
-    tag.textContent = `${d.class_zh} ${Math.round((d.confidence || 0) * 100)}%`;
-    box.appendChild(tag);
-    overlay.appendChild(box);
-  });
+function renderAutoStatus(service, vision) {
+  if (!service) return;
+  const state = String(service.state || "STOPPED");
+  const running = !!service.running;
+  const paused = !!service.paused || state === "PAUSED";
+  const statusEl = $("observe-auto-state");
+  if (statusEl) {
+    const text = paused ? "已暂停" : running ? "运行中" : "未运行";
+    statusEl.textContent = text;
+    statusEl.className = `observe-auto-state${running ? " is-running" : ""}${paused ? " is-paused" : ""}`;
+  }
+  const badge = $("auto-state-badge");
+  if (badge) {
+    badge.textContent = state;
+    badge.className = `auto-state-badge${running ? " is-running" : ""}${state === "ERROR" ? " is-error" : ""}`;
+  }
+  setText("auto-state-title", {
+    STARTING: "正在启动自动采集",
+    RUNNING: "自动采集运行中",
+    DEGRADED: "运行中",
+    STOPPING: "正在停止自动采集",
+    ERROR: "自动采集连续失败",
+    STOPPED: "自动采集未运行",
+  }[state] || `自动采集 ${state}`);
+  setText(
+    "auto-task-id",
+    service.task_id
+      ? `${service.task_id} · 每 ${Number(service.interval_seconds || 5).toFixed(1)} 秒采集`
+      : "点击“开始自动采集”后每 5 秒采集一帧"
+  );
+  setText("auto-cycles", String(service.cycles ?? 0));
+  setText("auto-successes", String(service.successes ?? 0));
+  setText("auto-failures", String(service.failures ?? 0));
+  setText("auto-queue", String(service.queue_depth ?? service.queue?.queue_depth ?? 0));
+  setText("auto-last-success", formatAutoTime(service.last_success_at_utc));
+  const error = $("auto-error");
+  if (error) {
+    const msg = service.last_error || service.degraded_reason || "";
+    error.hidden = !msg;
+    error.textContent = msg ? `最近错误：${msg}` : "";
+  }
+  const privacy = vision?.privacy || {};
+  const superres = vision?.superres || {};
+  setText("auto-privacy-chip", privacy.enabled ? "隐私门 · 本地遮蔽" : "隐私门 · 已禁用");
+  setText("auto-superres-chip", superres.enabled ? "超分 · 质量触发" : "超分 · 已禁用");
+  setText("auto-vlm-chip", vision?.auto_vlm_enabled ? "VLM · 自动识别" : "VLM · 待启用自动调用");
+  const processing = vision?.processing || {};
+  setText(
+    "auto-processing-chip",
+    `处理队列 · ${processing.queue_depth ?? 0} 等待 / ${processing.by_status?.done ?? 0} 完成`
+  );
+  const toggle = $("auto-vlm-toggle");
+  if (toggle) {
+    toggle.textContent = vision?.auto_vlm_enabled ? "自动 VLM：已开启" : "自动 VLM：已关闭";
+    toggle.classList.toggle("is-on", !!vision?.auto_vlm_enabled);
+  }
 }
 
-function renderDetectionList(detections, highlightId = null) {
-  const list = $("detections-list");
-  if (!list) return;
-  list.innerHTML = "";
-  if (!detections?.length) {
-    list.innerHTML = '<p class="empty-note">这一帧没有识别到词表内物品</p>';
+async function toggleAutoVlm() {
+  const current = !!(state.status?.v8?.upload_authorized ?? state.status?.vision?.auto_vlm_enabled);
+  const next = !current;
+  if (next && !confirm("开启自动 VLM 会对变化场景调用云端模型并产生费用，确认开启？")) return;
+  try {
+    const data = await api("/api/v2/vision/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: next }),
+    });
+    if (!data.ok) throw new Error(data.error || data.detail || "切换失败");
+    await loadStatus();
+    toast(next ? "已授权整图上传云端 VLM" : "已关闭云端 VLM 上传授权", true);
+  } catch (error) {
+    toast(`切换自动 VLM 失败：${error.message || error}`);
+  }
+}
+
+function relativeFromNow(iso) {
+  const time = new Date(String(iso || "")).getTime();
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+  if (seconds < 10) return "刚刚";
+  if (seconds < 60) return `${seconds} 秒前`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时前`;
+  return `${Math.round(seconds / 86400)} 天前`;
+}
+
+function shortUid(uid) {
+  const text = String(uid || "");
+  if (!text) return "未知物品";
+  if (/^obj-legacy-/.test(text)) return `旧物品 ${text.replace("obj-legacy-", "#")}`;
+  return `物品 ${text.replace(/^obj-/, "").slice(0, 8)}`;
+}
+
+function renderHomeSystem(data) {
+  if (PAGE !== "home" || !$("home-system")) return;
+  const service = data.v8?.capture || data.service || {};
+  const observe = data.observe || {};
+  const source = data.source || {};
+  const stats = data.pipeline?.stats || {};
+  const v8 = data.v8 || {};
+  const activeObjects = v8.objects ?? stats.active_tracks ?? 0;
+  const pendingCount = v8.pending ?? data.identity?.pending_links ?? 0;
+  const device = state.homeDevice;
+  if (device) {
+    setText("home-camera-state", device.online
+      ? "在线"
+      : device.supported === false ? "未支持" : "离线");
+  } else {
+    const cameraOnline = source.type === "replay"
+      ? null
+      : Boolean(observe.device_online || service.running);
+    setText("home-camera-state", source.type === "replay"
+      ? "回放"
+      : cameraOnline ? "在线" : "未连接");
+  }
+  setText("home-pending-count", `${formatCount(pendingCount)} 条`);
+  const badge = $("home-system-badge");
+  if (badge) badge.hidden = true;
+  setText("home-system-note", "");
+  setText("home-memory-state", activeObjects
+    ? `已建立 ${activeObjects} 件物品记忆 · 待确认 ${pendingCount} 条`
+    : "正在建立第一件物品记忆");
+}
+
+// 首页只显示设备/最近观察/待确认；识别服务与智能观察的技术细节移到设置页
+function renderSettingsStatus(data) {
+  if (PAGE !== "settings") return;
+  const el = $("settings-vision-detail");
+  if (!el) return;
+  const vision = data.vision || {};
+  const service = data.v8?.capture || data.service || {};
+  const running = !!service.running;
+  const paused = !!service.paused || service.state === "PAUSED";
+  const visionText = !data.warmup_done
+    ? "初始化中"
+    : (data.pipeline?.model_errors || []).length
+      ? "模型异常"
+      : vision.primary === "vlm"
+        ? ((data.v8?.upload_authorized ?? vision.auto_vlm_enabled) ? "VLM 主识别（云端已授权）" : "VLM 主识别（云端未授权）")
+        : "本地模型";
+  const observeText = paused
+    ? "已暂停"
+    : running ? (service.state === "DEGRADED" ? "自动运行中（部分异常）" : "自动运行中")
+      : service.state === "ERROR" ? "异常" : "未运行";
+  el.textContent = `识别服务：${visionText} · 智能观察：${observeText}`;
+}
+
+// 首页设备提示：只显示后端真实状态；接口不可用时明确说“未验证”
+async function loadHomeDeviceHint() {
+  const hint = $("home-device-hint");
+  if (!hint) return;
+  let data;
+  try {
+    data = await api("/api/v2/device/status?probe=false");
+  } catch (error) {
+    data = null;
+  }
+  if (!data || !data.ok) {
+    state.homeDevice = null;
+    hint.innerHTML = '未连接 · <a href="/settings">设置</a>';
+    if (state.status) renderHomeSystem(state.status);
     return;
   }
-  detections.forEach((d) => {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "detection-row" + (highlightId === d.detection_id ? " is-selected" : "");
-    row.innerHTML = `
-      <span class="detection-row-main">
-        <strong>${escapeHtml(d.class_zh || "物品")}</strong>
-        <span class="confidence">${Math.round((d.confidence || 0) * 100)}%</span>
-      </span>
-      <span class="detection-row-sub">${escapeHtml(d.region || "未分区")} · ${escapeHtml(linkStatusLabel(d.link_status))}${
-        d.link_score != null ? ` · 关联分 ${Number(d.link_score).toFixed(2)}` : ""
-      }</span>`;
-    row.onclick = () => {
-      state.highlightedDetectionId = state.highlightedDetectionId === d.detection_id ? null : d.detection_id;
-      renderDetectionList(detections, state.highlightedDetectionId);
-      drawDetections(detections, state.highlightedDetectionId);
-    };
-    list.appendChild(row);
-  });
+  const device = data.device || {};
+  state.homeDevice = device;
+  let text;
+  if (device.supported === false) {
+    text = "不可用";
+  } else if (device.online) {
+    const parts = ["已连接"];
+    if (device.port) parts.push(String(device.port));
+    if (device.last_contact_at_utc) parts.push(relativeFromNow(device.last_contact_at_utc));
+    text = parts.join(" · ");
+  } else {
+    text = "未连接";
+  }
+  hint.innerHTML = `${escapeHtml(text)} · <a href="/settings">设置</a>`;
+  if (state.status) renderHomeSystem(state.status);
 }
 
+// ---------------- 最近观察 ----------------
 const QUALITY_FLAG_LABEL = {
   overexposed: "过曝",
   underexposed: "欠曝",
@@ -417,122 +634,12 @@ function qualityFlagLabels(quality) {
   return ((quality && quality.flags) || []).map((flag) => QUALITY_FLAG_LABEL[flag] || flag);
 }
 
-function summarizeCapture(cap, detections) {
-  const labels = [...new Set((detections || []).map((d) => d.class_zh).filter(Boolean))];
-  const flags = qualityFlagLabels(cap && cap.quality);
-  if (cap && cap.status === "low_quality") {
-    return "图像质量不可用，已跳过检测（画面可能被遮挡或过暗）；这不代表没有物品";
-  }
-  if (!labels.length) {
-    return flags.length
-      ? `这一帧没有识别到词表内物品（图像质量提示：${flags.join("、")}）`
-      : "这一帧没有识别到词表内物品";
-  }
-  const base = `识别到 ${labels.length} 类物品：${labels.slice(0, 6).join("、")}${labels.length > 6 ? " 等" : ""}`;
-  return flags.length ? `${base}（图像质量提示：${flags.join("、")}）` : base;
-}
-
-function setSummaryOpen(open) {
-  const panel = $("summary-panel");
-  const trigger = $("summary-trigger");
-  const pin = $("summary-pin");
-  if (!panel || !trigger) return;
-  panel.classList.toggle("is-open", open);
-  panel.setAttribute("aria-hidden", open ? "false" : "true");
-  trigger.setAttribute("aria-expanded", open ? "true" : "false");
-  trigger.setAttribute("aria-label", open ? "收起识别摘要" : "展开识别摘要");
-  trigger.classList.toggle("is-pinned", state.summaryPinned && open);
-  if (pin) pin.setAttribute("aria-pressed", state.summaryPinned ? "true" : "false");
-}
-
-function openSummary(pin = false) {
-  clearTimeout(state.summaryTimer);
-  state.summaryTimer = null;
-  if (pin) state.summaryPinned = true;
-  setSummaryOpen(true);
-}
-
-function closeSummary() {
-  clearTimeout(state.summaryTimer);
-  state.summaryTimer = null;
-  state.summaryPinned = false;
-  setSummaryOpen(false);
-}
-
-function scheduleSummaryClose() {
-  if (state.summaryPinned) return;
-  clearTimeout(state.summaryTimer);
-  state.summaryTimer = setTimeout(() => {
-    state.summaryTimer = null;
-    setSummaryOpen(false);
-  }, 520);
-}
-
-function bindSummaryOverlay() {
-  const hotzone = $("summary-hotzone");
-  const trigger = $("summary-trigger");
-  const panel = $("summary-panel");
-  const pin = $("summary-pin");
-  if (!trigger || !panel) return;
-  const hoverCapable = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-
-  const enter = () => {
-    if (!hoverCapable) return;
-    clearTimeout(state.summaryTimer);
-    state.summaryTimer = null;
-    setSummaryOpen(true);
-  };
-  const leave = () => {
-    if (!hoverCapable) return;
-    scheduleSummaryClose();
-  };
-
-  [hotzone, trigger, panel].forEach((el) => {
-    if (!el) return;
-    el.addEventListener("mouseenter", enter);
-    el.addEventListener("mouseleave", leave);
-  });
-
-  trigger.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const open = panel.classList.contains("is-open");
-    if (!open) openSummary(true);
-    else if (!state.summaryPinned) openSummary(true);
-    else closeSummary();
-  });
-
-  if (pin) {
-    pin.addEventListener("click", (event) => {
-      event.stopPropagation();
-      state.summaryPinned = !state.summaryPinned;
-      setSummaryOpen(true);
-    });
-  }
-
-  document.addEventListener("pointerdown", (event) => {
-    if (!panel.classList.contains("is-open")) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.closest("#summary-panel, #summary-trigger, #summary-hotzone")) return;
-    closeSummary();
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && panel.classList.contains("is-open")) closeSummary();
-  });
-
-  trigger.addEventListener("focus", () => {
-    if (hoverCapable) openSummary(false);
-  });
-}
-
 function setStageCount(count) {
   setText("stage-detections", `${count} 检测`);
 }
 
 function showEmptyCapture() {
   state.currentCapture = null;
-  state.highlightedDetectionId = null;
   const placeholder = $("viewport-placeholder");
   if (placeholder) placeholder.classList.remove("hidden");
   const viewport = $("viewport");
@@ -542,7 +649,6 @@ function showEmptyCapture() {
     img.hidden = true;
     img.removeAttribute("src");
   }
-  clearOverlay();
   setText("capture-time", "—");
   const qualityBadge = $("capture-quality");
   if (qualityBadge) {
@@ -551,20 +657,13 @@ function showEmptyCapture() {
     qualityBadge.classList.remove("is-bad", "is-warn");
   }
   setStageCount(0);
-  setText("capture-summary", "还没有抓拍记录");
   const source = $("capture-source");
-  if (source) {
-    source.className = "source-badge src-unknown";
-    source.textContent = "未知来源";
-  }
-  const list = $("detections-list");
-  if (list) list.innerHTML = '<p class="empty-note">还没有检测结果</p>';
+  if (source) source.hidden = true;
   renderObserveFeature(null, []);
-  closeSummary();
 }
 
 async function showCapture(captureId) {
-  const detail = await api(`/api/captures/${captureId}`);
+  const detail = await api(`/api/v2/captures/${captureId}`);
   if (!detail.ok) {
     toast(detail.error || "读取抓拍详情失败");
     return false;
@@ -572,7 +671,12 @@ async function showCapture(captureId) {
   state.currentCapture = detail;
   const cap = detail.capture;
   const detections = detail.detections || [];
-  state.highlightedDetectionId = null;
+  const observations = detail.observations || [];
+  const observationsByUid = new Map(observations.map((row) => [row.observation_uid, row]));
+  const enrichedDetections = detections.map((row) => {
+    const observation = observationsByUid.get(row.observation_uid) || {};
+    return { ...observation, ...row, observation_uid: row.observation_uid };
+  });
 
   const placeholder = $("viewport-placeholder");
   if (placeholder) placeholder.classList.add("hidden");
@@ -585,7 +689,7 @@ async function showCapture(captureId) {
   }
   const img = $("capture-img");
   if (img) {
-    const base = cap.image_url || `/api/captures/${cap.id}/image`;
+    const base = cap.enhanced_image_url || cap.image_url || `/api/captures/${cap.id}/image`;
     img.src = `${base}${base.includes("?") ? "&" : "?"}t=${Date.now()}`;
     img.alt = `抓拍 #${cap.id}`;
     img.hidden = false;
@@ -610,27 +714,42 @@ async function showCapture(captureId) {
     }
   }
   setStageCount(detections.length);
-  setText("capture-summary", summarizeCapture(cap, detections));
 
   const source = $("capture-source");
+  if (source) source.hidden = true;
   if (source) {
-    const key = ["esp32", "replay", "upload", "android", "webcam"].includes(cap.source_kind)
-      ? cap.source_kind
-      : "unknown";
+    const key = cap.source_kind === "esp32_serial"
+      ? "esp32"
+      : ["esp32", "replay", "upload", "android", "webcam"].includes(cap.source_kind)
+        ? cap.source_kind
+        : "unknown";
     source.className = `source-badge src-${key}`;
-    source.textContent = sourceLabel(key);
+    source.textContent = sourceLabel(cap.source_kind);
   }
 
-  renderDetectionList(detections);
-  drawDetections(detections);
-  renderObserveFeature(cap, detections);
+  renderObserveFeature(cap, enrichedDetections);
+  const lastLink = $("last-recognized-link");
+  if (lastLink) {
+    const last = detail.last_recognized;
+    if (last && Number(last.id) !== Number(cap.id)) {
+      lastLink.hidden = false;
+      lastLink.textContent = `最近识别帧 #${last.id} · ${last.detections_count} 个物品 →`;
+      lastLink.onclick = (event) => {
+        event.preventDefault();
+        showCapture(Number(last.id));
+      };
+    } else {
+      lastLink.hidden = true;
+      lastLink.onclick = null;
+    }
+  }
   return true;
 }
 
 async function loadLatestCapture() {
   let data;
   try {
-    data = await api("/api/captures?limit=1");
+    data = await api("/api/v2/captures?limit=1");
   } catch (error) {
     data = { ok: false, error: String(error) };
   }
@@ -644,7 +763,6 @@ async function loadLatestCapture() {
       if (p) p.textContent = message;
     }
     setText("capture-status", message);
-    setText("capture-summary", message);
     return;
   }
   const captures = data.captures || [];
@@ -663,32 +781,36 @@ async function doCapture() {
     btn.disabled = true;
     btn.textContent = "抓拍与云端识别中…";
   }
-  setText("capture-status", "正在抓拍…");
+  setText("capture-status", "正在抓拍并调用 VLM…");
   try {
-    const data = await api("/api/capture", { method: "POST" });
+    const data = await api("/api/v2/captures?authorize_cloud=true&process=true", { method: "POST" });
     if (!data.ok) {
-      const msg = data.error || "未知错误";
+      const msg = data.error || data.detail || "未知错误";
       setText("capture-status", `抓拍失败：${msg}`);
       toast(`抓拍失败：${msg}`);
       return;
     }
-    setText("capture-status", `本次识别到 ${(data.detections || []).length} 个物品` +
-        (data.warnings?.length ? ` · ${data.warnings.join("；")}` : "")
-    );
-    await Promise.all([showCapture(data.capture_id), loadStatus()]);
+    const vision = data.vision || {};
+    const observations = vision.observations || [];
+    setText("capture-status", `${observations.length} 个目标`);
+    await Promise.all([showCapture(data.capture.id), loadStatus()]);
     await loadObserveItems();
-    setText("capture-status", "本地识别完成，正在调用云端 VLM…");
-    try {
-      const cloud = await api(`/api/captures/${data.capture_id}/cloud-analyze`, { method: "POST" });
-      renderCloudVlm(cloud);
-      setText("capture-status", cloud.ok
-        ? `本地 + 云端完成：本地 ${(data.detections || []).length} 个，云端 ${cloud.detections_count || 0} 个候选`
-        : `本地完成；云端未完成：${cloud.error || "未知错误"}`);
-    } catch (cloudErr) {
-      renderCloudVlm({ ok: false, error: String(cloudErr) });
-      setText("capture-status", `本地完成；云端请求失败：${cloudErr}`);
+    renderCloudVlm({
+      ok: !!vision.ok,
+      provider: vision.provider || vision.result?.provider,
+      model_id: vision.model_id || vision.result?.model_id,
+      latency_ms: vision.total_ms || vision.result?.latency_ms,
+      detections: observations.map((o) => ({
+        category: o.category,
+        description: o.description,
+        attributes: o.appearance?.vlm || {},
+      })),
+      error: vision.error,
+    });
+    if (!vision.ok) {
+      setText("capture-status", `识别未完成：${vision.error || "未知错误"}`);
     }
-    toast("抓拍完成，已写入本地记忆", true);
+    toast(vision.ok ? "抓拍完成" : "识别未完成", true);
   } catch (err) {
     toast(`抓拍失败：${err}`);
   } finally {
@@ -700,17 +822,94 @@ async function doCapture() {
   }
 }
 
+async function doManualObservation() {
+  if (state.busy) return;
+  state.busy = true;
+  const btn = $("capture-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "观察中…";
+  }
+  const timers = [];
+  setText("capture-status", "观察中…");
+  try {
+    const authorized = !!(
+      (deviceState && deviceState.privacy && deviceState.privacy.upload_authorized) ??
+        state.status?.v8?.upload_authorized ??
+        state.status?.vision?.auto_vlm_enabled
+    );
+    const data = await api(
+      `/api/v2/captures?authorize_cloud=${authorized ? "true" : "false"}&process=true`,
+      { method: "POST" }
+    );
+    if (!data || !data.ok) {
+      const message = data?.detail || data?.error || "采集接口失败";
+      setText("capture-status", `观察失败：${message}`);
+      toast(`观察失败：${message}`);
+      return;
+    }
+    if (!data.capture?.id) {
+      setText("capture-status", "观察失败：后端没有返回抓拍记录");
+      toast("观察失败：后端没有返回抓拍记录");
+      return;
+    }
+    state.currentCapture = null;
+    const vision = data.vision || {};
+    const observations = vision.observations || data.observations || [];
+    let message = `${observations.length} 个目标`;
+    if (vision && vision.ok === false) {
+      message = `识别未完成：${vision.error || "未知原因"}`;
+    }
+    setText("capture-status", message);
+    const nextLink = $("capture-next");
+    if (nextLink) {
+      const pending = Number(state.status?.v8?.pending ?? state.status?.v8?.pending_count ?? 0);
+      if (observations.length) {
+        nextLink.textContent = `确认新物品 (${observations.length})`;
+        nextLink.hidden = false;
+      } else if (pending > 0) {
+        nextLink.textContent = `确认新物品 (${pending})`;
+        nextLink.hidden = false;
+      } else {
+        nextLink.hidden = true;
+      }
+    }
+    await Promise.all([showCapture(data.capture.id), loadStatus()]);
+    await loadObserveItems();
+    if (vision && (vision.ok || vision.error)) {
+      renderCloudVlm({
+        ok: !!vision.ok,
+        provider: vision.provider || vision.result?.provider,
+        model_id: vision.model_id || vision.result?.model_id,
+        latency_ms: vision.total_ms || vision.result?.latency_ms,
+        detections: observations.map((row) => ({
+          category: row.category,
+          description: row.description,
+          attributes: row.appearance?.vlm || {},
+        })),
+        error: vision.error,
+      });
+    }
+    toast(vision && vision.ok === false ? "观察已保存，但云端识别未完成" : "观察完成，新目标进入待确认池", true);
+  } catch (error) {
+    setText("capture-status", `观察失败：${error.message || error}`);
+    toast(`观察失败：${error.message || error}`);
+  } finally {
+    timers.forEach((timer) => window.clearTimeout(timer));
+    state.busy = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "立即观察一次";
+    }
+  }
+}
+
 function renderCloudVlm(cloud) {
   const panel = $("cloud-vlm-panel");
   const body = $("cloud-vlm-body");
   if (!panel || !body) return;
   panel.hidden = false;
-  const meta = $("cloud-vlm-meta");
-  if (meta) {
-    meta.textContent = cloud.ok
-      ? `${cloud.provider || "VLM"} · ${cloud.model_id || ""} · ${Math.round(cloud.latency_ms || 0)}ms`
-      : "云端识别未完成";
-  }
+  const meta = null;
   if (!cloud.ok) {
     body.innerHTML = `<p class="cloud-error">${escapeHtml(cloud.error || "云端识别失败")}</p>`;
     return;
@@ -1696,24 +1895,9 @@ function bindItemProfileActions(trackId, track) {
   const edit = $("item-edit");
   if (edit && !edit.dataset.bound) {
     edit.dataset.bound = "1";
-    edit.addEventListener("click", async () => {
-      const currentName = track.label || track.class_zh || "物品";
-      const name = window.prompt("修改物品名称", currentName);
-      if (name == null) return;
-      const description = window.prompt("修改描述/备注（可留空）", track.description || "");
-      if (description == null) return;
-      const resp = await api(`/api/objects/${trackId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), description }),
-      });
-      if (!resp || !resp.ok) {
-        toast(`保存失败：${resp?.detail || resp?.error || "未知错误"}`);
-        return;
-      }
-      toast("物品档案已更新", true);
-      await loadObjects();
-      await openItemDetail(trackId, state.itemDetailReturnFocus);
+    // 统一使用物品墙的重命名对话框，去掉详情页二次弹窗改名（避免双入口）
+    edit.addEventListener("click", () => {
+      itemsWallOpenRename({ track_id: trackId, label: track.label || track.class_zh || "物品" });
     });
   }
   const archive = $("item-archive");
@@ -1721,7 +1905,11 @@ function bindItemProfileActions(trackId, track) {
     archive.dataset.bound = "1";
     archive.addEventListener("click", async () => {
       if (!window.confirm("归档这件物品？档案与日志会保留，可稍后恢复")) return;
-      const resp = await api(`/api/objects/${trackId}`, { method: "DELETE" });
+      const resp = await api(`/api/v2/objects/${trackId}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archive: true }),
+      });
       if (!resp || !resp.ok) {
         toast("归档失败");
         return;
@@ -1796,6 +1984,45 @@ function bindItemLogPanel(trackId) {
   }
 }
 
+function buildLastSeenBlock(lastSeen, label) {
+  if (!lastSeen) {
+    return '<div class="item-last-seen"><p class="item-history-title">最后出现</p><p class="item-last-seen-note">最后出现证据读取失败；不会用其他画面代替</p></div>';
+  }
+  const evidence = lastSeen.last_seen_evidence || {};
+  const observation = lastSeen.last_observation || {};
+  const time = lastSeen.last_seen_at_utc || observation.observed_at_utc;
+  const region = lastSeen.last_seen_region || observation.region_name || "";
+  const positionUnknown = !!lastSeen.position_unknown || !region;
+  const bbox = String(evidence.bbox_norm || observation.bbox_norm || "")
+    .split(",")
+    .map((value) => Number(value));
+  const hasBox = bbox.length === 4 && bbox.every((value) => Number.isFinite(value));
+  const captureId = evidence.capture_id || observation.capture_id;
+  const observationUid = evidence.observation_uid || observation.observation_uid;
+  const imageUrl = captureId
+    ? `/api/v2/captures/${encodeURIComponent(captureId)}/image`
+    : observationUid ? `/api/v2/observations/${encodeURIComponent(observationUid)}/crop` : "";
+  const boxHtml = hasBox
+    ? `<span class="item-last-seen-bbox" style="left:${pct(bbox[0])};top:${pct(bbox[1])};width:${pct(Math.max(0.01, bbox[2] - bbox[0]))};height:${pct(Math.max(0.01, bbox[3] - bbox[1]))}"></span>`
+    : "";
+  const media = imageUrl
+    ? `<div class="item-last-seen-media"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(label)}最后出现时的观察截图" loading="lazy" decoding="async" data-fallback-class="item-last-seen-unavailable" data-fallback-text="证据图片不可用" />${boxHtml}</div>`
+    : '<p class="item-last-seen-unavailable">最后出现证据图片不可用</p>';
+  return `<div class="item-last-seen">
+    <p class="item-history-title">最后出现</p>
+    ${positionUnknown ? '<p class="item-last-seen-note">位置未知：没有可核对的区域信息，Findy 不会推测位置</p>' : ""}
+    <div class="item-last-seen-grid">
+      <div class="item-last-seen-facts">
+        <span>最后出现时间</span><strong>${escapeHtml(time ? isoUtcLocalLabel(time) : "时间不可用")}</strong>
+        <span>最后出现位置</span><strong>${escapeHtml(region || "未知")}</strong>
+        <span>证据来源</span><strong>${captureId ? "该帧原始观察截图" : observationUid ? "该观察裁剪图" : "无"}</strong>
+      </div>
+      ${media}
+    </div>
+    ${imageUrl ? (hasBox ? "" : '<p class="item-last-seen-note">位置框选数据不可用</p>') : ""}
+  </div>`;
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -1808,11 +2035,52 @@ async function openItemDetail(trackId, origin) {
   const close = dialog.querySelector(".item-dialog-close");
   close?.focus({ preventScroll: true });
   try {
-    const detail = await api(`/api/tracks/${trackId}`);
+    const [detail, lastSeenRaw] = await Promise.all([
+      api(`/api/v2/objects/${encodeURIComponent(trackId)}`),
+      api(`/api/v2/objects/${encodeURIComponent(trackId)}/last-seen`).catch(() => ({ ok: false })),
+    ]);
     if (state.itemDetailTrackId !== trackId) return;
     if (!detail.ok) throw new Error(detail.error || "读取失败");
-    const track = detail.track || {};
-    const detections = detail.detections || [];
+    const object = detail.object || {};
+    const observations = detail.observations || [];
+    const lastSeen = lastSeenRaw && lastSeenRaw.ok ? lastSeenRaw : null;
+    const detections = observations.map((o) => ({
+      detection_id: o.observation_uid,
+      track_id: o.object_uid,
+      capture_id: o.capture_id,
+      time_local: o.observed_at_utc,
+      time_utc: o.observed_at_utc,
+      time_synced: !!o.observed_at_utc,
+      zone: o.region_name,
+      confidence: o.confidence,
+      source_kind: o.source_kind,
+      crop_url: `/api/v2/observations/${o.observation_uid}/crop`,
+      image_url: `/api/v2/captures/${o.capture_id}/image`,
+      bbox_norm: String(o.bbox_norm || "").split(",").map(Number),
+    }));
+    const track = {
+      id: object.object_uid,
+      label: object.display_name,
+      class_zh: object.category,
+      description: object.description,
+      sightings: object.observation_count || observations.length,
+      source_kinds: [...new Set(observations.map((o) => o.source_kind).filter(Boolean))],
+      events: (detail.events || []).map((e) => ({
+        kind: e.event_type,
+        detail: e.payload || {},
+        score: e.payload?.score,
+        created_at_utc: e.created_at_utc,
+      })),
+      move_events: (detail.memory?.moves || detail.moves || []).map((m) => ({
+        moved_at_utc: m.moved_at_utc,
+        from_region_name: m.from_region_name,
+        to_region_name: m.to_region_name,
+        confidence: m.confidence,
+        image_url: m.to_observation_uid ? null : null,
+      })),
+      logs: [],
+      cover_url: detections[0]?.crop_url || "",
+    };
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
     const image = latest.crop_url || latest.image_url || track.cover_url || "";
@@ -1820,7 +2088,7 @@ async function openItemDetail(trackId, origin) {
     const events = (track.events || []).slice(0, 6);
     const identityEvents = events
       .map((event) => {
-        const kind = EVENT_KIND_LABEL[event.kind] || event.kind;
+        const kind = EVENT_KIND_LABEL[event.kind] || "身份变更";
         const method =
           event.detail && event.detail.method === "auto_corroborated"
             ? " · 强证据自动确认"
@@ -1854,12 +2122,21 @@ async function openItemDetail(trackId, origin) {
         </li>`;
       })
       .join("");
+    const hasEvidence = detections.length > 0;
+    const confirmed = object.user_confirmed === true || Number(object.user_confirmed) === 1;
+    const confirmBadge = !hasEvidence
+      ? '<span class="badge dim" title="没有可核对的观察证据，不宣称身份已确认">未确认</span>'
+      : confirmed
+        ? '<span class="badge">已确认身份</span>'
+        : '<span class="badge warn">身份待确认</span>';
+    const lastSeenBlock = buildLastSeenBlock(lastSeen, label);
     body.innerHTML = `
       <div class="item-detail-media">
         ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(label)} 的真实裁剪图" data-fallback-class="thumb-empty" data-fallback-text="图片不可用" />` : '<span class="thumb-empty">暂无图片</span>'}
       </div>
       <div class="item-detail-copy">
         <h2 id="item-dialog-title">${escapeHtml(label)}</h2>
+        <p class="item-detail-badges" id="item-dialog-badges">${confirmBadge}</p>
         <p class="item-detail-sub" id="item-dialog-sub">${escapeHtml(latest.zone || "未分区")} · ${escapeHtml(sources.join(" / ") || "来源未知")}</p>
         ${track.description ? `<p class="item-detail-desc">${escapeHtml(track.description)}</p>` : ""}
         <div class="item-detail-stats">
@@ -1870,9 +2147,10 @@ async function openItemDetail(trackId, origin) {
         <div class="item-detail-actions">
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
           <a href="/observe">最近观察</a>
-          <button type="button" class="item-profile-btn" id="item-edit">编辑档案</button>
+          <button type="button" class="item-profile-btn" id="item-edit">重命名</button>
           <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
+        ${lastSeenBlock}
         <p class="item-history-title">最近观测记录</p>
         <ul class="item-history">${history || '<li class="timeline-detail-empty">还没有观测记录</li>'}</ul>
         <p class="item-history-title">身份变更记录</p>
@@ -1894,7 +2172,9 @@ async function openItemDetail(trackId, origin) {
           </div>
         </form>
       </div>`;
-    bindItemLogPanel(trackId);
+    // v8 身份详情暂不把旧 tracks.user_logs 作为对象日志，避免前端写入错误 ID
+    const logForm = $("item-log-form");
+    if (logForm) logForm.hidden = true;
     bindItemProfileActions(trackId, track);
     const title = $("item-dialog-title");
     if (title) title.setAttribute("tabindex", "-1");
@@ -2314,6 +2594,12 @@ function buildDriftTile(object, colIndex, colEl) {
   name.textContent = label;
   inner.appendChild(name);
   tile.appendChild(inner);
+  const confirmed = object.user_confirmed === true || Number(object.user_confirmed) === 1;
+  const confirmBadge = document.createElement("span");
+  confirmBadge.className = `drift-tile-badge${confirmed ? "" : " is-pending"}`;
+  confirmBadge.textContent = confirmed ? "已确认" : "待确认";
+  confirmBadge.title = confirmed ? "用户已确认该物品身份" : "身份尚未由用户确认";
+  tile.appendChild(confirmBadge);
 
   inner.addEventListener("pointerenter", () => {
     if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
@@ -2485,7 +2771,7 @@ async function itemsWallSaveRename() {
   const button = document.querySelector(".items-rename-save");
   if (button) button.disabled = true;
   try {
-    const data = await api(`/api/objects/${encodeURIComponent(object.track_id)}`, {
+    const data = await api(`/api/v2/objects/${encodeURIComponent(object.track_id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
@@ -2498,6 +2784,9 @@ async function itemsWallSaveRename() {
     itemsWallApplyFilter();
     itemsWallCloseRename();
     toast("物品名称已保存", true);
+    if (!$("item-dialog")?.hidden && String(state.itemDetailTrackId) === String(object.track_id)) {
+      await openItemDetail(object.track_id, state.itemDetailReturnFocus);
+    }
   } catch (error) {
     toast(`保存失败：${error.message || error}`);
   } finally {
@@ -2667,12 +2956,8 @@ async function runItemsSearch(text) {
   if (grid) grid.innerHTML = '<p class="items-results-empty">正在检索本地记忆…</p>';
   driftStop();
   try {
-    const data = await api("/api/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: q }),
-    });
-    const raw = data.ok && Array.isArray(data.results) ? data.results : [];
+    const data = await api(`/api/v2/search?q=${encodeURIComponent(q)}&limit=100`);
+    const raw = data.ok && Array.isArray(data.objects) ? data.objects : [];
     const results = [];
     const seen = new Set();
     raw.forEach((row) => {
@@ -2910,7 +3195,7 @@ function initItems() {
 async function loadObjects() {
   let data;
   try {
-    data = await api("/api/objects");
+    data = await api("/api/v2/objects?limit=200");
   } catch (error) {
     data = { ok: false };
   }
@@ -2919,7 +3204,35 @@ async function loadObjects() {
     if (wall) wall.innerHTML = '<p class="items-wall-empty">读取物品库失败，请确认本地服务正常</p>';
     return;
   }
-  const objects = data.objects || [];
+  const objects = (data.objects || []).map((o) => {
+    const last = o.last_observation || {};
+    return {
+      track_id: o.object_uid,
+      object_id: o.object_id,
+      object_uid: o.object_uid,
+      label: o.display_name,
+      name: o.display_name,
+      class_zh: o.category,
+      description: o.description,
+      zone: last.region_name || "未知",
+      time_local: last.observed_at_utc || null,
+      time_synced: !!last.observed_at_utc,
+      sightings: o.observation_count || 0,
+      observation_count: o.observation_count || 0,
+      crop_url: last.observation_uid ? `/api/v2/observations/${last.observation_uid}/crop` : null,
+      cover_url: last.observation_uid ? `/api/v2/observations/${last.observation_uid}/crop` : null,
+      evidence_crop_url: last.observation_uid ? `/api/v2/observations/${last.observation_uid}/crop` : null,
+      image_url: last.capture_id ? `/api/v2/captures/${last.capture_id}/image` : null,
+      capture_id: last.capture_id,
+      detection_id: last.observation_uid,
+      bbox_norm: last.bbox_norm
+        ? String(last.bbox_norm).split(",").map((v) => Number(v))
+        : null,
+      user_confirmed: o.user_confirmed,
+      lifecycle_status: o.status === "ACTIVE" ? "ACTIVE" : "INACTIVE",
+      movement_status: "UNKNOWN",
+    };
+  });
   state.objects = objects;
   const signature = objectSignature(objects);
   if (signature === state.objectsSignature && wall?.querySelector(".drift-tile")) {
@@ -2992,6 +3305,26 @@ const EVENT_KIND_LABEL = {
   edited: "修改档案",
   archived: "归档物品",
   restored: "恢复物品",
+  object_created: "新建物品",
+  object_edited: "修改物品",
+  object_archived: "归档物品",
+  object_restored: "恢复物品",
+  object_merged: "合并物品",
+  object_split: "拆分物品",
+  observation_claimed_existing: "关联到已有物品",
+  observation_claimed_new: "新建物品",
+  observation_reassigned: "重新归属观察",
+  observation_rejected: "拒绝观察",
+  legacy_claim_imported: "导入旧认领记录",
+  candidate_accepted: "接受身份候选",
+  candidate_rejected: "拒绝身份候选",
+  identity_candidate_accepted: "接受身份候选",
+  identity_candidate_rejected: "拒绝身份候选",
+  observation_auto_linked: "自动关联观察",
+  objects_merged: "合并物品",
+  claim_undone: "撤销认领",
+  history_backfill_completed: "历史回溯完成",
+  history_backfill_linked: "历史回溯关联",
 };
 
 function renderTodayStats(summary) {
@@ -3018,30 +3351,44 @@ function renderTodayStats(summary) {
 function renderTodayItems(summary) {
   const box = $("home-today-items");
   if (!box) return;
-  const items = summary.latest_items || [];
+  const items = Array.isArray(summary.latest_items) ? summary.latest_items : [];
   if (!items.length) {
-    box.innerHTML = '<p class="empty-note">今天还没有处理过带物品的抓拍</p>';
+    box.innerHTML = '<p class="empty-note">今天还没有归属到物品的观察</p>';
     return;
   }
   box.innerHTML = items
-    .map(
-      (item) => `
-      <a class="home-today-item" href="/items">
-        <img alt="${escapeHtml(item.label || "物品")}" loading="lazy" decoding="async"
-             src="${escapeHtml(item.crop_url)}" data-fallback-class="today-thumb-broken" data-fallback-text="无图" />
+    .map((item) => {
+      const label = item.label || item.class_zh || shortUid(item.object_uid || item.track_id);
+      const time = item.time_local ? isoUtcLocalLabel(item.time_local) : "时间未知";
+      const href = item.object_uid || item.track_id
+        ? `/items?uid=${encodeURIComponent(item.object_uid || item.track_id)}`
+        : "/items";
+      const thumb = item.crop_url
+        ? `<img alt="${escapeHtml(label)}" loading="lazy" decoding="async" src="${escapeHtml(item.crop_url)}" data-fallback-class="today-thumb-broken" data-fallback-text="无图" />`
+        : '<span class="today-thumb-broken">无图</span>';
+      return `
+      <a class="home-today-item" href="${escapeHtml(href)}">
+        ${thumb}
         <span class="home-today-item-copy">
-          <strong>${escapeHtml(item.label || "物品")}</strong>
-          <span>${escapeHtml(item.time_local || "时间未知")} · ${sourceBadge(item.source_kind)}</span>
+          <strong>${escapeHtml(label)}</strong>
+          <span>${escapeHtml(time)} · ${sourceBadge(item.source_kind)}</span>
         </span>
-      </a>`
-    )
+      </a>`;
+    })
     .join("");
+}
+
+function homeObjectLabel(uid, fallback) {
+  if (!uid) return fallback || "物品";
+  const known = state.homeObjectNames?.[uid];
+  if (known) return known;
+  return fallback && fallback !== uid ? fallback : shortUid(uid);
 }
 
 function renderTodayEvents(summary) {
   const box = $("home-today-events");
   if (!box) return;
-  const events = summary.recent_events || [];
+  const events = Array.isArray(summary.recent_events) ? summary.recent_events : [];
   if (!events.length) {
     box.hidden = true;
     box.innerHTML = "";
@@ -3049,14 +3396,42 @@ function renderTodayEvents(summary) {
   }
   box.hidden = false;
   box.innerHTML = events
-    .map(
-      (event) => `
+    .map((event) => {
+      const kind = EVENT_KIND_LABEL[event.kind] || "身份变更";
+      const label = homeObjectLabel(event.track_id || event.object_uid, event.label);
+      const when = event.created_at_utc ? ` · ${isoUtcLocalLabel(event.created_at_utc)}` : "";
+      return `
       <li class="home-today-event">
-        <span class="home-today-event-kind">${escapeHtml(EVENT_KIND_LABEL[event.kind] || event.kind)}</span>
-        <span>${escapeHtml(event.label || event.class_zh || "物品")}</span>
-      </li>`
-    )
+        <span class="home-today-event-kind">${escapeHtml(kind)}</span>
+        <span>${escapeHtml(label)}${escapeHtml(when)}</span>
+      </li>`;
+    })
     .join("");
+}
+
+// 首页“最近观察”：时间本地化 + 缩略图，全部来自 summary/today，缺失时如实显示
+function renderHomeLatestObservation(summary) {
+  const value = $("home-last-observation");
+  const thumb = $("home-last-thumb");
+  if (!value) return;
+  const items = Array.isArray(summary.latest_items) ? summary.latest_items : [];
+  const latest = items[0];
+  if (!latest) {
+    value.textContent = (summary.captures || 0) > 0 ? `今天 ${summary.captures} 帧，暂无归属物品` : "今天还没有观察";
+    if (thumb) { thumb.hidden = true; thumb.removeAttribute("src"); }
+    return;
+  }
+  value.textContent = latest.time_local ? isoUtcLocalLabel(latest.time_local) : "时间未知";
+  if (thumb) {
+    if (latest.crop_url) {
+      thumb.src = latest.crop_url;
+      thumb.alt = `${latest.label || "物品"}的最近观察缩略图`;
+      thumb.hidden = false;
+    } else {
+      thumb.hidden = true;
+      thumb.removeAttribute("src");
+    }
+  }
 }
 
 async function loadTodaySummary() {
@@ -3064,7 +3439,18 @@ async function loadTodaySummary() {
   const dateEl = $("home-today-date");
   let data;
   try {
-    data = await api("/api/summary/today");
+    const [summary, objects] = await Promise.all([
+      api("/api/v2/summary/today"),
+      api("/api/v2/objects?limit=200").catch(() => ({ ok: false })),
+    ]);
+    data = summary;
+    if (objects && objects.ok) {
+      const names = {};
+      (objects.objects || []).forEach((object) => {
+        if (object.object_uid) names[object.object_uid] = object.display_name || object.category || "";
+      });
+      state.homeObjectNames = names;
+    }
   } catch (error) {
     data = { ok: false };
   }
@@ -3072,11 +3458,12 @@ async function loadTodaySummary() {
     if (note) note.textContent = "读取今天的记录失败：本地服务不可用";
     return;
   }
-  if (dateEl) dateEl.textContent = `（${data.date_local}）`;
+  if (dateEl) dateEl.textContent = data.date_local ? `（${data.date_local}）` : "";
   if (note) note.textContent = data.note || "按入库时间统计今天处理过的观察";
   renderTodayStats(data);
   renderTodayItems(data);
   renderTodayEvents(data);
+  renderHomeLatestObservation(data);
 }
 
 async function loadLongTermMemory() {
@@ -3122,7 +3509,7 @@ async function loadLongTermMemory() {
             <p class="home-memory-location">当前位置：${escapeHtml(event.to_region_name || "未知")}</p>
             ${logHtml}
             <div class="home-memory-actions">
-              <a class="primary-link" href="/items?track=${event.object_id}">查看物品档案 →</a>
+              <a class="primary-link" href="/items?uid=${encodeURIComponent(event.object_id)}">查看物品档案 →</a>
               <button type="button" class="memory-dismiss" data-memory-dismiss="${event.id}">不再提醒</button>
             </div>
           </div>
@@ -3157,7 +3544,7 @@ async function loadHome() {
     });
   }
   initHeroCarousel();
-  await Promise.all([loadTodaySummary(), loadLongTermMemory()]);
+  await Promise.all([loadTodaySummary(), loadLongTermMemory(), loadHomeDeviceHint()]);
 }
 
 // ---------------- 最近观察 · 按物品归类的移动记录 ----------------
@@ -3234,13 +3621,13 @@ function renderObserveItems(data) {
   const pendingPill = $("movement-pending-pill");
   if (summary) {
     summary.textContent = items.length
-      ? `共 ${items.length} 件物品 · 按物品归类，同一位置重复观察不会生成移动记录`
-      : "按物品归类 · 同一位置重复观察不会生成移动记录";
+      ? `${items.length} 件物品`
+      : "";
   }
   if (pendingPill) {
     const pending = Number(data.pending_identity_count || 0);
     pendingPill.hidden = !pending;
-    pendingPill.textContent = pending ? `${pending} 条身份待确认` : "";
+    pendingPill.textContent = pending ? `待确认 ${formatCount(pending)}` : "";
   }
   if (!items.length) {
     box.innerHTML = '<p class="empty-note">还没有可归到物品身份的观察记录，完成一次抓拍后这里会按物品展示</p>';
@@ -3339,7 +3726,11 @@ async function loadObserveItems() {
   const box = $("observe-items");
   if (!box) return;
   try {
-    const data = await api("/api/observe/items?limit=100&move_limit=3");
+    let data = await api("/api/v2/observe-items?limit=100");
+    if (!data.ok) {
+      // 兼容仍处于 v7 的旧实例；v8 前端优先读取 v2
+      data = await api("/api/observe/items?limit=100&move_limit=3");
+    }
     if (!data.ok) throw new Error(data.error || "读取失败");
     renderObserveItems(data);
   } catch (error) {
@@ -3360,7 +3751,7 @@ async function expandMovementHistory(button) {
   button.disabled = true;
   button.textContent = "正在读取…";
   try {
-    const data = await api(`/api/objects/${encodeURIComponent(objectId)}/movements?move_limit=200`);
+    const data = await api(`/api/v2/objects/${encodeURIComponent(objectId)}/timeline?limit=1000`);
     if (!data.ok) throw new Error(data.error || "读取失败");
     renderMoveList(card, data.moves || [], true);
   } catch (error) {
@@ -3437,15 +3828,17 @@ function timelineClock(capture) {
 }
 
 function timelineSourceBadge(kind) {
-  const key = ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
+  const key = kind === "esp32_serial"
+    ? "esp32"
+    : ["esp32", "replay", "upload", "android", "webcam"].includes(kind) ? kind : "unknown";
   const text = {
-    esp32: "来自 · ESP32",
+    esp32: "来自 · 设备",
     replay: "来自 · 图片回放",
     upload: "来自 · 上传图片",
     webcam: "来自 · 摄像头",
     unknown: "来源未知",
   }[key];
-  const title = key === "esp32" ? "真实设备采集" : `采集来源：${text}`;
+  const title = `采集来源：${text}`;
   return `<span class="source-badge src-${key}" title="${title}">${text}</span>`;
 }
 
@@ -3748,20 +4141,12 @@ async function loadLongObserve() {
 }
 
 function initObserve() {
-  const captureBtn = $("capture-btn");
-  if (captureBtn) captureBtn.onclick = doCapture;
-  const autoBtn = $("auto-btn");
-  if (autoBtn) autoBtn.onclick = toggleAuto;
-  const detailBtn = $("observe-detail-btn");
-  if (detailBtn) {
-    detailBtn.addEventListener("click", () => {
-      const summarize = $("summary-trigger");
-      openSummary(true);
-      summarize?.focus({ preventScroll: true });
-    });
-  }
-  bindSummaryOverlay();
   initMovementBoard();
+  const button = $("capture-btn");
+  if (button && !button.dataset.bound) {
+    button.dataset.bound = "1";
+    button.addEventListener("click", doManualObservation);
+  }
 }
 
 function initSearch() {
@@ -3824,7 +4209,775 @@ window.addEventListener("pageshow", (event) => {
   if (PAGE === "items") animateGridRows();
 });
 
+// ---------------- 硬件设备与隐私（设置页） ----------------
+const deviceState = {
+  status: null,
+  privacy: null,
+  regions: [],
+  selected: -1,
+  dirty: false,
+  pollTimer: 0,
+  pollBound: false,
+  previewUrl: "",
+  previewOk: false,
+  camerasLoaded: false,
+  drag: null,
+};
+
+function setDeviceBadge(id, text, kind) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = `source-badge ${kind || "src-unknown"}`;
+}
+
+function setCapBadge(id, value) {
+  const el = $(id);
+  if (!el) return;
+  if (value === true) {
+    el.textContent = "已支持";
+    el.className = "badge";
+  } else if (value === false) {
+    el.textContent = "不支持";
+    el.className = "badge warn";
+  } else {
+    el.textContent = "—";
+    el.className = "badge dim";
+    el.title = "设备未返回该能力状态";
+  }
+}
+
+function setNotVerifiedBadge(id, value) {
+  const el = $(id);
+  if (!el) return;
+  if (value === true) {
+    el.textContent = "已支持";
+    el.className = "badge";
+  } else if (value && value !== "NOT_VERIFIED") {
+    el.textContent = String(value);
+    el.className = "badge dim";
+  } else {
+    el.textContent = "NOT VERIFIED";
+    el.className = "badge dim";
+    el.title = "设备";
+  }
+}
+
+function formatDuration(ms) {
+  const total = Math.max(0, Math.floor(Number(ms) || 0) / 1000);
+  if (total < 60) return `${Math.round(total)} 秒`;
+  if (total < 3600) return `${Math.floor(total / 60)} 分钟`;
+  if (total < 86400) return `${Math.floor(total / 3600)} 小时 ${Math.floor((total % 3600) / 60)} 分`;
+  return `${Math.floor(total / 86400)} 天 ${Math.floor((total % 86400) / 3600)} 小时`;
+}
+
+function formatMs(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? `${Math.round(number)} ms` : "—";
+}
+
+function clamp01(value, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(0, Math.min(1, number));
+}
+
+function normalizeRegions(regions) {
+  return (Array.isArray(regions) ? regions : []).map((region) => {
+    const x = Math.min(clamp01(region.x, 0), 0.99);
+    const y = Math.min(clamp01(region.y, 0), 0.99);
+    const w = Math.max(0.01, Math.min(clamp01(region.w, 0.2), 1 - x));
+    const h = Math.max(0.01, Math.min(clamp01(region.h, 0.2), 1 - y));
+    return {
+      x,
+      y,
+      w,
+      h,
+      r: Math.max(0, Math.min(255, Math.round(Number(region.r) || 0))),
+      g: Math.max(0, Math.min(255, Math.round(Number(region.g) || 0))),
+      b: Math.max(0, Math.min(255, Math.round(Number(region.b) || 0))),
+      mode: Number.isFinite(Number(region.mode)) ? Number(region.mode) : 0,
+    };
+  });
+}
+
+function pct(value) {
+  return `${(Number(value) * 100).toFixed(2)}%`;
+}
+
+function renderCamera(camera) {
+  const data = camera || {};
+  const status = $("camera-status");
+  if (status) {
+    let text;
+    if (data.supported === false) {
+      text = "不可用";
+    } else if (data.online) {
+      text = `在线 · ${data.width || "?"}×${data.height || "?"}`;
+    } else if (data.error && /未启动/.test(String(data.error))) {
+      text = "未启动";
+    } else {
+      text = "未连接";
+    }
+    status.textContent = text;
+  }
+  const select = $("camera-device");
+  if (select && data.device_name && document.activeElement !== select) {
+    let found = false;
+    for (const option of select.options) {
+      if (option.value === data.device_name) { found = true; break; }
+    }
+    if (!found) {
+      const option = document.createElement("option");
+      option.value = data.device_name;
+      option.textContent = data.device_name;
+      select.appendChild(option);
+    }
+    select.value = data.device_name;
+  }
+  const resolution = $("camera-resolution");
+  if (resolution && data.width && data.height && document.activeElement !== resolution) {
+    const target = `${Number(data.width)}x${Number(data.height)}`;
+    if ([...resolution.options].some((option) => option.value === target)) resolution.value = target;
+  }
+}
+
+function renderPrivacyStatus(privacy) {
+  if (!privacy) return;
+  deviceState.privacy = privacy;
+  const count = Array.isArray(privacy.regions) ? privacy.regions.length : 0;
+  setText("privacy-status", count ? `${count} 个区域` : "未设置");
+  const syncNote = $("privacy-sync-note");
+  if (syncNote) syncNote.textContent = privacy.device_synced ? "已同步" : "未同步";
+  const consent = $("upload-consent");
+  if (consent) consent.checked = !!privacy.upload_authorized;
+  setText("upload-consent-status", privacy.upload_authorized ? "已开启" : "已关闭");
+  const empty = $("privacy-preview-empty");
+  if (empty && !deviceState.previewOk) {
+    empty.hidden = false;
+    empty.textContent = privacy.preview_available ? "" : "暂无预览";
+  }
+  const editingRegions = $("privacy-regions")?.contains(document.activeElement);
+  if (!deviceState.dirty && !editingRegions) {
+    const regions = normalizeRegions(privacy.regions);
+    deviceState.regions = regions;
+    if (deviceState.selected >= regions.length) deviceState.selected = regions.length - 1;
+    renderPrivacyRegions();
+  }
+}
+
+function renderDeviceStatus(payload) {
+  const device = payload.device || {};
+  const camera = payload.camera || {};
+  const privacy = payload.privacy || {};
+  deviceState.status = payload;
+  const online = !!device.online;
+  const supported = device.supported !== false;
+  let label;
+  let kind;
+  let line;
+  if (!supported) {
+    label = "不可用";
+    kind = "src-unknown";
+    line = "不可用";
+  } else if (online) {
+    label = "在线";
+    kind = "src-esp32";
+    line = "在线";
+  } else {
+    label = "未连接";
+    kind = "src-unknown";
+    line = "未连接";
+  }
+  setDeviceBadge("device-link-badge", label, kind);
+  setText("device-status-line", line);
+  setText("device-port", device.port || "—");
+  setText("device-transport", device.transport === "usb_serial" ? "USB 串口（usb_serial）" : (device.transport || "—"));
+  setText("device-firmware", device.firmware || "—");
+  setText("device-name", device.device_name || "—");
+  setText(
+    "device-last-contact",
+    device.last_contact_at_utc
+      ? `${relativeFromNow(device.last_contact_at_utc)}（${isoUtcLocalLabel(device.last_contact_at_utc)}）`
+      : "—"
+  );
+  setText(
+    "device-psram",
+    device.free_psram != null
+      ? `${formatBytes(device.free_psram)} 可用 / ${formatBytes(device.psram)}`
+      : "—"
+  );
+  const stats = device.stats || {};
+  const decodeMs = stats.last_decode_ms ?? stats.decode_ms;
+  const maskMs = stats.last_mask_ms ?? stats.mask_ms;
+  const encodeMs = stats.last_encode_ms ?? stats.encode_ms;
+  const totalMs = stats.last_total_ms ?? stats.total_ms;
+  setText("device-frames", `${stats.frames_ok ?? "—"} / ${stats.frames_failed ?? "—"}`);
+  setText("device-uptime", device.uptime_ms != null ? formatDuration(device.uptime_ms) : "—");
+  const error = $("device-error");
+  if (error) {
+    const text = device.error || (!supported ? "设备不受支持" : "");
+    error.hidden = !text;
+    error.textContent = text
+      ? (/COM\d|串口|serial|无响应|timed out|timeout/i.test(text) ? "设备未连接" : String(text).slice(0, 120))
+      : "";
+  }
+  const capabilities = device.capabilities || {};
+  setCapBadge("cap-decode", capabilities.decode);
+  setCapBadge("cap-mask", capabilities.fixed_region_mask);
+  setCapBadge("cap-encode", capabilities.encode);
+  const dynamic = device.dynamic_detection || {};
+  setNotVerifiedBadge("cap-face", dynamic.face);
+  setNotVerifiedBadge("cap-screen", dynamic.screen);
+  setText(
+    "device-timings",
+    totalMs != null
+      ? `最近一帧耗时：解码 ${formatMs(decodeMs)} · 遮挡 ${formatMs(maskMs)} · 重编码 ${formatMs(encodeMs)} · 总计 ${formatMs(totalMs)}`
+      : "最近一帧耗时：—（设备尚未返回处理帧）"
+  );
+  renderCamera(camera);
+  renderPrivacyStatus(privacy);
+}
+
+function renderDeviceUnavailable(data) {
+  const detail = data?.detail || data?.error || "HTTP 错误";
+  setDeviceBadge("device-link-badge", "未支持", "src-unknown");
+  setText("device-status-line", "");
+  ["device-port", "device-transport", "device-firmware", "device-name", "device-last-contact", "device-psram", "device-frames", "device-uptime"].forEach((id) => setText(id, "—"));
+  ["cap-decode", "cap-mask", "cap-encode", "cap-face", "cap-screen"].forEach((id) => setCapBadge(id, null));
+  setText("device-timings", "最近一帧耗时：—");
+  const error = $("device-error");
+  if (error) {
+    error.hidden = false;
+    error.textContent = "读取失败";
+  }
+  setText("camera-status", "读取失败");
+  setText("privacy-status", "读取失败");
+  setText("privacy-sync-note", "");
+  setText("upload-consent-status", "读取失败");
+}
+
+async function loadDeviceStatus(probe = false) {
+  const card = $("device-card");
+  if (!card) return;
+  let data;
+  try {
+    data = await api(`/api/v2/device/status${probe ? "" : "?probe=false"}`);
+  } catch (error) {
+    data = null;
+  }
+  if (!data || !data.ok) {
+    renderDeviceUnavailable(data);
+    return;
+  }
+  renderDeviceStatus(data);
+}
+
+// 最近观察页：只读缓存状态（probe=false），避免和采集服务争抢串口
+async function loadObserveDeviceStatus() {
+  if (!$("observe-feature-source")) return;
+  let data;
+  try {
+    data = await api("/api/v2/device/status?probe=false");
+  } catch (error) {
+    data = null;
+  }
+  state.observeDevice = data && data.ok ? data.device : null;
+  renderObserveSourceBadge();
+}
+
+async function loadCameraList() {
+  const select = $("camera-device");
+  if (!select || deviceState.camerasLoaded) return;
+  let data;
+  try {
+    data = await api("/api/v2/device/cameras");
+  } catch (error) {
+    data = null;
+  }
+  if (!data || !data.ok) {
+    if (!select.options.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "设备列表不可用";
+      select.appendChild(option);
+    }
+    return;
+  }
+  const cameras = Array.isArray(data.cameras) ? data.cameras : [];
+  select.innerHTML = "";
+  if (!cameras.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "未检测到 USB 相机";
+    select.appendChild(option);
+  }
+  cameras.forEach((camera) => {
+    const name = camera?.name || camera?.device_name || "";
+    if (!name) return;
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    select.appendChild(option);
+  });
+  deviceState.camerasLoaded = true;
+  const current = deviceState.status?.camera?.device_name;
+  if (current && [...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+function renderPrivacyRegions() {
+  const overlay = $("privacy-overlay");
+  const list = $("privacy-regions");
+  const hint = $("privacy-editor-hint");
+  const regions = deviceState.regions;
+  if (overlay) {
+    overlay.querySelectorAll(".privacy-region").forEach((node) => node.remove());
+    const fragment = document.createDocumentFragment();
+    regions.forEach((region, index) => {
+      const node = document.createElement("div");
+      node.className = `privacy-region${index === deviceState.selected ? " is-selected" : ""}`;
+      node.dataset.regionIndex = String(index);
+      node.style.left = pct(region.x);
+      node.style.top = pct(region.y);
+      node.style.width = pct(region.w);
+      node.style.height = pct(region.h);
+      node.title = `区域 ${index + 1}`;
+      const tag = document.createElement("span");
+      tag.className = "privacy-region-index";
+      tag.textContent = String(index + 1);
+      node.appendChild(tag);
+      fragment.appendChild(node);
+    });
+    overlay.appendChild(fragment);
+  }
+  if (list) {
+    list.innerHTML = regions.length
+      ? regions.map((region, index) => `<div class="privacy-region-row${index === deviceState.selected ? " is-selected" : ""}" data-row-index="${index}">
+          <span class="privacy-region-index">#${index + 1}</span>
+          ${["x", "y", "w", "h"].map((field) => `<label>${field.toUpperCase()}<input type="number" min="0" max="100" step="1" value="${Math.round(region[field] * 100)}" data-region-field="${field}" data-region-row="${index}" /></label>`).join("")}
+          <button type="button" data-remove-region="${index}">删除</button>
+        </div>`).join("")
+      : '<p class="empty-note">未设置</p>';
+  }
+}
+
+function updateRegionOverlay() {
+  const overlay = $("privacy-overlay");
+  if (!overlay) return;
+  overlay.querySelectorAll(".privacy-region").forEach((node) => {
+    const index = Number(node.dataset.regionIndex);
+    const region = deviceState.regions[index];
+    if (!region) { node.remove(); return; }
+    node.style.left = pct(region.x);
+    node.style.top = pct(region.y);
+    node.style.width = pct(region.w);
+    node.style.height = pct(region.h);
+    node.classList.toggle("is-selected", index === deviceState.selected);
+  });
+}
+
+function regionPoint(event, element) {
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return {
+    x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+  };
+}
+
+function bindPrivacyOverlay() {
+  const stage = $("privacy-stage");
+  const overlay = $("privacy-overlay");
+  const image = $("privacy-preview");
+  if (!stage || !overlay || overlay.dataset.bound) return;
+  overlay.dataset.bound = "1";
+  overlay.addEventListener("pointerdown", (event) => {
+    if (!image || image.hidden || !image.src) return;
+    const regionNode = event.target.closest("[data-region-index]");
+    if (regionNode) {
+      deviceState.selected = Number(regionNode.dataset.regionIndex);
+      renderPrivacyRegions();
+      return;
+    }
+    const point = regionPoint(event, image);
+    if (!point) return;
+    event.preventDefault();
+    const draft = document.createElement("div");
+    draft.className = "privacy-region privacy-region-draft";
+    draft.style.left = pct(point.x);
+    draft.style.top = pct(point.y);
+    draft.style.width = "0%";
+    draft.style.height = "0%";
+    overlay.appendChild(draft);
+    deviceState.drag = { startX: point.x, startY: point.y, draft };
+    stage.setPointerCapture?.(event.pointerId);
+  });
+  stage.addEventListener("pointermove", (event) => {
+    const drag = deviceState.drag;
+    if (!drag) return;
+    const point = regionPoint(event, image);
+    if (!point) return;
+    const x = Math.min(drag.startX, point.x);
+    const y = Math.min(drag.startY, point.y);
+    const width = Math.abs(point.x - drag.startX);
+    const height = Math.abs(point.y - drag.startY);
+    drag.draft.style.left = pct(x);
+    drag.draft.style.top = pct(y);
+    drag.draft.style.width = pct(width);
+    drag.draft.style.height = pct(height);
+    drag.current = { x, y, w: width, h: height };
+  });
+  const finish = () => {
+    const drag = deviceState.drag;
+    if (!drag) return;
+    deviceState.drag = null;
+    drag.draft.remove();
+    const area = drag.current;
+    if (!area || area.w < 0.02 || area.h < 0.02) return;
+    deviceState.regions.push({ ...area, r: 0, g: 0, b: 0, mode: 0 });
+    deviceState.selected = deviceState.regions.length - 1;
+    deviceState.dirty = true;
+    renderPrivacyRegions();
+  };
+  stage.addEventListener("pointerup", finish);
+  stage.addEventListener("pointercancel", finish);
+}
+
+function updatePrivacyRegionField(index, field, percentValue) {
+  const region = deviceState.regions[index];
+  if (!region) return;
+  const value = Math.max(0, Math.min(1, (Number(percentValue) || 0) / 100));
+  if (field === "x") region.x = Math.min(value, 1 - region.w);
+  else if (field === "y") region.y = Math.min(value, 1 - region.h);
+  else if (field === "w") region.w = Math.min(Math.max(value, 0.01), 1 - region.x);
+  else if (field === "h") region.h = Math.min(Math.max(value, 0.01), 1 - region.y);
+  region.x = Math.max(0, region.x);
+  region.y = Math.max(0, region.y);
+  deviceState.dirty = true;
+  updateRegionOverlay();
+}
+
+async function savePrivacyConfig() {
+  const button = $("privacy-save");
+  const invalid = deviceState.regions.some(
+    (region) =>
+      !(region.w > 0.001 && region.h > 0.001) ||
+      region.x + region.w > 1.00001 ||
+      region.y + region.h > 1.00001
+  );
+  if (invalid) {
+    toast("存在超出画面边界或宽高为 0 的区域，请先修正");
+    return;
+  }
+  if (button) button.disabled = true;
+  try {
+    const data = await api("/api/v2/device/privacy", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regions: deviceState.regions }),
+    });
+    if (!data || !data.ok) {
+      toast(`保存隐私配置失败：${data?.detail || data?.error || "未知错误"}`);
+      return;
+    }
+    deviceState.dirty = false;
+    if (deviceState.privacy) {
+      const next = {
+        ...deviceState.privacy,
+        config_version: data.config_version ?? deviceState.privacy.config_version,
+        device_synced: !!data.device_synced,
+        device_config_version: data.device_config_version ?? deviceState.privacy.device_config_version,
+      };
+      renderPrivacyStatus(next);
+    }
+    toast(data.device_synced ? "隐私区域已保存并同步到设备" : "隐私区域已保存，设备端尚未同步", true);
+    await loadDeviceStatus();
+  } catch (error) {
+    toast(`保存隐私配置失败：${error.message || error}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function loadDevicePreview(force) {
+  const image = $("privacy-preview");
+  const empty = $("privacy-preview-empty");
+  const stage = $("privacy-stage");
+  if (!image || !empty) return false;
+  const markMissing = () => {
+    deviceState.previewOk = false;
+    image.hidden = true;
+    stage?.classList.remove("has-preview");
+  };
+  if (deviceState.previewOk && !force) return true;
+  try {
+    const response = await fetch(`/api/v2/device/preview?t=${Date.now()}`, { cache: "no-store" });
+    if (!response.ok) {
+      markMissing();
+      empty.hidden = false;
+      empty.textContent = response.status === 404
+        ? "还没有设备处理后的预览图：先点击“测试采集”"
+        : `预览读取失败（HTTP ${response.status}）；图像不可用时不会用其他画面冒充`;
+      return false;
+    }
+    const blob = await response.blob();
+    if (deviceState.previewUrl) URL.revokeObjectURL(deviceState.previewUrl);
+    deviceState.previewUrl = URL.createObjectURL(blob);
+    image.src = deviceState.previewUrl;
+    image.hidden = false;
+    empty.hidden = true;
+    deviceState.previewOk = true;
+    stage?.classList.add("has-preview");
+    return true;
+  } catch (error) {
+    markMissing();
+    empty.hidden = false;
+    empty.textContent = `预览读取失败：${error.message || error}`;
+    return false;
+  }
+}
+
+function renderCaptureSteps(data) {
+  const wrap = $("camera-test-result");
+  const box = $("camera-test-steps");
+  const meta = $("camera-test-meta");
+  if (!wrap || !box || !meta) return;
+  wrap.hidden = false;
+  const steps = data.steps || {};
+  const rows = [
+    ["相机", steps.camera_captured],
+    ["设备", steps.device_processed],
+    ["校验", steps.privacy_verified],
+  ];
+  box.innerHTML = rows
+    .map(([label, ok]) => `<div class="device-step"><span class="device-step-label">${label}</span><span class="badge ${ok ? "" : "warn"}">${ok ? "通过" : "失败"}</span></div>`)
+    .join("");
+  const image = data.image || {};
+  const device = data.device || {};
+  const parts = [];
+  if (image.width && image.height) parts.push(`${image.width}×${image.height}`);
+  if (device.total_ms != null) parts.push(`${formatMs(device.total_ms)}`);
+  meta.textContent = parts.join(" · ");
+  if (data.ok === false || data.error) {
+    const error = document.createElement("p");
+    error.className = "device-test-error";
+    error.textContent = `${data.error || "失败"}`;
+    box.appendChild(error);
+  }
+}
+
+async function runCameraTest() {
+  const button = $("camera-test");
+  const wrap = $("camera-test-result");
+  if (button) button.disabled = true;
+  if (wrap) {
+    wrap.hidden = false;
+    const box = $("camera-test-steps");
+    if (box) box.innerHTML = '<p class="device-test-meta">采集中…</p>';
+    const meta = $("camera-test-meta");
+    if (meta) meta.textContent = "";
+  }
+  setText("camera-status", "采集中…");
+  try {
+    const data = await api("/api/v2/device/test-capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!data || (!data.ok && !data.steps)) {
+      if (wrap) wrap.hidden = true;
+      setText("camera-status", `测试采集失败：${data?.detail || data?.error || "接口不可用"}`);
+      toast(`测试采集失败：${data?.detail || data?.error || "接口不可用"}`);
+      return;
+    }
+    renderCaptureSteps(data);
+    if (data.ok) {
+      await loadDevicePreview(true);
+      setText("camera-status", "已完成");
+      toast("已完成", true);
+    } else {
+      setText("camera-status", `测试采集失败：${data.error || "设备链路未完成"}`);
+    }
+    await loadDeviceStatus();
+  } catch (error) {
+    if (wrap) wrap.hidden = true;
+    setText("camera-status", `测试采集失败：${error.message || error}`);
+    toast(`测试采集失败：${error.message || error}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function saveCameraConfig() {
+  const button = $("camera-save");
+  const select = $("camera-device");
+  const resolution = $("camera-resolution");
+  const deviceName = (select?.value || "").trim();
+  if (!deviceName) {
+    toast("请选择一个 USB 相机设备");
+    return;
+  }
+  const [width, height] = (resolution?.value || "1280x720").split("x").map(Number);
+  if (button) button.disabled = true;
+  try {
+    const data = await api("/api/v2/device/camera", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_name: deviceName, width, height }),
+    });
+    if (!data || !data.ok) {
+      toast(`保存相机配置失败：${data?.detail || data?.error || "未知错误"}`);
+      return;
+    }
+    renderCamera(data.camera);
+    toast("相机配置已保存", true);
+    await loadDeviceStatus();
+  } catch (error) {
+    toast(`保存相机配置失败：${error.message || error}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function toggleUploadConsent() {
+  const checkbox = $("upload-consent");
+  if (!checkbox) return;
+  const next = !!checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const data = await api("/api/v2/vision/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: next }),
+    });
+    if (!data || !data.ok) {
+      checkbox.checked = !next;
+      toast(`切换上传授权失败：${data?.detail || data?.error || "未知错误"}`);
+      return;
+    }
+    if (deviceState.privacy) deviceState.privacy.upload_authorized = next;
+    setText(
+      "upload-consent-status",
+      next ? "已授权：只上传设备端隐私处理后的图像" : "未授权：不会上传任何图像到云端"
+    );
+    toast(next ? "已授权上传设备端处理后的图像" : "已关闭云端上传授权", true);
+    await loadStatus();
+  } catch (error) {
+    checkbox.checked = !next;
+    toast(`切换上传授权失败：${error.message || error}`);
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+
+function stopDevicePolling() {
+  if (deviceState.pollTimer) {
+    window.clearInterval(deviceState.pollTimer);
+    deviceState.pollTimer = 0;
+  }
+}
+
+function startDevicePolling() {
+  if (deviceState.pollTimer || PAGE !== "settings") return;
+  if (document.hidden) return;
+  deviceState.pollTimer = window.setInterval(() => {
+    if (!document.hidden) loadDeviceStatus();
+  }, 5000);
+}
+
+function initDeviceSettings() {
+  bindPrivacyOverlay();
+  const test = $("camera-test");
+  if (test && !test.dataset.bound) {
+    test.dataset.bound = "1";
+    test.addEventListener("click", runCameraTest);
+  }
+  const saveCamera = $("camera-save");
+  if (saveCamera && !saveCamera.dataset.bound) {
+    saveCamera.dataset.bound = "1";
+    saveCamera.addEventListener("click", saveCameraConfig);
+  }
+  const addRegion = $("privacy-add-region");
+  if (addRegion && !addRegion.dataset.bound) {
+    addRegion.dataset.bound = "1";
+    addRegion.addEventListener("click", () => {
+      deviceState.regions.push({ x: 0.05, y: 0.05, w: 0.2, h: 0.2, r: 0, g: 0, b: 0, mode: 0 });
+      deviceState.selected = deviceState.regions.length - 1;
+      deviceState.dirty = true;
+      renderPrivacyRegions();
+    });
+  }
+  const savePrivacy = $("privacy-save");
+  if (savePrivacy && !savePrivacy.dataset.bound) {
+    savePrivacy.dataset.bound = "1";
+    savePrivacy.addEventListener("click", savePrivacyConfig);
+  }
+  const reloadPreview = $("privacy-reload-preview");
+  if (reloadPreview && !reloadPreview.dataset.bound) {
+    reloadPreview.dataset.bound = "1";
+    reloadPreview.addEventListener("click", () => loadDevicePreview(true));
+  }
+  const regions = $("privacy-regions");
+  if (regions && !regions.dataset.bound) {
+    regions.dataset.bound = "1";
+    regions.addEventListener("input", (event) => {
+      const input = event.target.closest("[data-region-field]");
+      if (!input) return;
+      updatePrivacyRegionField(Number(input.dataset.regionRow), input.dataset.regionField, input.value);
+    });
+    regions.addEventListener("click", (event) => {
+      const remove = event.target.closest("[data-remove-region]");
+      if (remove) {
+        const index = Number(remove.dataset.removeRegion);
+        deviceState.regions.splice(index, 1);
+        deviceState.selected = Math.min(deviceState.selected, deviceState.regions.length - 1);
+        deviceState.dirty = true;
+        renderPrivacyRegions();
+        return;
+      }
+      const row = event.target.closest("[data-row-index]");
+      if (row) {
+        deviceState.selected = Number(row.dataset.rowIndex);
+        renderPrivacyRegions();
+      }
+    });
+  }
+  const consent = $("upload-consent");
+  if (consent && !consent.dataset.bound) {
+    consent.dataset.bound = "1";
+    consent.addEventListener("change", toggleUploadConsent);
+  }
+  if (!deviceState.pollBound) {
+    deviceState.pollBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        stopDevicePolling();
+      } else {
+        loadDeviceStatus();
+        startDevicePolling();
+      }
+    });
+    window.addEventListener("pagehide", stopDevicePolling);
+  }
+}
+
+async function loadDeviceSettings() {
+  if (!$("device-card")) return;
+  await Promise.all([loadDeviceStatus(true), loadCameraList()]);
+  if (deviceState.privacy?.preview_available && !deviceState.previewOk) {
+    await loadDevicePreview(false);
+  }
+  startDevicePolling();
+}
+
 // ---------------- 存储与记忆设置 ----------------
+function formatCount(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  if (number >= 10000) return `${(number / 10000).toFixed(2)} 万`;
+  return `${Math.round(number)}`;
+}
+
 function formatBytes(value) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let size = Math.max(0, Number(value) || 0);
@@ -3876,7 +5029,64 @@ async function loadStorageSettings() {
   }
 }
 
+async function loadObserveSettings() {
+  const box = $("observe-settings-status");
+  const badge = $("observe-settings-badge");
+  if (!box) return;
+  try {
+    const data = await api("/api/v2/service/status");
+    const service = data.service || {};
+    const paused = !!service.paused || service.state === "PAUSED";
+    const running = !!service.running;
+    if (badge) {
+      badge.textContent = paused ? "已暂停" : running ? "自动观察中" : service.state || "未运行";
+      badge.className = `source-badge ${paused ? "src-unknown" : running ? "src-esp32" : ""}`;
+    }
+    box.textContent = paused
+      ? "已暂停：不会继续抓拍；点击“恢复观察”后继续"
+      : running
+        ? `自动观察中 · 每 ${Number(service.interval_seconds || 5).toFixed(0)} 秒 · 最近成功 ${service.last_success_at_utc || "—"}`
+        : `未运行${service.degraded_reason ? ` · ${service.degraded_reason}` : ""}`;
+    const pause = $("observe-pause-btn");
+    const resume = $("observe-resume-btn");
+    if (pause) pause.disabled = paused;
+    if (resume) resume.disabled = !paused;
+  } catch (error) {
+    box.textContent = "读取观察状态失败：本地服务不可用";
+  }
+}
+
+async function setObservePaused(paused) {
+  const data = await api(paused ? "/api/v2/service/pause" : "/api/v2/service/resume", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!data || !data.ok) {
+    toast(`操作失败：${data?.detail || data?.error || "未知错误"}`);
+    return;
+  }
+  toast(paused ? "观察已暂停，不会再抓拍" : "观察已恢复", true);
+  await Promise.all([loadObserveSettings(), loadStatus()]);
+}
+
 function initSettings() {
+  initDeviceSettings();
+  const pause = $("observe-pause-btn");
+  if (pause && !pause.dataset.bound) {
+    pause.dataset.bound = "1";
+    pause.addEventListener("click", () => setObservePaused(true));
+  }
+  const resume = $("observe-resume-btn");
+  if (resume && !resume.dataset.bound) {
+    resume.dataset.bound = "1";
+    resume.addEventListener("click", () => setObservePaused(false));
+  }
+  const vlmToggle = $("auto-vlm-toggle");
+  if (vlmToggle && !vlmToggle.dataset.bound) {
+    vlmToggle.dataset.bound = "1";
+    vlmToggle.addEventListener("click", toggleAutoVlm);
+  }
   const form = $("storage-form");
   if (form && !form.dataset.bound) {
     form.dataset.bound = "1";
@@ -3973,9 +5183,10 @@ async function loadPageData() {
       await loadLatestCapture();
     }
     await loadObserveItems();
+    await loadObserveDeviceStatus();
     return;
   }
-  if (PAGE === "search") {
+  if (PAGE === "search") { // dead: unreachable（无 search 页面）
     await loadSearchBase();
     const params = new URLSearchParams(location.search);
     const q = params.get("q");
@@ -3996,18 +5207,22 @@ async function loadPageData() {
       if (searchInput) searchInput.value = initialQuery;
       runItemsSearch(initialQuery);
     }
-    const trackId = Number.parseInt(params.get("track") || "", 10);
-    if (Number.isFinite(trackId) && trackId > 0) {
-      await openItemDetail(trackId, document.body);
+    // 深链接：兼容新 uid= 与旧 track=，值可能是 obj-... 字符串 UID
+    const objectParam = (params.get("uid") || params.get("track") || "").trim();
+    if (objectParam) {
+      await openItemDetail(objectParam, document.body);
+      history.replaceState(null, "", `/items?uid=${encodeURIComponent(objectParam)}`);
     }
     return;
   }
   if (PAGE === "settings") {
     await loadStorageSettings();
+    await loadObserveSettings();
     await loadBackupStatus();
+    await loadDeviceSettings();
     return;
   }
-  if (PAGE === "timeline") {
+  if (PAGE === "timeline") { // dead: unreachable（无 timeline 页面）
     await loadTimeline();
   }
 }
@@ -4040,15 +5255,18 @@ async function initPage() {
 
   setInterval(async () => {
     await loadStatus();
-    if (PAGE === "home") await loadTodaySummary();
-    if (PAGE === "home") await loadLongTermMemory();
+    if (PAGE === "home") {
+      await loadTodaySummary();
+      await loadLongTermMemory();
+      await loadHomeDeviceHint();
+    }
     if (PAGE === "items") await loadObjects();
-    if (!state.autoRunning) return;
     if (PAGE === "observe") {
       await loadLatestCapture();
       await loadObserveItems();
+      await loadObserveDeviceStatus();
     }
-    if (PAGE === "timeline") await loadTimeline();
+    if (PAGE === "timeline") await loadTimeline(); // dead: unreachable（无 timeline 页面）
   }, 6000);
 }
 
