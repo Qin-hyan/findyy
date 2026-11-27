@@ -56,6 +56,10 @@ class ChangeDetectionConfig:
     tile_z_threshold: float = 6.0
     tile_abs_floor: float = 3.0
     tile_history: int = 30          # 每块保留的稳定帧样本数
+    # MAD 下限与 z 上限：暗场景下 MAD 可能≈0，会把 3 个灰度噪声放大成 z=5e6
+    # （Pi 实测），必须给 scale 一个噪声地板并截断 z
+    min_mad: float = 1.0
+    z_cap: float = 50.0
 
     # 静默门（全图无变化）
     ssim_silence: float = 0.97
@@ -279,10 +283,13 @@ class TileStats:
     循环。Pi 实测该优化把 ``analyze()`` 的中位耗时从 ~25ms 降到 ~10ms 量级。
     """
 
-    def __init__(self, rows: int, cols: int, history: int = 30) -> None:
+    def __init__(self, rows: int, cols: int, history: int = 30,
+                 min_mad: float = 1.0, z_cap: float = 50.0) -> None:
         self.rows = rows
         self.cols = cols
         self.history = max(5, int(history))
+        self.min_mad = float(min_mad)
+        self.z_cap = float(z_cap)
         self._stack: deque[np.ndarray] = deque(maxlen=self.history)
         self._hits = np.zeros((rows, cols), dtype=np.float64)
         self._frames = 0
@@ -305,8 +312,9 @@ class TileStats:
         med = np.median(mat, axis=0)
         delta = np.abs(np.asarray(tile_means, dtype=np.float64).ravel() - med)
         mad = np.median(np.abs(mat - med), axis=0)
-        scale = np.maximum(1.4826 * mad, 1e-6)
+        scale = np.maximum(1.4826 * mad, self.min_mad)
         z = np.where(delta >= abs_floor, delta / scale, 0.0)
+        z = np.clip(z, 0.0, self.z_cap)
         return z.reshape(self.rows, self.cols)
 
     def record_activity(self, z: np.ndarray, threshold: float) -> None:
@@ -515,7 +523,7 @@ class ChangeDetector:
     def __init__(self, cfg: ChangeDetectionConfig | None = None) -> None:
         self.cfg = cfg or ChangeDetectionConfig()
         self.ref = ReferenceFrameManager(self.cfg)
-        self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
+        self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
         self.frames = 0
         self.last_assessment: ChangeAssessment | None = None
         self._change_since: float | None = None
@@ -587,7 +595,9 @@ class ChangeDetector:
         changed_ratio = float((diff >= threshold).mean())
         abs_evidence = (
             float(diff.max()) >= self.cfg.absolute_peak_diff
-            and changed_ratio >= self.cfg.min_area_ratio
+            and changed_ratio >= max(self.cfg.min_area_ratio * 4.0, 0.001)
+            and bool(regions)
+            and max(r.area_ratio for r in regions) >= self.cfg.min_area_ratio * 2.0
         )
         g1_candidate = bool(regions) and (
             tile_max_z >= self.cfg.tile_z_threshold
@@ -648,7 +658,7 @@ class ChangeDetector:
             self._change_since = None
             self.ref.update(gray, ts, "camera_moved")
             self.ref.push_background(gray)
-            self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
+            self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
         elif is_illum:
             self._change_since = None
             self.ref.update(gray, ts, "illumination")
@@ -668,7 +678,7 @@ class ChangeDetector:
             elif ts - self._change_since >= self.cfg.auto_rebaseline_s:
                 self.ref.update(gray, ts, "auto_rebaseline")
                 self.ref.push_background(gray)
-                self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
+                self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
                 self._change_since = None
                 assessment.has_change = False
                 assessment.regions = []
