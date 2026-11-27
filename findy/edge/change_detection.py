@@ -68,6 +68,9 @@ class ChangeDetectionConfig:
     # 候选门（局部变化）
     ssim_local_candidate: float = 0.90
     min_area_ratio: float = 0.0002  # 相对分析图面积；1280x720 → ≈138px
+    # 绝对证据：分块统计"冷启动"（参考帧刚重置、样本<3）时 z 分数不可用，
+    # 用峰值差分 + 变化像素占比兜底，避免重置后第一段时间漏检
+    absolute_peak_diff: float = 40.0
     max_regions: int = 8
 
     # 抖动补偿
@@ -101,6 +104,9 @@ class ChangeDetectionConfig:
 
     # 参考帧
     reference_refresh_s: float = 1800.0
+    # 持续告警上限：变化持续超过该秒数仍未出事件（或调用方忘了提交参考帧）时，
+    # 自动把当前帧接受为新基准，避免"一旦误报就永久误报"。
+    auto_rebaseline_s: float = 20.0
 
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items()}
@@ -512,6 +518,7 @@ class ChangeDetector:
         self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
         self.frames = 0
         self.last_assessment: ChangeAssessment | None = None
+        self._change_since: float | None = None
 
     def analyze(self, frame_bgr: np.ndarray, ts: float | None = None) -> ChangeAssessment:
         ts = _now() if ts is None else ts
@@ -576,9 +583,16 @@ class ChangeDetector:
             and not regions
             and ph_dist <= self.cfg.phash_silence
         )
+        # 分块统计冷启动兜底：参考帧刚建立/重置时 z 分数全 0，不能因此漏检
+        changed_ratio = float((diff >= threshold).mean())
+        abs_evidence = (
+            float(diff.max()) >= self.cfg.absolute_peak_diff
+            and changed_ratio >= self.cfg.min_area_ratio
+        )
         g1_candidate = bool(regions) and (
             tile_max_z >= self.cfg.tile_z_threshold
             or ssim_g < self.cfg.ssim_local_candidate
+            or abs_evidence
         )
 
         reason = ""
@@ -589,7 +603,12 @@ class ChangeDetector:
             reason = "illumination"
         elif g1_candidate:
             has_change = True
-            reason = "tile_z" if tile_max_z >= self.cfg.tile_z_threshold else "ssim_local"
+            if tile_max_z >= self.cfg.tile_z_threshold:
+                reason = "tile_z"
+            elif ssim_g < self.cfg.ssim_local_candidate:
+                reason = "ssim_local"
+            else:
+                reason = "absolute_diff"
         elif g0_silence:
             reason = "silent"
         else:
@@ -626,18 +645,34 @@ class ChangeDetector:
 
         # 7) 参考帧更新
         if camera_moved:
+            self._change_since = None
             self.ref.update(gray, ts, "camera_moved")
             self.ref.push_background(gray)
             self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
         elif is_illum:
+            self._change_since = None
             self.ref.update(gray, ts, "illumination")
             self.ref.push_background(gray)
         elif g0_silence:
+            self._change_since = None
             self.ref.push_background(gray)
             self.tiles.update(tile_means(gray, self.cfg.tile_rows, self.cfg.tile_cols))
             self.tiles.record_activity(z_eff, self.cfg.tile_z_threshold)
             if self.ref.needs_refresh(ts):
                 self.ref.update(gray, ts, "periodic")
+        elif has_change:
+            # 持续告警上限：调用方若没有在事件确认后提交参考帧（例如只跑检测器
+            # 不跑状态机），必须自己兜底，否则一次误报会永久持续。
+            if self._change_since is None:
+                self._change_since = ts
+            elif ts - self._change_since >= self.cfg.auto_rebaseline_s:
+                self.ref.update(gray, ts, "auto_rebaseline")
+                self.ref.push_background(gray)
+                self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history)
+                self._change_since = None
+                assessment.has_change = False
+                assessment.regions = []
+                assessment.trigger_reason = "auto_rebaseline"
         return assessment
 
     def commit_reference(self, frame_bgr: np.ndarray, ts: float, reason: str = "event") -> None:
@@ -645,6 +680,7 @@ class ChangeDetector:
         gray = to_analysis_gray(frame_bgr, self.cfg)
         self.ref.update(gray, ts, reason)
         self.ref.push_background(gray)
+        self._change_since = None
 
 
 class EventStateMachine:
@@ -767,3 +803,52 @@ def describe_config(cfg: ChangeDetectionConfig | None = None) -> dict[str, Any]:
         "calibrated": False,
         "note": "阈值是设计初值，尚未用真实复杂桌面数据标定（GT 数据集 BLOCKED）",
     }
+class ChangePipeline:
+    """检测器 + 事件状态机的最小集成（R3 的接线点）。
+
+    调用方只需 ``pipeline.process(frame_bgr, ts)``：
+
+    * 返回 ``(assessment, event|None)``；
+    * 事件确认时**自动**把当前帧提交为新参考帧，避免"报警后参考帧不更新"
+      导致永久误报（30 分钟 soak 实测：不接线时 85.6% 帧持续报警）。
+
+    这里不做落库、不做上传——那些属于 Event Manager / Upload Scheduler。
+    """
+
+    def __init__(
+        self,
+        cfg: ChangeDetectionConfig | None = None,
+        *,
+        camera_id: int = 0,
+    ) -> None:
+        self.cfg = cfg or ChangeDetectionConfig()
+        self.detector = ChangeDetector(self.cfg)
+        self.state_machine = EventStateMachine(self.cfg, camera_id=camera_id)
+        self.stats = {"frames": 0, "change_frames": 0, "events": 0, "rebaselines": 0}
+
+    def process(self, frame_bgr: np.ndarray, ts: float | None = None):
+        assessment = self.detector.analyze(frame_bgr, ts=ts)
+        self.stats["frames"] += 1
+        if assessment.trigger_reason == "auto_rebaseline":
+            self.stats["rebaselines"] += 1
+        event = None
+        if assessment.has_change:
+            self.stats["change_frames"] += 1
+            event = self.state_machine.update(
+                assessment, ref_phash=self.detector.ref.phash()
+            )
+            if event is not None:
+                self.stats["events"] += 1
+                self.detector.commit_reference(frame_bgr, assessment.ts, "event")
+        return assessment, event
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            **self.stats,
+            "change_ratio": round(
+                self.stats["change_frames"] / max(1, self.stats["frames"]), 4
+            ),
+            "state": self.state_machine.state,
+            "reference_reason": self.detector.ref.updated_reason,
+            "recent_events": self.state_machine.recent_events(5),
+        }

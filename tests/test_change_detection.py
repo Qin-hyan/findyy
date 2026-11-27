@@ -213,3 +213,49 @@ def test_regions_cluster_merge_close_boxes():
     c = ChangeRegion(0.115, 0.105, 0.05, 0.05, 0.002, z=8)
     merged2 = sm._cluster([a, c])
     assert len(merged2) == 1  # 重叠，合并
+# ---------------------------------------------------------------------------
+# 集成：ChangePipeline（检测 + 状态机 + 参考帧提交）
+# ---------------------------------------------------------------------------
+from findy.edge.change_detection import ChangePipeline  # noqa: E402
+
+
+def test_pipeline_emits_event_and_rebaselines():
+    cfg = cfg_for_test(persist_hits=2, persist_span_s=0.0, auto_rebaseline_s=60.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    frame_list = [base] * 4 + [with_rect(base, 40, 60, 14, 14)] * 3
+    events = []
+    for i, f in enumerate(frame_list):
+        a, ev = pipe.process(f, ts=float(i))
+        if ev:
+            events.append(ev)
+    assert len(events) == 1, f"应只出 1 个事件，实际 {len(events)}"
+    assert pipe.stats["events"] == 1
+    # 事件后参考帧应被更新为 after 帧
+    assert pipe.detector.ref.updated_reason == "event"
+
+
+def test_pipeline_auto_rebaseline_stops_permanent_alarm():
+    """30 分钟 soak 实测问题：不提交参考帧会永久报警。兜底必须生效。"""
+    cfg = cfg_for_test(persist_hits=99, persist_span_s=0.0, auto_rebaseline_s=5.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    pipe.process(base, ts=0.0)
+    changed = with_rect(base, 40, 60, 14, 14)
+    reasons = []
+    for i in range(1, 40):
+        a, _ = pipe.process(changed, ts=float(i))
+        reasons.append(a.trigger_reason)
+    assert "auto_rebaseline" in reasons, "持续告警必须被兜底重置"
+    assert pipe.stats["rebaselines"] >= 1
+    # 重置后应回到静默
+    assert reasons[-1] in {"silent", "below_threshold", "auto_rebaseline"}, reasons[-3:]
+
+
+def test_pipeline_snapshot_fields():
+    pipe = ChangePipeline(cfg_for_test())
+    pipe.process(make_frame(), ts=0.0)
+    snap = pipe.snapshot()
+    for key in ("frames", "change_frames", "events", "rebaselines", "change_ratio", "state"):
+        assert key in snap
+    assert 0.0 <= snap["change_ratio"] <= 1.0
