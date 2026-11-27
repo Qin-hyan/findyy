@@ -137,11 +137,23 @@
 - 传输加密、身份认证、权限隔离、数据删除机制必须纳入设计。
 - 区分本地数据 / 云端数据 / 用户主动分享数据；不得把用户私人日志自动公开。
 - 演示用模拟接口不得描述成已完成的云端服务；仓库不提交用户图像、私人图片、本地数据集原始文件、Wi-Fi 凭据。
-- 未经用户明确允许：不 push、不合并 main、不恢复树莓派研发、不采购硬件。
+- 未经用户明确允许：不 push、不合并 main、不采购硬件。（2026-11-27 起「不恢复树莓派研发」限制已由用户授权解除，见 §6。）
 
-## 6. 树莓派冻结
+## 6. 硬件路线：Raspberry Pi 5 升级为主线（2026-11-27 更新）
 
-用户已有 Raspberry Pi 5 + AI Kit + NoIR Camera V2，但本阶段**暂停**：不配置系统、不测相机、不适配 AI Kit、不开发推理、不作为演示必要条件、不安排持续研发。保留设备与资料。只有 ESP32 主线达到阶段验收且有明确技术理由时才重新评估。
+**当前生效决策**
+
+- 正式硬件主线 = **Raspberry Pi 5 8GB + Raspberry Pi AI Kit（Hailo-8L 13TOPS）+ 摄像头（CSI NoIR Camera V2 IMX219 / 1080P USB）**；
+- Pi 承担采集、本地变化检测、事件管理、本地缓存、本地数据库与 Edge API，必须能独立持续运行；
+- ESP32-S3-EYE 降级为**历史 M1 验证设备**：保留代码、固件与历史测试记录，不再作为正式架构的必要依赖，也不删除；
+- 迁移基线见 `docs/architecture/findy_r0_baseline_and_migration_readiness.md`；目标架构与 API 契约见 `docs/architecture/pi5_desktop_target_architecture.md`、`docs/architecture/pi5_desktop_api_contract.md`；分阶段计划见 `docs/architecture/findy_r1_r7_stage_plan.md`；
+- 不恢复 DINOv2 / OWLv2 旧依赖。
+
+**历史约束原文（已于 2026-11-27 由用户授权解除，保留以备追溯）**
+
+> 用户已有 Raspberry Pi 5 + AI Kit + NoIR Camera V2，但本阶段**暂停**：不配置系统、不测相机、不适配 AI Kit、不开发推理、不作为演示必要条件、不安排持续研发。保留设备与资料。只有 ESP32 主线达到阶段验收且有明确技术理由时才重新评估。
+
+解除理由：产品方向调整为"Pi5 独立边缘主机 + Windows 桌面客户端"，ESP32-S3 不再承担正式主线；用户于 2026-11-27 明确授权解除冻结并更新硬件路线。解除前该约束自 2026-10 起生效，相关历史研发记录保持不变。
 
 ## 7. 长期执行与 API 高峰机制
 

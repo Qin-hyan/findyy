@@ -143,6 +143,13 @@ git log --oneline -12
 3. 从 §7 第 1 步继续；遵循 PASS/FAIL/NOT VERIFIED/DEMO_SIMULATED 语义，禁止虚假 PASS。
 4. 未经用户明确允许：不 push、不合并 main、不恢复树莓派研发。
 
+> **2026-11-27 R0 更新（保留上文原文以备追溯）**
+> 以上第 2、4 条中的分支与硬件路线已被用户授权更新：
+> - 开发分支改为 `feature/pi5-edge-architecture`（迁移基线分支，HEAD `bf14c362`）；
+> - 「不恢复树莓派研发」限制已解除，正式硬件主线改为 Raspberry Pi 5（见 `AGENTS.md` 硬件路线与 `docs/long_term_roadmap.md` §6）；
+> - 仍未授权：push、合并 main、强制推送、删除旧分支。
+> 新基线报告：`docs/architecture/findy_r0_baseline_and_migration_readiness.md`。
+
 ## 9. 隐私与分支红线（当前仍有效）
 
 - 不提交 `data/`、`models/`、用户图像、数据集原始文件、Wi-Fi 凭据、`.tmp*`。
