@@ -84,28 +84,45 @@ def cmd_serve(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """构造 CLI 解析器。
+
+    ``--config`` 同时注册在主命令与子命令上（子命令用 SUPPRESS 以免覆盖全局值），
+    这样 ``-m findy.edge once --config X`` 与 ``-m findy.edge --config X once``
+    两种写法都成立——运维脚本里两种都很常见。
+    """
     parser = argparse.ArgumentParser(prog="python -m findy.edge", description="Findy Edge Core (Pi 5)")
     parser.add_argument("--config", default=None, help="配置文件路径（默认 config/findy.yaml）")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("probe", help="探测相机（不写库）")
+    def _with_config(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        p.add_argument(
+            "--config",
+            default=argparse.SUPPRESS,
+            help="同全局 --config（可放在子命令之后）",
+        )
+        return p
+
+    p = _with_config(sub.add_parser("probe", help="探测相机（不写库）"))
     p.add_argument("--kind", default="mock", help="picamera2 | v4l2 | mock")
     p.set_defaults(func=cmd_probe)
 
-    p = sub.add_parser("status", help="打印采集服务配置状态（不启动）")
+    p = _with_config(sub.add_parser("status", help="打印采集服务配置状态（不启动）"))
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("once", help="采集一帧并交给 v8 链路")
+    p = _with_config(sub.add_parser("once", help="采集一帧并交给 v8 链路"))
     p.set_defaults(func=cmd_once)
 
-    p = sub.add_parser("serve", help="常驻采集（systemd 托管）")
+    p = _with_config(sub.add_parser("serve", help="常驻采集（systemd 托管）"))
     p.add_argument("--interval", type=float, default=0.0, help="覆盖采集间隔（秒）")
     p.add_argument("--status-interval", type=float, default=30.0)
     p.add_argument("--verbose", action="store_true")
     p.set_defaults(func=cmd_serve)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 
