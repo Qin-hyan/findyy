@@ -128,3 +128,12 @@ def test_picamera2_missing_dependency_is_reported_clearly():
             source.open()
     else:  # 在装有 Picamera2 的机器上跳过“缺依赖”用例
         pytest.skip("picamera2 已安装，跳过缺依赖用例")
+def test_v4l2_warmup_discards_frames():
+    """预热：打开后丢弃前 N 帧，避免首帧曝光未收敛被当参考帧。"""
+    cap = _RecordingCap()
+    source = V4L2Source(capture=cap, warmup_frames=3)
+    source.probe()
+    assert source.status()["warmup_frames"] == 3
+    source.capture()
+    assert source.status()["discarded"] == 3
+    source.close()

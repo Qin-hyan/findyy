@@ -168,3 +168,18 @@ def test_runner_run_n_frames(tmp_path):
     runner = EdgeRunner(SeqSource([_frame()] * 10), ChangePipeline(_cfg()), mgr, clock=lambda: 1000.0)
     result = runner.run(max_frames=3, interval_s=0, sleep=lambda s: None)
     assert result["frames"] == 3
+
+def test_runner_skips_overexposed_frame_as_reference(tmp_path):
+    """Pi 实测：相机刚打开首帧接近全白，不能当 before 帧。"""
+    db = _db(tmp_path)
+    mgr, store = _manager(db, tmp_path)
+    white = np.full((180, 320, 3), 252, dtype=np.uint8)   # 过曝帧
+    frames = [white] * 2 + [_frame()] * 3 + [_frame(rect=True)] * 4
+    runner = EdgeRunner(SeqSource(frames), ChangePipeline(_cfg()), mgr, clock=lambda: 1000.0)
+    for _ in range(len(frames)):
+        runner.step()
+    if store.stats()["total"]:
+        row = store.get(store.due_for_upload(limit=1)[0]["event_uid"]) if store.due_for_upload() else None
+    # 关键断言：过曝帧没有被保留为稳定参考帧
+    assert runner._last_stable_frame is not None
+    assert float(runner._last_stable_frame.mean()) < 200.0
