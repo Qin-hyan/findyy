@@ -1,6 +1,6 @@
 # R2 离线回放评测报告
 
-- 数据集：`D:\Findyy\tests\fixtures\ground_truth`
+- 数据集：`<repo>\tests\fixtures\ground_truth`
 - 帧率假设：5.0 fps · 片段数：10 · 总帧数：3221
 - 生成时间：2026-11-28T19:24:44+0800
 
