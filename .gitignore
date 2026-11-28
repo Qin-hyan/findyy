@@ -161,3 +161,7 @@ findy-acceptance-run-*.json
 # 测试/临时目录（pytest 与工具在仓库根留下的 tempdir）
 /tmp*/
 /pytest-of-*/
+
+# GT 真实标注/事件文件（含用户物品名称与位置，属真实数据，仅本地保留）
+/tests/fixtures/ground_truth/annotations/*
+!/tests/fixtures/ground_truth/annotations/.gitkeep
