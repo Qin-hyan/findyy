@@ -132,6 +132,38 @@ def append_event(root: Path, *, session: str, shot_id: str, event: dict) -> dict
     return {"ok": True, "file": f"annotations/{path.name}"}
 
 
+def save_rois(root: Path, *, session: str, rois: list) -> dict:
+    """保存"交互设备排除区"（归一化矩形），供检测引擎/eval 工具读取。"""
+    session = _token(session, "session")
+    clean = []
+    for item in rois or []:
+        try:
+            x, y, w, h = (float(v) for v in item[:4])
+        except Exception:
+            continue
+        if not (0 <= x <= 1 and 0 <= y <= 1 and 0 < w <= 1 and 0 < h <= 1):
+            continue
+        clean.append([round(x, 4), round(y, 4), round(w, 4), round(h, 4)])
+    folder = _safe_dir(root, "annotations")
+    path = folder / f"{session}.rois.json"
+    payload = {"session_id": session, "rois": clean, "updated_at": _utc_stamp(),
+               "note": "归一化 [x,y,w,h]；这些区域不参与变化检测（鼠标/键盘等交互设备）"}
+    with _lock:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"ok": True, "file": f"annotations/{path.name}", "count": len(clean)}
+
+
+def load_rois(root: Path, session: str) -> list:
+    path = root / "annotations" / f"{session}.rois.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("rois") or []
+    except Exception:
+        return []
+
+
 def collect_state(root: Path, session: str) -> dict:
     session = _token(session, "session") if session else ""
     state: dict = {"session": session, "images": {}, "videos": {}}
@@ -204,6 +236,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(WORKBENCH_DIR / "ground_truth_workbench.html", "text/html; charset=utf-8")
         if path == "/api/health":
             return self._json({"ok": True, "root": str(self.root), "time": _utc_stamp()})
+        if path == "/api/rois":
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            session = ""
+            for part in query.split("&"):
+                if part.startswith("session="):
+                    session = part.split("=", 1)[1]
+            try:
+                return self._json({"ok": True, "rois": load_rois(self.root, session)})
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
         if path == "/api/state":
             query = self.path.split("?", 1)[1] if "?" in self.path else ""
             session = ""
@@ -241,6 +283,10 @@ class Handler(BaseHTTPRequestHandler):
                     data_url=body.get("data_url", ""),
                     note=body.get("note"),
                 )
+                return self._json(result)
+            if path == "/api/rois":
+                result = save_rois(self.root, session=body.get("session", ""),
+                                   rois=body.get("rois") or [])
                 return self._json(result)
             if path == "/api/event":
                 result = append_event(

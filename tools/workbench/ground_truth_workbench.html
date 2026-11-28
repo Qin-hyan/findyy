@@ -73,6 +73,11 @@
   #countdown .num{font:700 120px/1 ui-monospace,Consolas,monospace;color:var(--accent)}
   #countdown .tip{color:var(--muted);margin-top:10px;font-size:14px}
   .mic-on{color:var(--ok)!important;border-color:#2f7f6d!important}
+  .video-wrap{position:relative;display:inline-block;width:100%}
+  #roiCanvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;display:none;border-radius:10px}
+  #roiCanvas.on{display:block}
+  .roi-item{display:flex;gap:8px;align-items:center;font:12px ui-monospace,Consolas,monospace;
+            background:#11141a;border:1px solid var(--line);border-radius:7px;padding:4px 8px;margin:3px 0}
   .flash.show{opacity:1}
   @media(max-width:900px){.preview-wrap{grid-template-columns:1fr}}
 </style>
@@ -128,8 +133,17 @@
     </div>
     <div class="preview-wrap">
       <div>
-        <video id="video" autoplay playsinline muted></video>
+        <div class="video-wrap">
+          <video id="video" autoplay playsinline muted></video>
+          <canvas id="roiCanvas"></canvas>
+        </div>
         <div class="muted" id="camInfo" style="font-size:12px;margin-top:6px">未开启</div>
+        <div class="row" style="margin-top:8px">
+          <button id="btnRoiMode">▭ 画框排除区（鼠标/键盘）</button>
+          <button id="btnRoiClear">清除全部排除区</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">排除区不参与变化检测，避免鼠标/键盘移动被当成物品变化。</div>
+        <div id="roiList"></div>
       </div>
       <div>
         <div class="field"><label>摆位检查（对照着看画面）</label></div>
@@ -738,6 +752,7 @@ function buildAnnotation() {
     photos: PHOTO_SHOTS.map(s => ({ shot_id: s.id, name: s.name, count: (state.shots[s.id]?.count || 0) })),
     videos: VIDEO_SHOTS.map(s => ({ shot_id: s.id, name: s.name, frames: (state.shots[s.id]?.count || 0) })),
     events: state.events,
+    exclude_regions: state.rois,
     note: '照片/帧序列由工作台采集，事件时间相对每段录制起点'
   };
 }
@@ -854,6 +869,113 @@ function renderObjects() {
      <div class="muted" style="font-size:11px">${o.appearance || ''} ${o.from ? '· 初始:' + o.from : ''} ${o.to ? '· 最终:' + o.to : ''}</div></div></div>`).join('');
 }
 
+/* ---------------- 交互设备排除区（画框） ---------------- */
+let roiMode = false, roiDrag = null;
+state.rois = state.rois || [];
+
+function roiContentBox() {
+  const v = $('video');
+  const rect = v.getBoundingClientRect();
+  const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const scale = Math.min(rect.width / vw, rect.height / vh);
+  const cw = vw * scale, ch = vh * scale;
+  return { rect, ox: (rect.width - cw) / 2, oy: (rect.height - ch) / 2, cw, ch };
+}
+
+function redrawRois() {
+  const cv = $('roiCanvas');
+  if (!cv) return;
+  const box = roiContentBox();
+  cv.width = Math.max(1, Math.round(box.rect.width));
+  cv.height = Math.max(1, Math.round(box.rect.height));
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.lineWidth = 2;
+  state.rois.forEach((r, i) => {
+    ctx.strokeStyle = 'rgba(255,107,107,.95)';
+    ctx.fillStyle = 'rgba(255,107,107,.14)';
+    const x = box.ox + r[0] * box.cw, y = box.oy + r[1] * box.ch;
+    const w = r[2] * box.cw, h = r[3] * box.ch;
+    ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.95)';
+    ctx.font = '12px ui-monospace,monospace';
+    ctx.fillText('#' + (i + 1), x + 4, y + 14);
+  });
+  if (roiDrag) {
+    ctx.strokeStyle = 'rgba(94,224,192,.95)';
+    ctx.strokeRect(roiDrag.x0, roiDrag.y0, roiDrag.x1 - roiDrag.x0, roiDrag.y1 - roiDrag.y0);
+  }
+  renderRoiList();
+}
+
+function renderRoiList() {
+  const box = $('roiList');
+  if (!state.rois.length) { box.innerHTML = '<span class="muted" style="font-size:12px">还没有排除区</span>'; return; }
+  box.innerHTML = state.rois.map((r, i) =>
+    `<div class="roi-item">#${i + 1}  x=${r[0].toFixed(3)} y=${r[1].toFixed(3)} w=${r[2].toFixed(3)} h=${r[3].toFixed(3)}
+     <button data-roi-del="${i}" style="padding:2px 8px;font-size:11px">删除</button></div>`).join('');
+  box.querySelectorAll('button[data-roi-del]').forEach(b => {
+    b.addEventListener('click', () => { state.rois.splice(Number(b.dataset.roiDel), 1); saveRois(); });
+  });
+}
+
+function saveRois() {
+  saveLS(); redrawRois();
+  if (state.serverOk && state.session.id) {
+    api('/api/rois', { session: state.session.id, rois: state.rois }).catch(() => {});
+  }
+}
+
+function pointToNorm(e) {
+  const cv = $('roiCanvas');
+  const box = roiContentBox();
+  const rect = cv.getBoundingClientRect();
+  // canvas 内部像素与 CSS 像素可能不同，先换算到 CSS 再扣掉 letterbox
+  const sx = cv.width / Math.max(1, rect.width);
+  const sy = cv.height / Math.max(1, rect.height);
+  const px = (e.clientX - rect.left) * sx;
+  const py = (e.clientY - rect.top) * sy;
+  const x = (px - box.ox) / box.cw;
+  const y = (py - box.oy) / box.ch;
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+}
+
+function bindRoi() {
+  const cv = $('roiCanvas');
+  $('btnRoiMode').addEventListener('click', () => {
+    roiMode = !roiMode;
+    cv.classList.toggle('on', roiMode);
+    $('btnRoiMode').textContent = roiMode ? '▭ 画框中…（拖动鼠标框选，再点一次退出）' : '▭ 画框排除区（鼠标/键盘）';
+    if (!roiMode) { roiDrag = null; redrawRois(); }
+  });
+  $('btnRoiClear').addEventListener('click', () => {
+    if (!state.rois.length) return;
+    if (!confirm('清除全部排除区？')) return;
+    state.rois = []; saveRois();
+  });
+  cv.addEventListener('mousedown', (e) => {
+    if (!roiMode) return;
+    const p = pointToNorm(e); roiDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    e.preventDefault();
+  });
+  cv.addEventListener('mousemove', (e) => {
+    if (!roiDrag) return;
+    const p = pointToNorm(e); roiDrag.x1 = p.x; roiDrag.y1 = p.y; redrawRois();
+  });
+  window.addEventListener('mouseup', () => {
+    if (!roiDrag) return;
+    const x = Math.min(roiDrag.x0, roiDrag.x1), y = Math.min(roiDrag.y0, roiDrag.y1);
+    const w = Math.abs(roiDrag.x1 - roiDrag.x0), h = Math.abs(roiDrag.y1 - roiDrag.y0);
+    roiDrag = null;
+    if (w < 0.01 || h < 0.01) { redrawRois(); return; }
+    state.rois.push([+x.toFixed(4), +y.toFixed(4), +w.toFixed(4), +h.toFixed(4)]);
+    saveRois();
+    flash('已添加排除区 #' + state.rois.length);
+  });
+  $('video').addEventListener('loadedmetadata', () => redrawRois());
+  window.addEventListener('resize', () => redrawRois());
+}
+
 /* ---------------- 语音控制（可选，注意隐私） ---------------- */
 let voiceRec = null, voiceOn = false;
 
@@ -905,12 +1027,13 @@ function handleVoice(text) {
 }
 
 (async function init() {
-  loadLS(); bind(); recShotOptions(); renderShots(); renderObjects(); renderEvents(); renderChecks();
+  loadLS(); bind(); bindRoi(); recShotOptions(); renderShots(); renderObjects(); renderEvents(); renderChecks();
   await detectEnv();
   if (state.serverOk) {
     try { await listCameras(); } catch (e) {}
   }
   if (window.isSecureContext) $('btnPreview').disabled = false;
+  renderRoiList();
 })();
 </script>
 </body>
