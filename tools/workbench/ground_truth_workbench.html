@@ -201,6 +201,10 @@
       <button id="btnMark" disabled>📍 记录事件（当前秒数）</button>
     </div>
     <div class="okbox" id="recStatus">未在录制</div>
+    <div class="row" id="recBar" style="margin:10px 0 4px">
+      <button class="danger" id="btnStopRec" disabled>■ 停止录制</button>
+      <span class="muted" id="recInfo">空闲（按 Esc 也可停止）</span>
+    </div>
   </div>
   <div class="card"><div class="grid" id="videoShots"></div></div>
   <div class="card">
@@ -460,7 +464,10 @@ async function capture(shot, kind) {
   s.count++; s.lastRel = rel;
   s.thumbs = (s.thumbs || []).concat([rel]).slice(-4);
   state.shots[shot.id] = s;
-  saveLS(); renderShots(); updateProgress();
+  saveLS();
+  // 录制中不要整块重渲染（会打断/丢控件），只更新本场景计数
+  if (kind === 'frame') { updateShotCount(shot.id); } else { renderShots(); }
+  updateProgress();
   flash('已采集 ' + shot.name + '（第 ' + s.count + ' 张）');
   return true;
 }
@@ -476,6 +483,21 @@ function thumbUrl(rel) {
   if (!rel) return null;
   if (rel.startsWith('downloaded:')) return null;
   return '/files/' + rel.replace(/^\/+/, '');
+}
+
+function updateShotCount(shotId) {
+  const st = state.shots[shotId] || { count: 0 };
+  const grid = $('videoShots');
+  if (!grid) return;
+  const btns = grid.querySelectorAll('button[data-rec]');
+  btns.forEach(b => {
+    if (b.dataset.rec !== shotId) return;
+    const cnt = b.parentElement.querySelector('.cnt');
+    if (cnt) cnt.textContent = st.count + ' 帧';
+    const card = b.closest('.shot');
+    if (card && st.count) card.classList.add('done');
+  });
+  $('shotTotal').textContent = Object.values(state.shots).reduce((a, s) => a + (s.count || 0), 0);
 }
 
 function renderShots() {
@@ -522,48 +544,45 @@ function renderShots() {
 }
 
 /* ---------------- 录制（帧序列） ---------------- */
+const MAX_REC_FRAMES = 6000;   // 上限保护：5fps 约 20 分钟，防止忘记停止
+
 function startRecording(shotId) {
   if (!stream) { flash('请先开启预览'); return; }
-  if (recTimer) { flash('已在录制 ' + recShot + '，请先停止'); return; }
+  if (recTimer) { flash('已在录制 ' + recShot + '，请先按“■ 停止录制”'); return; }
   if (!state.session.id) { flash('请先保存 session'); return; }
   recShot = shotId; recStart = Date.now(); recCount = 0;
   const fps = Number($('recFps').value || 5);
   $('btnMark').disabled = false;
-  $('recStatus').textContent = '正在录制 ' + shotId + '（' + fps + ' 帧/秒）—— 点下方按钮或“停止录制”结束';
+  $('btnStopRec').disabled = false;              // 停止按钮常驻，这里只负责启用
+  $('recStatus').textContent = '正在录制 ' + shotId + '（' + fps + ' 帧/秒）';
   $('recStatus').className = 'warnbox';
   recTimer = setInterval(async () => {
-    const shot = { id: shotId, name: shotId };
-    await capture(shot, 'frame');
+    if (recCount >= MAX_REC_FRAMES) { stopRecording('已达单段上限 ' + MAX_REC_FRAMES + ' 帧，自动停止'); return; }
+    await capture({ id: shotId, name: shotId }, 'frame');
     recCount++;
     const sec = ((Date.now() - recStart) / 1000).toFixed(1);
     $('recStatus').textContent = '正在录制 ' + shotId + ' · 已 ' + recCount + ' 帧 · ' + sec + 's';
+    $('recInfo').textContent = '录制中 · ' + sec + 's · ' + recCount + ' 帧（点击左侧按钮停止）';
   }, Math.round(1000 / fps));
-  renderRecButton();
 }
 
-function stopRecording() {
+function stopRecording(reason) {
   if (!recTimer) return;
   clearInterval(recTimer); recTimer = null;
   const sec = ((Date.now() - recStart) / 1000).toFixed(1);
-  $('recStatus').textContent = '已停止：' + recShot + '，共 ' + recCount + ' 帧 / ' + sec + 's';
+  const shot = recShot;
+  $('recStatus').textContent = '已停止：' + shot + '，共 ' + recCount + ' 帧 / ' + sec + 's' + (reason ? '（' + reason + '）' : '');
   $('recStatus').className = 'okbox';
+  $('btnStopRec').disabled = true;
   $('btnMark').disabled = true;
-  recShot = null; renderRecButton();
+  $('recInfo').textContent = '空闲（按 Esc 也可停止）';
+  recShot = null;
+  saveLS();
+  flash('已停止录制 ' + shot, 2500);
 }
 
-function renderRecButton() {
-  const box = $('videoShots');
-  let btn = $('btnStopRec');
-  if (recTimer && !btn) {
-    btn = document.createElement('button');
-    btn.id = 'btnStopRec'; btn.className = 'danger';
-    btn.textContent = '■ 停止录制';
-    btn.addEventListener('click', stopRecording);
-    box.parentElement.querySelector('.row')?.appendChild(btn) || box.prepend(btn);
-  } else if (!recTimer && btn) {
-    btn.remove();
-  }
-}
+/* 停止按钮常驻在 #recBar，不再动态创建（旧实现每次重渲染都会把它删掉，
+   导致无法停止录制）。*/
 
 /* ---------------- 事件打点 ---------------- */
 function markEvent() {
@@ -707,6 +726,13 @@ function bind() {
   });
 
   $('btnMark').addEventListener('click', markEvent);
+  // 停止录制：按钮常驻 + Esc 快捷键（旧版按钮会被重渲染删掉，导致停不下来）
+  $('btnStopRec').addEventListener('click', () => stopRecording());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && recTimer) { e.preventDefault(); stopRecording('Esc'); }
+  });
+  // 兜底：页面关闭/刷新时主动停止，避免"看不见的录制"
+  window.addEventListener('beforeunload', () => { if (recTimer) stopRecording('页面关闭'); });
   $('btnExport').addEventListener('click', () => {
     const a = buildAnnotation();
     download(a.session_id + '.json', JSON.stringify(a, null, 2), 'application/json');
