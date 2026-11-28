@@ -79,6 +79,9 @@ class ChangeDetectionConfig:
 
     # 抖动补偿
     camera_shift_max_px: float = 8.0   # 超过该位移判为相机移动
+    # 相位相关峰下限：低于该值说明画面缺乏可对齐特征（平坦/低光），
+    # 此时位移估计不可信，必须忽略（否则每帧被误判为 camera_moved、检测器失明）
+    min_phase_response: float = 0.05
 
     # 光照判别
     illumination_explained_ratio: float = 0.80
@@ -249,15 +252,20 @@ def _ssim_global(a: np.ndarray, b: np.ndarray) -> float:
     return max(0.0, 1.0 - diff * 2.0)
 
 
-def _phase_shift(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
-    """相位相关估计全局平移（像素）。"""
+def _phase_shift(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float, float]:
+    """相位相关估计全局平移，返回 ``(dx, dy, response)``。
+
+    ``response`` 是相关峰的值（0–1）。平坦/低纹理画面上相位相关没有可靠峰值，
+    必须用 response 判断结果是否可信——否则会把噪声当成"相机移动了几十像素"，
+    导致每帧被判 camera_moved、检测器彻底失明（合成平坦图实测）。
+    """
     try:
-        (dx, dy), _ = cv2.phaseCorrelate(prev.astype(np.float32), cur.astype(np.float32))
+        (dx, dy), response = cv2.phaseCorrelate(prev.astype(np.float32), cur.astype(np.float32))
     except Exception:  # pragma: no cover
-        return 0.0, 0.0
-    if not (math.isfinite(dx) and math.isfinite(dy)):
-        return 0.0, 0.0
-    return float(dx), float(dy)
+        return 0.0, 0.0, 0.0
+    if not (math.isfinite(dx) and math.isfinite(dy) and math.isfinite(float(response))):
+        return 0.0, 0.0, 0.0
+    return float(dx), float(dy), float(response)
 
 
 def _gradient_orientation(gray: np.ndarray) -> np.ndarray:
@@ -548,15 +556,19 @@ class ChangeDetector:
                 ssim_global=_ssim_global(ref, gray), ts=ts,
             )
 
-        # 1) 抖动补偿
-        dx, dy = _phase_shift(ref, gray)
-        shift = math.hypot(dx, dy)
-        camera_moved = shift > self.cfg.camera_shift_max_px
+        # 1) 抖动补偿：只有相位相关峰足够强时才相信位移估计
+        dx, dy, phase_response = _phase_shift(ref, gray)
+        camera_moved = False
         cur = gray
-        if 0.5 < shift <= self.cfg.camera_shift_max_px:
-            m = np.float32([[1, 0, -dx], [0, 1, -dy]])
-            cur = cv2.warpAffine(gray, m, (gray.shape[1], gray.shape[0]),
-                                 flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if phase_response >= self.cfg.min_phase_response:
+            shift = math.hypot(dx, dy)
+            camera_moved = shift > self.cfg.camera_shift_max_px
+            if 0.5 < shift <= self.cfg.camera_shift_max_px:
+                m = np.float32([[1, 0, -dx], [0, 1, -dy]])
+                cur = cv2.warpAffine(gray, m, (gray.shape[1], gray.shape[0]),
+                                     flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            dx = dy = 0.0
 
         # 2) 全局相似度
         ssim_g = _ssim_global(ref, cur)
