@@ -1,0 +1,386 @@
+/* 物品移动记录：按 Object ID 聚合，不按摄像头帧排列。 */
+.movement-board {
+  display: grid;
+  gap: 18px;
+}
+
+.movement-card {
+  background: var(--surface, #fbfaf7);
+  border: 1px solid var(--line, #e4ded2);
+  border-radius: 20px;
+  padding: 18px 20px 16px;
+  box-shadow: 0 10px 28px rgba(31, 27, 20, 0.04);
+}
+
+.movement-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.movement-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.movement-avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  object-fit: cover;
+  background: #eee9df;
+  flex: 0 0 auto;
+}
+
+.movement-avatar.is-empty {
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  color: #8d8578;
+}
+
+.movement-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+  color: var(--ink, #1d1b17);
+}
+
+.movement-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted, #7b7468);
+}
+
+.movement-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.movement-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #e4ded2);
+  background: #f4f0e8;
+  font-size: 11.5px;
+  color: #665f53;
+  white-space: nowrap;
+}
+
+.movement-badge.is-inactive {
+  background: #f8e9e2;
+  border-color: #e8c7b8;
+  color: #9c4b2f;
+}
+
+.movement-badge.is-moving {
+  background: #eef2df;
+  border-color: #d5dfb8;
+  color: #5d6d2f;
+}
+
+.movement-badge.is-moved {
+  background: #e9eef6;
+  border-color: #c9d5e8;
+  color: #3d5679;
+}
+
+.movement-inactive-note {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #fbf1ec;
+  color: #8f4a31;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.movement-summary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.movement-evidence {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #efeae1;
+  aspect-ratio: 4 / 3;
+}
+
+.movement-evidence img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.movement-evidence-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #8d8578;
+  font-size: 12px;
+}
+
+.movement-box {
+  position: absolute;
+  border: 2px solid #c87442;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7) inset;
+  pointer-events: none;
+}
+
+.movement-meta {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.movement-meta-row {
+  display: grid;
+  gap: 2px;
+}
+
+.movement-meta-label {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9a9284;
+}
+
+.movement-meta-value {
+  font-size: 13.5px;
+  color: #3d382f;
+  line-height: 1.45;
+}
+
+.movement-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.movement-stat {
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: #f4f0e8;
+  font-size: 12px;
+  color: #5f584c;
+}
+
+.movement-stat strong {
+  color: #29251e;
+}
+
+.movement-timeline-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 16px 0 8px;
+  font-size: 12.5px;
+  color: #8d8578;
+}
+
+.movement-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.movement-item {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border: 1px solid #ece6da;
+  border-radius: 12px;
+  background: #fdfcf9;
+}
+
+.movement-item-time {
+  font-size: 11.5px;
+  color: #8a8275;
+  line-height: 1.35;
+}
+
+.movement-item-route {
+  font-size: 13px;
+  color: #37322a;
+  line-height: 1.4;
+}
+
+.movement-item-route .arrow {
+  color: #b0a797;
+  padding: 0 4px;
+}
+
+.movement-item-confidence {
+  font-size: 11px;
+  color: #7c8b54;
+  white-space: nowrap;
+}
+
+.movement-empty {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: #8d8578;
+}
+
+.movement-expand {
+  margin-top: 10px;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: #7b6a43;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.movement-card.is-expanded .movement-expand {
+  color: #9a9284;
+}
+
+@media (max-width: 720px) {
+  .movement-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .movement-card {
+    padding: 15px;
+  }
+  .movement-card-head {
+    flex-direction: column;
+  }
+  .movement-badges {
+    justify-content: flex-start;
+  }
+  .movement-item {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .movement-item-confidence {
+    grid-column: 2;
+  }
+}
+
+/* 持续采集任务状态：刷新页面也直接读取后端真实状态。 */
+.auto-status-panel {
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--line, #e4ded2);
+  border-radius: 16px;
+  background: rgba(251, 250, 247, 0.92);
+  display: grid;
+  gap: 10px;
+}
+.auto-status-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.auto-state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #d8d0c1;
+  background: #f1ece2;
+  color: #6b6357;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.auto-state-badge.is-running {
+  background: #eef2df;
+  border-color: #d5dfb8;
+  color: #5d6d2f;
+}
+.auto-state-badge.is-error {
+  background: #f8e9e2;
+  border-color: #e8c7b8;
+  color: #9c4b2f;
+}
+.auto-status-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.auto-status-copy strong {
+  font-size: 14px;
+  color: #2c2822;
+}
+.auto-status-copy span {
+  font-size: 12px;
+  color: #8a8275;
+}
+.auto-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: #7c7468;
+}
+.auto-metrics strong {
+  color: #39342c;
+}
+.auto-error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #fbf1ec;
+  color: #8f4a31;
+  font-size: 12px;
+}
+.auto-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.auto-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #f4f0e8;
+  color: #6b6357;
+  font-size: 11px;
+}
+.auto-vlm-toggle {
+  padding: 4px 10px;
+  border: 1px solid #d8d0c1;
+  border-radius: 999px;
+  background: #fff;
+  color: #5f584c;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.auto-vlm-toggle.is-on {
+  border-color: #aeb98d;
+  background: #eef2df;
+  color: #516229;
+}
+.last-recognized-link {
+  display: inline-flex;
+  margin-top: 4px;
+  color: #7b6a43;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

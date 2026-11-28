@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>物品日志 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
+</head>
+<body class="app-main" data-page="logs">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs" class="is-active" aria-current="page">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="app-page logs-page" id="logs-page">
+    <header class="page-heading wm-enter" style="--enter-delay: 0ms">
+      <div>
+        <h1>物品日志</h1>
+        <p class="muted">你主动写下的记录，和系统自动观察事件分开保存；日志只在本机，默认私密</p>
+      </div>
+    </header>
+
+    <section class="logs-filter wm-enter" style="--enter-delay: 60ms" aria-label="筛选日志">
+      <input id="logs-filter" type="search" placeholder="按物品或内容筛选日志…" autocomplete="off" />
+      <span class="muted small" id="logs-count">正在读取…</span>
+    </section>
+
+    <section class="logs-list" id="logs-list" aria-live="polite"></section>
+    <p class="empty-note" id="logs-empty" hidden>还没有用户日志；在“我的物品 → 物品详情”里可以记录</p>
+
+    <section class="logs-system wm-enter" style="--enter-delay: 120ms" aria-label="系统自动观察事件">
+      <div class="section-head section-head-spaced">
+        <h2>系统观察事件</h2>
+        <span class="muted small" id="system-events-count">正在读取…</span>
+      </div>
+      <div id="system-events"></div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
+  </footer>
+
+  <script src="/static/app.js?v=20261127-revert1"></script>
+  <script>
+    const listEl = document.getElementById("logs-list");
+    const emptyEl = document.getElementById("logs-empty");
+    const filterEl = document.getElementById("logs-filter");
+    const countEl = document.getElementById("logs-count");
+    const systemEl = document.getElementById("system-events");
+    const systemCountEl = document.getElementById("system-events-count");
+    let allLogs = [];
+    let allEvents = [];
+
+    function escapeHtml(value) {
+      return String(value == null ? "" : value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    function localTime(iso) {
+      if (!iso) return "时间未知";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "时间未知";
+      return d.toLocaleString("zh-CN", { hour12: false });
+    }
+
+    function render() {
+      const q = (filterEl.value || "").trim().toLowerCase();
+      const rows = allLogs.filter((log) => {
+        if (!q) return true;
+        return [log.object_label, log.class_zh, log.title, log.body]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
+      countEl.textContent = `共 ${rows.length} 条`;
+      emptyEl.hidden = rows.length !== 0;
+      listEl.innerHTML = rows
+        .map((log) => `<article class="log-card">
+          ${log.image_url ? `<img class="log-thumb" src="${escapeHtml(log.image_url)}" alt="日志图片" loading="lazy" />` : ""}
+          <div class="log-copy">
+            <a class="log-object" href="/items?uid=${encodeURIComponent(log.object_uid || log.object_id)}">${escapeHtml(log.object_label || "物品")}</a>
+            ${log.title ? `<strong class="log-title">${escapeHtml(log.title)}</strong>` : ""}
+            <p class="log-body">${escapeHtml(log.body || "")}</p>
+            <span class="log-time">${escapeHtml(localTime(log.created_at_utc))}${log.is_pinned ? " · 固定" : ""}</span>
+            <button type="button" class="log-delete" data-log-id="${log.id}">删除</button>
+          </div>
+        </article>`)
+        .join("");
+      const eventRows = allEvents.filter((event) => {
+        if (!q) return true;
+        return [event.object_label, event.title, event.body, event.event_type]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
+      if (systemCountEl) systemCountEl.textContent = `共 ${eventRows.length} 条系统事件`;
+      if (systemEl) {
+        systemEl.innerHTML = eventRows.length
+          ? eventRows.map((event) => `<article class="system-event-card">
+              <span class="system-event-badge">系统</span>
+              <div class="system-event-copy">
+                <a class="log-object" href="/items?uid=${encodeURIComponent(event.object_uid || event.object_id)}">${escapeHtml(event.object_label || "物品")}</a>
+                <strong class="log-title">${escapeHtml(event.title || event.event_type)}</strong>
+                <p class="log-body">${escapeHtml(event.body || "")}</p>
+                <span class="log-time">${escapeHtml(localTime(event.created_at_utc))} · ${escapeHtml(event.event_type || "")}</span>
+              </div>
+              ${event.image_url ? `<img class="log-thumb" src="${escapeHtml(event.image_url)}" alt="系统事件截图" loading="lazy" data-fallback-class="log-thumb" data-fallback-text="无图" />` : ""}
+            </article>`).join("")
+          : '<p class="empty-note">还没有系统观察事件；连续采集或抓拍后会出现在这里</p>';
+      }
+    }
+
+    async function load() {
+      try {
+        const resp = await fetch("/api/logs/stream?limit=200", { cache: "no-store" });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || "读取失败");
+        allLogs = data.user_logs || [];
+        allEvents = data.system_events || [];
+        render();
+      } catch (err) {
+        countEl.textContent = "读取失败";
+        emptyEl.hidden = false;
+        emptyEl.textContent = `读取日志失败：${err.message || err}`;
+      }
+    }
+
+    filterEl.addEventListener("input", render);
+    listEl.addEventListener("click", async (event) => {
+      const btn = event.target.closest("[data-log-id]");
+      if (!btn) return;
+      if (!confirm("删除这条用户日志？删除后不可恢复。")) return;
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`/api/logs/${btn.dataset.logId}`, { method: "DELETE" });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || "删除失败");
+        allLogs = allLogs.filter((x) => String(x.id) !== btn.dataset.logId);
+        render();
+      } catch (err) {
+        btn.disabled = false;
+        alert(`删除失败：${err.message || err}`);
+      }
+    });
+    load();
+  </script>
+</body>
+</html>

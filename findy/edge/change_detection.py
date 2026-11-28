@@ -1,0 +1,864 @@
+"""Findy 本地变化检测引擎（R2 核心，纯 CPU）。
+
+设计原则
+--------
+1. **漏检优先级高于 API 成本**：宁可多报，但必须有事件确认/合并/去重/冷却，
+   避免一次变化被重复上传；
+2. **小区域保护**：全局相似度高不能否决候选——只要某个分块异常，就进入候选；
+3. **决策不用单一分数**：硬门控（G0 静默 / G1 候选 / G2 光照）优先于加权分；
+4. **只做变化判定**：识别、身份、记忆都不在这里（那是 v8 业务链）；
+5. **可标定**：所有阈值集中在 :class:`ChangeDetectionConfig`，不写死。
+
+计算流程
+--------
+frame → 下采样灰度 → 分块统计(z-score) + 全局/局部 SSIM + pHash
+      → 相机抖动补偿（相位相关）
+      → 光照判别（全局增益模型 + 梯度方向一致性）
+      → 区域提取（自适应阈值 → 形态学 → 轮廓 → 合并）
+      → 综合评分 → 事件状态机（suspected → confirming → confirmed）
+      → 去重键（区域量化 + 类型 + 参考帧 pHash）
+
+**未验证声明**：本模块的阈值是设计初值，尚未用真实复杂桌面数据标定。
+`docs/testing/ground_truth_dataset_protocol.md` 里的数据集仍为
+`BLOCKED / AWAITING USER DATA`；在完成标定前不得据此宣称准确率。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Sequence
+
+import numpy as np
+
+try:  # OpenCV 是硬依赖（Pi 上已装 opencv-contrib-python-headless）
+    import cv2
+except Exception as exc:  # pragma: no cover - 环境问题
+    raise RuntimeError(f"变化检测需要 OpenCV：{exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# 配置
+# ---------------------------------------------------------------------------
+@dataclass
+class ChangeDetectionConfig:
+    """所有可调参数。默认值是设计初值，**必须用真实数据标定后才能定稿**。"""
+
+    analysis_width: int = 480
+    analysis_height: int = 270
+    tile_cols: int = 16
+    tile_rows: int = 9
+
+    # 分块异常判定：z 分数阈值 + 灰度绝对下限（防低噪声区域过度敏感）
+    tile_z_threshold: float = 6.0
+    tile_abs_floor: float = 3.0
+    tile_history: int = 30          # 每块保留的稳定帧样本数
+    # MAD 下限与 z 上限：暗场景下 MAD 可能≈0，会把 3 个灰度噪声放大成 z=5e6
+    # （Pi 实测），必须给 scale 一个噪声地板并截断 z
+    min_mad: float = 1.0
+    z_cap: float = 50.0
+
+    # 静默门（全图无变化）
+    ssim_silence: float = 0.97
+    phash_silence: float = 0.03     # 汉明距离 / 64
+
+    # 亮度下限：低于该值视为黑帧/遮挡（Pi 实测夜间全黑画面会在平坦区域
+    # 产生极大 z 分数，必须先排除，否则整晚都在误报）
+    min_brightness: float = 8.0
+
+    # 候选门（局部变化）
+    ssim_local_candidate: float = 0.90
+    min_area_ratio: float = 0.0002  # 相对分析图面积；1280x720 → ≈138px
+    # 绝对证据：分块统计"冷启动"（参考帧刚重置、样本<3）时 z 分数不可用，
+    # 用峰值差分 + 变化像素占比兜底，避免重置后第一段时间漏检
+    absolute_peak_diff: float = 40.0
+    max_regions: int = 8
+
+    # 抖动补偿
+    camera_shift_max_px: float = 8.0   # 超过该位移判为相机移动
+
+    # 光照判别
+    illumination_explained_ratio: float = 0.80
+    illumination_min_coverage: float = 0.60
+
+    # 持续性
+    persist_hits: int = 2
+    persist_span_s: float = 1.5
+
+    # 合并/去重
+    merge_region_iou: float = 0.2
+    merge_center_distance: float = 0.08
+    merge_window_s: float = 8.0
+    cooldown_s: float = 30.0
+    cooldown_strong_factor: float = 1.5
+
+    # 动态区域（线缆/键盘/手）
+    dynamic_duty_threshold: float = 0.30
+    dynamic_z_multiplier: float = 3.0
+
+    # 评分权重（内部一致性，和为 1）
+    w_region_strength: float = 0.35
+    w_area: float = 0.25
+    w_persistence: float = 0.20
+    w_global_change: float = 0.10
+    w_structure: float = 0.10
+
+    # 参考帧
+    reference_refresh_s: float = 1800.0
+    # 持续告警上限：变化持续超过该秒数仍未出事件（或调用方忘了提交参考帧）时，
+    # 自动把当前帧接受为新基准，避免"一旦误报就永久误报"。
+    auto_rebaseline_s: float = 20.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items()}
+
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+def _now() -> float:
+    return time.time()
+
+
+@dataclass
+class ChangeRegion:
+    x: float          # 归一化左上角
+    y: float
+    w: float
+    h: float
+    area_ratio: float
+    z: float = 0.0
+    kind: str = "unknown"   # object_change | disappeared | revealed | illumination | cable
+
+    @property
+    def cx(self) -> float:
+        return self.x + self.w / 2.0
+
+    @property
+    def cy(self) -> float:
+        return self.y + self.h / 2.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "x": round(self.x, 4), "y": round(self.y, 4),
+            "w": round(self.w, 4), "h": round(self.h, 4),
+            "area_ratio": round(self.area_ratio, 6),
+            "z": round(self.z, 2), "kind": self.kind,
+        }
+
+
+@dataclass
+class ChangeAssessment:
+    """单帧分析结果（不含事件状态）。"""
+
+    has_change: bool
+    score: float
+    regions: list[ChangeRegion] = field(default_factory=list)
+    ssim_global: float = 1.0
+    phash_distance: float = 0.0
+    trigger_reason: str = ""
+    illumination_explained: bool = False
+    camera_shift: tuple[float, float] = (0.0, 0.0)
+    camera_moved: bool = False
+    tile_max_z: float = 0.0
+    ts: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "has_change": self.has_change,
+            "score": round(self.score, 4),
+            "regions": [r.to_dict() for r in self.regions],
+            "ssim_global": round(self.ssim_global, 5),
+            "phash_distance": round(self.phash_distance, 5),
+            "trigger_reason": self.trigger_reason,
+            "illumination_explained": self.illumination_explained,
+            "camera_shift": [round(v, 3) for v in self.camera_shift],
+            "camera_moved": self.camera_moved,
+            "tile_max_z": round(self.tile_max_z, 3),
+        }
+
+
+@dataclass
+class ChangeEvent:
+    """确认后的事件（供 change_events 表与上传调度使用）。"""
+
+    event_uid: str
+    event_type: str
+    started_at: float
+    confirmed_at: float
+    regions: list[ChangeRegion]
+    confidence: float
+    trigger_reason: str
+    dedupe_key: str
+    scores: dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "event_uid": self.event_uid,
+            "event_type": self.event_type,
+            "started_at": round(self.started_at, 3),
+            "confirmed_at": round(self.confirmed_at, 3),
+            "regions": [r.to_dict() for r in self.regions],
+            "confidence": round(self.confidence, 4),
+            "trigger_reason": self.trigger_reason,
+            "dedupe_key": self.dedupe_key,
+            "scores": {k: round(v, 4) for k, v in self.scores.items()},
+        }
+
+
+# ---------------------------------------------------------------------------
+# 特征
+# ---------------------------------------------------------------------------
+def to_analysis_gray(frame_bgr: np.ndarray, cfg: ChangeDetectionConfig) -> np.ndarray:
+    """BGR → 分析用小灰度图（INTER_AREA，保留局部对比）。"""
+    small = cv2.resize(frame_bgr, (cfg.analysis_width, cfg.analysis_height),
+                       interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+
+
+def phash64(gray: np.ndarray, size: int = 8) -> int:
+    """DCT 感知哈希（64bit）。用于快速判断"还是不是同一个场景"。"""
+    # 先归一到 32x32，再做 DCT，取左上 size×size 低频
+    img = cv2.resize(gray, (32, 32), interpolation=cv2.INTER_AREA).astype(np.float32)
+    dct = cv2.dct(img)
+    low = dct[:size, :size].flatten()
+    med = float(np.median(low[1:]))  # 忽略直流分量
+    bits = 0
+    for v in low:
+        bits = (bits << 1) | (1 if v > med else 0)
+    return bits
+
+
+def hamming64(a: int, b: int) -> int:
+    return int(bin(a ^ b).count("1"))
+
+
+def _ssim_global(a: np.ndarray, b: np.ndarray) -> float:
+    """全局 SSIM；优先用 opencv-contrib，缺失时退化为结构代理指标。"""
+    if hasattr(cv2, "quality") and hasattr(cv2.quality, "QualitySSIM_create"):
+        try:
+            return float(cv2.quality.QualitySSIM_create(a).compute(b))
+        except Exception:  # pragma: no cover - 尺寸/类型异常
+            pass
+    af = a.astype(np.float32)
+    bf = b.astype(np.float32)
+    diff = float(np.mean(np.abs(af - bf))) / 255.0
+    return max(0.0, 1.0 - diff * 2.0)
+
+
+def _phase_shift(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
+    """相位相关估计全局平移（像素）。"""
+    try:
+        (dx, dy), _ = cv2.phaseCorrelate(prev.astype(np.float32), cur.astype(np.float32))
+    except Exception:  # pragma: no cover
+        return 0.0, 0.0
+    if not (math.isfinite(dx) and math.isfinite(dy)):
+        return 0.0, 0.0
+    return float(dx), float(dy)
+
+
+def _gradient_orientation(gray: np.ndarray) -> np.ndarray:
+    """梯度方向直方图（用于区分"光照"与"结构变化"）。"""
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    ang = (np.arctan2(gy, gx) + np.pi)  # 0..2π
+    bins = 12
+    idx = np.clip((ang / (2 * np.pi) * bins).astype(np.int32), 0, bins - 1)
+    hist = np.bincount(idx.ravel(), weights=mag.ravel(), minlength=bins)
+    total = float(hist.sum()) or 1.0
+    return hist / total
+
+
+# ---------------------------------------------------------------------------
+# 分块自适应阈值
+# ---------------------------------------------------------------------------
+class TileStats:
+    """每块的稳定期统计（median/MAD），并统计"动态占空比"。
+
+    实现为向量化：样本存成 (history, tiles) 的二维数组，避免 144 块 × Python
+    循环。Pi 实测该优化把 ``analyze()`` 的中位耗时从 ~25ms 降到 ~10ms 量级。
+    """
+
+    def __init__(self, rows: int, cols: int, history: int = 30,
+                 min_mad: float = 1.0, z_cap: float = 50.0) -> None:
+        self.rows = rows
+        self.cols = cols
+        self.history = max(5, int(history))
+        self.min_mad = float(min_mad)
+        self.z_cap = float(z_cap)
+        self._stack: deque[np.ndarray] = deque(maxlen=self.history)
+        self._hits = np.zeros((rows, cols), dtype=np.float64)
+        self._frames = 0
+
+    def update(self, tile_means: np.ndarray) -> None:
+        self._stack.append(np.asarray(tile_means, dtype=np.float64).ravel())
+        self._frames += 1
+
+    def zscores(self, tile_means: np.ndarray, abs_floor: float = 0.0) -> np.ndarray:
+        """逐块 z 分数（向量化）。
+
+        ``abs_floor``：均值变化低于该灰度值时直接置 0。没有它，几乎全黑的
+        平坦区域（MAD≈0）会把 1–2 个灰度的噪声放大成 z=50，实测在 Pi 上
+        会产生误报。
+        """
+        n = len(self._stack)
+        if n < 3:
+            return np.zeros((self.rows, self.cols), dtype=np.float64)
+        mat = np.stack(self._stack, axis=0)             # (n, tiles)
+        med = np.median(mat, axis=0)
+        delta = np.abs(np.asarray(tile_means, dtype=np.float64).ravel() - med)
+        mad = np.median(np.abs(mat - med), axis=0)
+        scale = np.maximum(1.4826 * mad, self.min_mad)
+        z = np.where(delta >= abs_floor, delta / scale, 0.0)
+        z = np.clip(z, 0.0, self.z_cap)
+        return z.reshape(self.rows, self.cols)
+
+    def record_activity(self, z: np.ndarray, threshold: float) -> None:
+        self._hits += (z >= threshold).astype(np.float64)
+
+    def duty_cycle(self) -> np.ndarray:
+        if self._frames <= 0:
+            return np.zeros((self.rows, self.cols))
+        return self._hits / float(self._frames)
+
+
+def tile_means(gray: np.ndarray, rows: int, cols: int) -> np.ndarray:
+    """按 rows×cols 分块求灰度均值。
+
+    用 ``cv2.resize(..., INTER_AREA)`` 直接得到区域平均值，比逐块 numpy 切片
+    快一个数量级（Pi 上 16×9 分块约 0.05ms）。
+    """
+    small = cv2.resize(gray, (cols, rows), interpolation=cv2.INTER_AREA)
+    return small.astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# 参考帧与背景模型
+# ---------------------------------------------------------------------------
+class ReferenceFrameManager:
+    """持有"上一次稳定场景"，并提供背景中位数。"""
+
+    def __init__(self, cfg: ChangeDetectionConfig) -> None:
+        self.cfg = cfg
+        self.reference: np.ndarray | None = None
+        self.reference_ts: float = 0.0
+        self.updated_reason: str = "init"
+        self._background: deque[np.ndarray] = deque(maxlen=20)
+
+    def needs_refresh(self, ts: float) -> bool:
+        return (
+            self.reference is None
+            or (ts - self.reference_ts) >= self.cfg.reference_refresh_s
+        )
+
+    def update(self, gray: np.ndarray, ts: float, reason: str) -> None:
+        self.reference = gray.copy()
+        self.reference_ts = ts
+        self.updated_reason = reason
+
+    def push_background(self, gray: np.ndarray) -> None:
+        self._background.append(gray.copy())
+
+    def background(self) -> np.ndarray | None:
+        if len(self._background) < 3:
+            return None
+        stack = np.stack(list(self._background), axis=0)
+        return np.median(stack, axis=0).astype(np.uint8)
+
+    def phash(self) -> int | None:
+        if self.reference is None:
+            return None
+        return phash64(self.reference)
+
+
+# ---------------------------------------------------------------------------
+# 区域提取
+# ---------------------------------------------------------------------------
+def _merge_boxes(
+    boxes: Sequence[tuple[int, int, int, int]], margin: int
+) -> list[tuple[int, int, int, int]]:
+    merged: list[list[int]] = []
+    for box in sorted(boxes, key=lambda b: -(b[2] - b[0]) * (b[3] - b[1])):
+        for target in merged:
+            if not (
+                box[2] + margin < target[0] or box[0] - margin > target[2]
+                or box[3] + margin < target[1] or box[1] - margin > target[3]
+            ):
+                target[0] = min(target[0], box[0]); target[1] = min(target[1], box[1])
+                target[2] = max(target[2], box[2]); target[3] = max(target[3], box[3])
+                break
+        else:
+            merged.append(list(box))
+    return [tuple(b) for b in merged]
+
+
+def extract_regions(
+    diff: np.ndarray,
+    *,
+    threshold: int,
+    min_area_px: int,
+    cfg: ChangeDetectionConfig,
+    zmap: np.ndarray | None = None,
+) -> list[ChangeRegion]:
+    """从差分图提取变化区域（开运算去噪 → 闭运算连通 → 轮廓 → 合并）。"""
+    mask = (diff >= threshold).astype(np.uint8) * 255
+    if not mask.any():
+        return []
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes: list[tuple[int, int, int, int]] = []
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w * h < min_area_px:
+            continue
+        boxes.append((x, y, x + w, y + h))
+    if not boxes:
+        return []
+    boxes = _merge_boxes(boxes, margin=9)
+
+    h, w = diff.shape[:2]
+    total = float(h * w)
+    regions: list[ChangeRegion] = []
+    for x1, y1, x2, y2 in boxes:
+        area = float((x2 - x1) * (y2 - y1))
+        z = 0.0
+        if zmap is not None and zmap.size:
+            zr = zmap.shape[0]
+            zc = zmap.shape[1]
+            r1 = int(y1 / h * zr); r2 = max(r1 + 1, int(y2 / h * zr) + 1)
+            c1 = int(x1 / w * zc); c2 = max(c1 + 1, int(x2 / w * zc) + 1)
+            patch = zmap[min(r1, zr - 1):min(r2, zr), min(c1, zc - 1):min(c2, zc)]
+            if patch.size:
+                z = float(patch.max())
+        regions.append(
+            ChangeRegion(
+                x=x1 / w, y=y1 / h, w=(x2 - x1) / w, h=(y2 - y1) / h,
+                area_ratio=area / total, z=z,
+            )
+        )
+    regions.sort(key=lambda r: r.area_ratio, reverse=True)
+    return regions[: cfg.max_regions]
+
+
+def _region_iou(a: ChangeRegion, b: ChangeRegion) -> float:
+    ax2, ay2 = a.x + a.w, a.y + a.h
+    bx2, by2 = b.x + b.w, b.y + b.h
+    ix1, iy1 = max(a.x, b.x), max(a.y, b.y)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    union = a.w * a.h + b.w * b.h - inter
+    return inter / union if union > 0 else 0.0
+
+
+def regions_overlap(a: ChangeRegion, b: ChangeRegion, cfg: ChangeDetectionConfig) -> bool:
+    if _region_iou(a, b) >= cfg.merge_region_iou:
+        return True
+    dist = math.hypot(a.cx - b.cx, a.cy - b.cy)
+    return dist <= cfg.merge_center_distance
+
+
+# ---------------------------------------------------------------------------
+# 光照判别
+# ---------------------------------------------------------------------------
+def illumination_explained(
+    prev: np.ndarray, cur: np.ndarray, cfg: ChangeDetectionConfig
+) -> tuple[bool, float]:
+    """判断"变化是否可由全局光照解释"。
+
+    做法：在低梯度（背景）像素上拟合 ``cur ≈ g·prev + b``；
+    再把两帧的梯度方向直方图做余弦相似度——光照会改变幅值但基本不改变方向分布。
+    """
+    prevf = prev.astype(np.float32)
+    curf = cur.astype(np.float32)
+    gx = cv2.Sobel(prev, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(prev, cv2.CV_32F, 0, 1, ksize=3)
+    flat = np.hypot(gx, gy) < 8.0     # 低梯度区域视为背景
+    if flat.mean() < 0.15:            # 背景太少，无法判断
+        return False, 0.0
+    p = prevf[flat]
+    c = curf[flat]
+    if p.size < 100 or float(np.std(p)) < 1e-3:
+        return False, 0.0
+    # 最小二乘拟合 cur = g*prev + b（p 的方差已在上面校验过，避免病态）
+    try:
+        coef = np.polyfit(p.astype(np.float64), c.astype(np.float64), 1)
+        g, b = float(coef[0]), float(coef[1])
+    except Exception:  # pragma: no cover - 极端输入
+        return False, 0.0
+    if not (math.isfinite(g) and math.isfinite(b)) or abs(g) < 0.2:
+        # g≈0 意味着当前帧与参考帧无关，更像遮挡/断电，不按光照处理
+        return False, 0.0
+    pred = g * p + b
+    resid = float(np.mean(np.abs(pred - c)))
+    explained = 1.0 - min(1.0, resid / 12.0)   # 残差越小解释度越高
+
+    h1 = _gradient_orientation(prev)
+    h2 = _gradient_orientation(cur)
+    denom = (np.linalg.norm(h1) * np.linalg.norm(h2)) or 1.0
+    orient_sim = float(np.dot(h1, h2) / denom)
+
+    coverage = float((np.abs(curf - prevf) > 12).mean())
+    is_illum = (
+        explained >= cfg.illumination_explained_ratio
+        and coverage >= cfg.illumination_min_coverage
+        and orient_sim >= 0.9
+    )
+    return is_illum, explained * orient_sim
+
+
+# ---------------------------------------------------------------------------
+# 检测器
+# ---------------------------------------------------------------------------
+class ChangeDetector:
+    """单机位变化检测：喂帧、拿评估；确认后由 :class:`EventStateMachine` 出事件。"""
+
+    def __init__(self, cfg: ChangeDetectionConfig | None = None) -> None:
+        self.cfg = cfg or ChangeDetectionConfig()
+        self.ref = ReferenceFrameManager(self.cfg)
+        self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
+        self.frames = 0
+        self.last_assessment: ChangeAssessment | None = None
+        self._change_since: float | None = None
+
+    def analyze(self, frame_bgr: np.ndarray, ts: float | None = None) -> ChangeAssessment:
+        ts = _now() if ts is None else ts
+        gray = to_analysis_gray(frame_bgr, self.cfg)
+        self.frames += 1
+
+        if self.ref.reference is None:
+            self.ref.update(gray, ts, "init")
+            self.tiles.update(tile_means(gray, self.cfg.tile_rows, self.cfg.tile_cols))
+            return ChangeAssessment(has_change=False, score=0.0, trigger_reason="reference_init", ts=ts)
+
+        # 0) 黑帧/遮挡早退：全黑画面里平坦区域噪声会被 z 分数放大，分析无意义
+        ref = self.ref.reference
+        assert ref is not None
+        brightness = float(gray.mean())
+        if brightness < self.cfg.min_brightness:
+            return ChangeAssessment(
+                has_change=False, score=0.0, trigger_reason="too_dark",
+                ssim_global=_ssim_global(ref, gray), ts=ts,
+            )
+
+        # 1) 抖动补偿
+        dx, dy = _phase_shift(ref, gray)
+        shift = math.hypot(dx, dy)
+        camera_moved = shift > self.cfg.camera_shift_max_px
+        cur = gray
+        if 0.5 < shift <= self.cfg.camera_shift_max_px:
+            m = np.float32([[1, 0, -dx], [0, 1, -dy]])
+            cur = cv2.warpAffine(gray, m, (gray.shape[1], gray.shape[0]),
+                                 flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+        # 2) 全局相似度
+        ssim_g = _ssim_global(ref, cur)
+        ph_ref = self.ref.phash()
+        ph_cur = phash64(cur)
+        ph_dist = (hamming64(ph_ref, ph_cur) / 64.0) if ph_ref is not None else 0.0
+
+        # 3) 分块
+        means = tile_means(cur, self.cfg.tile_rows, self.cfg.tile_cols)
+        z = self.tiles.zscores(means, abs_floor=self.cfg.tile_abs_floor)
+        duty = self.tiles.duty_cycle()
+        z_eff = z.copy()
+        dyn = duty >= self.cfg.dynamic_duty_threshold
+        if dyn.any():
+            z_eff[dyn] = z_eff[dyn] / max(1e-6, self.cfg.dynamic_z_multiplier)
+        tile_max_z = float(z_eff.max()) if z_eff.size else 0.0
+
+        # 4) 光照判别
+        is_illum, illum_score = illumination_explained(ref, cur, self.cfg)
+
+        # 5) 差分与区域
+        diff = cv2.absdiff(ref, cur)
+        threshold = int(max(self.cfg.tile_abs_floor, 12))
+        min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
+        regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px,
+                                  cfg=self.cfg, zmap=z_eff)
+
+        # 6) 硬门控
+        g0_silence = (
+            ssim_g >= self.cfg.ssim_silence
+            and tile_max_z < 3.0
+            and not regions
+            and ph_dist <= self.cfg.phash_silence
+        )
+        # 分块统计冷启动兜底：参考帧刚建立/重置时 z 分数全 0，不能因此漏检
+        changed_ratio = float((diff >= threshold).mean())
+        abs_evidence = (
+            float(diff.max()) >= self.cfg.absolute_peak_diff
+            and changed_ratio >= max(self.cfg.min_area_ratio * 4.0, 0.001)
+            and bool(regions)
+            and max(r.area_ratio for r in regions) >= self.cfg.min_area_ratio * 2.0
+        )
+        g1_candidate = bool(regions) and (
+            tile_max_z >= self.cfg.tile_z_threshold
+            or ssim_g < self.cfg.ssim_local_candidate
+            or abs_evidence
+        )
+
+        reason = ""
+        has_change = False
+        if camera_moved:
+            reason = "camera_moved"
+        elif is_illum and ssim_g < self.cfg.ssim_silence:
+            reason = "illumination"
+        elif g1_candidate:
+            has_change = True
+            if tile_max_z >= self.cfg.tile_z_threshold:
+                reason = "tile_z"
+            elif ssim_g < self.cfg.ssim_local_candidate:
+                reason = "ssim_local"
+            else:
+                reason = "absolute_diff"
+        elif g0_silence:
+            reason = "silent"
+        else:
+            reason = "below_threshold"
+
+        score = 0.0
+        if regions:
+            strongest = max(r.z for r in regions)
+            strength = min(1.0, strongest / max(1e-6, self.cfg.tile_z_threshold * 2.0))
+            area = min(1.0, max(r.area_ratio for r in regions) / 0.02)
+            persistence = 1.0 if has_change else 0.3
+            score = (
+                self.cfg.w_region_strength * strength
+                + self.cfg.w_area * area
+                + self.cfg.w_persistence * persistence
+                + self.cfg.w_global_change * (1.0 - ssim_g)
+                + self.cfg.w_structure * illum_score
+            )
+
+        assessment = ChangeAssessment(
+            has_change=has_change,
+            score=float(min(1.0, score)),
+            regions=regions if has_change else [],
+            ssim_global=ssim_g,
+            phash_distance=ph_dist,
+            trigger_reason=reason,
+            illumination_explained=bool(is_illum),
+            camera_shift=(dx, dy),
+            camera_moved=camera_moved,
+            tile_max_z=tile_max_z,
+            ts=ts,
+        )
+        self.last_assessment = assessment
+
+        # 7) 参考帧更新
+        if camera_moved:
+            self._change_since = None
+            self.ref.update(gray, ts, "camera_moved")
+            self.ref.push_background(gray)
+            self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
+        elif is_illum:
+            self._change_since = None
+            self.ref.update(gray, ts, "illumination")
+            self.ref.push_background(gray)
+        elif g0_silence:
+            self._change_since = None
+            self.ref.push_background(gray)
+            self.tiles.update(tile_means(gray, self.cfg.tile_rows, self.cfg.tile_cols))
+            self.tiles.record_activity(z_eff, self.cfg.tile_z_threshold)
+            if self.ref.needs_refresh(ts):
+                self.ref.update(gray, ts, "periodic")
+        elif has_change:
+            # 持续告警上限：调用方若没有在事件确认后提交参考帧（例如只跑检测器
+            # 不跑状态机），必须自己兜底，否则一次误报会永久持续。
+            if self._change_since is None:
+                self._change_since = ts
+            elif ts - self._change_since >= self.cfg.auto_rebaseline_s:
+                self.ref.update(gray, ts, "auto_rebaseline")
+                self.ref.push_background(gray)
+                self.tiles = TileStats(self.cfg.tile_rows, self.cfg.tile_cols, self.cfg.tile_history, self.cfg.min_mad, self.cfg.z_cap)
+                self._change_since = None
+                assessment.has_change = False
+                assessment.regions = []
+                assessment.trigger_reason = "auto_rebaseline"
+        return assessment
+
+    def commit_reference(self, frame_bgr: np.ndarray, ts: float, reason: str = "event") -> None:
+        """事件确认后把 after 帧设为新参考帧。"""
+        gray = to_analysis_gray(frame_bgr, self.cfg)
+        self.ref.update(gray, ts, reason)
+        self.ref.push_background(gray)
+        self._change_since = None
+
+
+class EventStateMachine:
+    """把逐帧评估聚合成"事件"：持续性确认 → 合并 → 去重 → 冷却。"""
+
+    def __init__(self, cfg: ChangeDetectionConfig | None = None, *, camera_id: int = 0) -> None:
+        self.cfg = cfg or ChangeDetectionConfig()
+        self.camera_id = camera_id
+        self.state = "STABLE"
+        self._hits: list[tuple[float, ChangeRegion]] = []
+        self._first_hit_ts: float | None = None
+        self._cooldown_until: dict[str, float] = {}
+        self._recent_events: list[ChangeEvent] = []
+        self._counter = 0
+
+    # -- 内部 -------------------------------------------------------
+    def _cluster(self, regions: Sequence[ChangeRegion]) -> list[ChangeRegion]:
+        clusters: list[ChangeRegion] = []
+        for r in regions:
+            for c in clusters:
+                if regions_overlap(r, c, self.cfg):
+                    c.x = min(c.x, r.x); c.y = min(c.y, r.y)
+                    c.w = max(c.x + c.w, r.x + r.w) - c.x
+                    c.h = max(c.y + c.h, r.y + r.h) - c.y
+                    c.area_ratio = max(c.area_ratio, r.area_ratio)
+                    c.z = max(c.z, r.z)
+                    break
+            else:
+                clusters.append(ChangeRegion(r.x, r.y, r.w, r.h, r.area_ratio, r.z, r.kind))
+        return clusters
+
+    def _dedupe_key(self, region: ChangeRegion, event_type: str, ref_phash: int | None) -> str:
+        qx = round(region.cx / 0.02) * 0.02
+        qy = round(region.cy / 0.02) * 0.02
+        raw = f"{self.camera_id}|{event_type}|{qx:.2f}|{qy:.2f}|{ref_phash or 0}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def _event_type(self, regions: Sequence[ChangeRegion]) -> str:
+        if len(regions) >= 2:
+            return "mixed"
+        return "object_change"
+
+    # -- 对外 -------------------------------------------------------
+    def update(self, assessment: ChangeAssessment, ref_phash: int | None = None) -> ChangeEvent | None:
+        ts = assessment.ts or _now()
+
+        if assessment.camera_moved:
+            self.state = "STABLE"
+            self._hits.clear()
+            self._first_hit_ts = None
+            return None
+
+        if not assessment.has_change:
+            # 变化消失：清空候选
+            self.state = "STABLE"
+            self._hits.clear()
+            self._first_hit_ts = None
+            return None
+
+        # 有变化：累积命中
+        clusters = self._cluster(assessment.regions)
+        if self._first_hit_ts is None:
+            self._first_hit_ts = ts
+            self.state = "SUSPECT"
+        for r in clusters:
+            self._hits.append((ts, r))
+        # 只保留窗口内命中
+        self._hits = [(t, r) for (t, r) in self._hits if ts - t <= max(10.0, self.cfg.persist_span_s * 4)]
+
+        hits = len(self._hits)
+        span = ts - self._first_hit_ts
+        if self.state == "SUSPECT" and hits >= 2:
+            self.state = "CONFIRMING"
+        if hits < self.cfg.persist_hits or span < self.cfg.persist_span_s:
+            return None
+
+        # 确认
+        event_type = self._event_type(clusters)
+        first_region = clusters[0] if clusters else ChangeRegion(0, 0, 1, 1, 1.0)
+        key = self._dedupe_key(first_region, event_type, ref_phash)
+        if ts < self._cooldown_until.get(key, 0.0):
+            # 冷却期内：只有强变化才允许开新事件
+            if assessment.score < self.cfg.cooldown_strong_factor * 0.5:
+                self.state = "COOLDOWN"
+                return None
+        self._counter += 1
+        event = ChangeEvent(
+            event_uid=f"evt-{self.camera_id}-{self._counter:06d}",
+            event_type=event_type,
+            started_at=self._first_hit_ts,
+            confirmed_at=ts,
+            regions=clusters,
+            confidence=float(min(1.0, max(assessment.score, 0.5))),
+            trigger_reason=assessment.trigger_reason or "persistence",
+            dedupe_key=key,
+            scores={
+                "region_strength": max((r.z for r in clusters), default=0.0),
+                "area": max((r.area_ratio for r in clusters), default=0.0),
+                "persistence": min(1.0, hits / max(1, self.cfg.persist_hits)),
+                "ssim_global": assessment.ssim_global,
+                "score": assessment.score,
+            },
+        )
+        self._cooldown_until[key] = ts + self.cfg.cooldown_s
+        self._recent_events.append(event)
+        self.state = "CONFIRMED"
+        self._hits.clear()
+        self._first_hit_ts = None
+        return event
+
+    def recent_events(self, limit: int = 20) -> list[dict[str, Any]]:
+        return [e.to_dict() for e in self._recent_events[-limit:]]
+
+
+def describe_config(cfg: ChangeDetectionConfig | None = None) -> dict[str, Any]:
+    """供 /status 或标定脚本输出当前参数。"""
+    cfg = cfg or ChangeDetectionConfig()
+    return {
+        "config": cfg.to_dict(),
+        "calibrated": False,
+        "note": "阈值是设计初值，尚未用真实复杂桌面数据标定（GT 数据集 BLOCKED）",
+    }
+class ChangePipeline:
+    """检测器 + 事件状态机的最小集成（R3 的接线点）。
+
+    调用方只需 ``pipeline.process(frame_bgr, ts)``：
+
+    * 返回 ``(assessment, event|None)``；
+    * 事件确认时**自动**把当前帧提交为新参考帧，避免"报警后参考帧不更新"
+      导致永久误报（30 分钟 soak 实测：不接线时 85.6% 帧持续报警）。
+
+    这里不做落库、不做上传——那些属于 Event Manager / Upload Scheduler。
+    """
+
+    def __init__(
+        self,
+        cfg: ChangeDetectionConfig | None = None,
+        *,
+        camera_id: int = 0,
+    ) -> None:
+        self.cfg = cfg or ChangeDetectionConfig()
+        self.detector = ChangeDetector(self.cfg)
+        self.state_machine = EventStateMachine(self.cfg, camera_id=camera_id)
+        self.stats = {"frames": 0, "change_frames": 0, "events": 0, "rebaselines": 0}
+
+    def process(self, frame_bgr: np.ndarray, ts: float | None = None):
+        assessment = self.detector.analyze(frame_bgr, ts=ts)
+        self.stats["frames"] += 1
+        if assessment.trigger_reason == "auto_rebaseline":
+            self.stats["rebaselines"] += 1
+        event = None
+        if assessment.has_change:
+            self.stats["change_frames"] += 1
+            event = self.state_machine.update(
+                assessment, ref_phash=self.detector.ref.phash()
+            )
+            if event is not None:
+                self.stats["events"] += 1
+                self.detector.commit_reference(frame_bgr, assessment.ts, "event")
+        return assessment, event
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            **self.stats,
+            "change_ratio": round(
+                self.stats["change_frames"] / max(1, self.stats["frames"]), 4
+            ),
+            "state": self.state_machine.state,
+            "reference_reason": self.detector.ref.updated_reason,
+            "recent_events": self.state_machine.recent_events(5),
+        }

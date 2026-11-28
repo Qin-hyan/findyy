@@ -1,0 +1,102 @@
+# Findy Raspberry Pi 5 运行配置模板（R1）
+#
+# 用法：
+#   cp config/findy.pi.example.yaml config/findy.pi.yaml   # 本地副本，*.local.yaml 规则不覆盖此名
+#   python3 -m findy.edge serve --config config/findy.pi.yaml
+#
+# 说明：
+# * 这是 **Pi 边缘侧** 配置，只驱动「采集 → 隐私 → 落盘 → 入队」；
+# * 与 config/findy.yaml 的差异：采集源改为 picamera2 / webcam(v4l2)，
+#   超分默认关闭（Pi 上收益未证实且内存开销大），云端上传默认不放行；
+# * 不含任何密钥：VLM 凭据通过 data/vlm_providers.json 或环境变量提供。
+
+app:
+  data_dir: data
+  db_path: data/findy.sqlite
+  images_dir: data/images
+  crops_dir: data/crops
+  tz: Asia/Shanghai
+  host: 127.0.0.1
+  port: 8765
+
+capture:
+  # picamera2 → CSI（IMX219 / NoIR V2，需先确认 rpicam-hello 能看到相机）
+  # webcam    → USB UVC（经 V4L2，Edge 侧会强制 MJPG 以拿到 1080p30）
+  # replay    → 仅回放，不自动采集
+  source: webcam
+  interval_seconds: 5
+  auto_observe: true
+  auto_observe_retry_seconds: 10
+  privacy_masks: []
+  webcam:
+    device_index: 0
+    width: 1920
+    height: 1080
+  cadence:
+    enabled: true
+    night_start_hour: 0
+    night_end_hour: 7
+    night_interval_seconds: 120
+    day_interval_seconds: 45
+    motion_threshold: 0.006
+    motion_interval_seconds: 3
+    motion_hold_seconds: 15
+    motion_commit_seconds: 15
+    poll_seconds: 1
+
+privacy:
+  enabled: true
+  fail_closed: true
+  detect_faces: true
+  detect_people: true
+  detect_screens: true
+  sources: [webcam]
+  # Pi 上默认不保留原图：原图只驻留内存，落盘一律是已打码图像。
+  store_original: false
+  retain_original: false
+  original_retention_days: 0
+  # 可选 YOLO ONNX（需手动放置 models/privacy_yolo26s.onnx）；缺失时回退 Haar/HOG
+  use_yolo: true
+  yolo_model: models/privacy_yolo26s.onnx
+  yolo_confidence: 0.35
+
+superres:
+  # Pi5 CPU 上 FSRCNN 耗时长、内存峰值高，且历史评测未见召回收益 → 默认关闭
+  enabled: false
+  min_edge: 1000
+  blur_threshold: 100
+  max_scale: 2
+  jpeg_quality: 92
+
+vision:
+  primary: vlm
+  # 默认不自动产生云端费用；需要时在设置页/环境显式开启
+  auto_vlm_enabled: false
+  vlm_timeout_seconds: 120
+  # 未明确授权前不上传任何图像
+  v2_cloud_upload_authorized: false
+  v2_auto_link_existing: true
+  v2_unknown_confidence: 0.45
+  v2_candidate_threshold: 0.62
+  v2_auto_link_threshold: 0.82
+  v2_match_margin: 0.08
+
+architecture:
+  enabled: true
+  legacy_api_enabled: false
+  v2_vision_enabled: true
+  auto_migrate: false
+
+quality:
+  enabled: true
+  skip_unusable: true
+
+cloud:
+  enabled: false
+
+processing:
+  workers: 1
+
+memory:
+  default_storage_bytes: 268435456
+  eviction_policy: FIFO

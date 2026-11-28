@@ -1,0 +1,67 @@
+"""Composition root for the v8 architecture."""
+
+from __future__ import annotations
+
+from ..config import Config
+from ..db import Database
+from .capture import V8CaptureEngine
+from .identity import ObjectIdentityEngine
+from .memory import V8MemoryEngine
+from .observations import V8ObservationEngine
+from .pipeline import V8CaptureService, V8VisionPipeline, V8VisionWorker
+from .store import V8Store
+
+
+class V8Runtime:
+    def __init__(self, cfg: Config, db: Database, *, regions=None, camera_id: int | None = None):
+        self.cfg = cfg
+        self.db = db
+        self.store = V8Store(db)
+        self.capture = V8CaptureEngine(cfg, db, camera_id=camera_id)
+        self.observations = V8ObservationEngine(cfg, db, regions=regions or [])
+        self.identity = ObjectIdentityEngine(cfg, db)
+        self.memory = V8MemoryEngine(cfg, db)
+        self.vision = V8VisionPipeline(
+            cfg, db,
+            capture_engine=self.capture,
+            observation_engine=self.observations,
+            identity_engine=self.identity,
+            memory_engine=self.memory,
+        )
+        self.worker = V8VisionWorker(self.vision)
+        self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
+
+    def start_worker(self) -> None:
+        self.worker.recover()
+        self.worker.start()
+
+    def stop(self) -> None:
+        try:
+            self.service.stop()
+        finally:
+            self.worker.stop()
+
+    def status(self) -> dict:
+        with self.db.connect() as conn:
+            jobs = {
+                str(r["status"]): int(r["n"])
+                for r in conn.execute(
+                    "SELECT status, COUNT(*) AS n FROM vision_jobs GROUP BY status"
+                ).fetchall()
+            }
+            objects = conn.execute("SELECT COUNT(*) AS n FROM objects WHERE status='ACTIVE'").fetchone()["n"]
+            pending = conn.execute(
+                "SELECT COUNT(*) AS n FROM observations WHERE object_uid IS NULL"
+                " AND identity_status IN ('unresolved','candidate','rejected')"
+            ).fetchone()["n"]
+            observations = conn.execute("SELECT COUNT(*) AS n FROM observations").fetchone()["n"]
+        return {
+            "architecture": "v8",
+            "worker": "RUNNING" if self.worker._thread and self.worker._thread.is_alive() else "STOPPED",
+            "capture": self.service.status(),
+            "jobs": jobs,
+            "objects": int(objects),
+            "pending": int(pending),
+            "observations": int(observations),
+            "upload_authorized": bool(self.cfg.vision.v2_cloud_upload_authorized),
+        }

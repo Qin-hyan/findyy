@@ -1,0 +1,261 @@
+"""变化检测引擎单元测试。
+
+**全部使用合成帧**（纯 numpy 绘制），只验证算法结构与门控逻辑是否正确，
+不代表任何真实桌面准确率。真实标定需要 GT 数据集（当前 BLOCKED）。
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from findy.edge.change_detection import (
+    ChangeDetectionConfig,
+    ChangeDetector,
+    EventStateMachine,
+)
+
+cv2 = pytest.importorskip("cv2")
+
+
+def make_frame(h=270, w=480, base=120, seed=0):
+    rng = np.random.default_rng(seed)
+    img = np.full((h, w, 3), base, dtype=np.int16)
+    img += rng.integers(-2, 3, size=img.shape, dtype=np.int16)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def with_rect(frame, x, y, w, h, value=250):
+    out = frame.copy()
+    out[y:y + h, x:x + w] = value
+    return out
+
+
+def cfg_for_test(**over):
+    cfg = ChangeDetectionConfig()
+    cfg.analysis_width = 320
+    cfg.analysis_height = 180
+    cfg.tile_cols = 16
+    cfg.tile_rows = 9
+    cfg.persist_hits = 2
+    cfg.persist_span_s = 0.0      # 测试里不等待
+    for k, v in over.items():
+        setattr(cfg, k, v)
+    return cfg
+
+
+def test_first_frame_initializes_reference():
+    det = ChangeDetector(cfg_for_test())
+    a = det.analyze(make_frame(), ts=100.0)
+    assert a.has_change is False
+    assert a.trigger_reason == "reference_init"
+    assert det.ref.reference is not None
+
+
+def test_identical_frames_are_silent():
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    f = make_frame()
+    det.analyze(f, ts=0.0)
+    for i in range(1, 4):
+        a = det.analyze(f, ts=float(i))
+        assert a.has_change is False, a.to_dict()
+
+
+def test_small_bright_rect_is_detected():
+    """小区域保护：整图 SSIM 很高时，局部变化仍要进入候选。"""
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    for i in range(5):           # 建立稳定统计
+        det.analyze(base, ts=float(i))
+    changed = with_rect(base, 40, 60, 14, 14)   # 约 0.34% 面积
+    a = det.analyze(changed, ts=10.0)
+    assert a.has_change is True, a.to_dict()
+    assert a.regions, "应至少产出一个区域"
+    assert a.trigger_reason in {"tile_z", "ssim_local"}
+
+
+def test_small_dark_rect_is_detected():
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    for i in range(5):
+        det.analyze(base, ts=float(i))
+    changed = with_rect(base, 200, 90, 12, 12, value=10)
+    a = det.analyze(changed, ts=10.0)
+    assert a.has_change is True
+
+
+def test_global_brightness_is_illumination_not_change():
+    """开灯：整体变亮，应判为光照，不产生事件。"""
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    base = make_frame(base=90)
+    for i in range(5):
+        det.analyze(base, ts=float(i))
+    brighter = np.clip(base.astype(np.int16) + 45, 0, 255).astype(np.uint8)
+    a = det.analyze(brighter, ts=10.0)
+    assert a.illumination_explained is True, a.to_dict()
+    assert a.has_change is False
+
+
+def test_camera_shift_marks_camera_moved_or_compensates():
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    for i in range(5):
+        det.analyze(base, ts=float(i))
+    shifted = np.roll(base, 20, axis=1)     # 大幅平移
+    a = det.analyze(shifted, ts=10.0)
+    # 大幅位移应被识别为相机移动，而不是物品变化
+    assert a.camera_moved is True or a.has_change is False, a.to_dict()
+
+
+def test_tiny_noise_does_not_trigger():
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    for i in range(8):
+        det.analyze(base, ts=float(i))
+    noisy = np.clip(base.astype(np.int16) + np.random.default_rng(7).integers(-1, 2, base.shape), 0, 255).astype(np.uint8)
+    a = det.analyze(noisy, ts=10.0)
+    assert a.has_change is False
+
+
+def test_dark_frame_is_skipped_as_too_dark():
+    """Pi 实测：夜间全黑画面会在平坦区域产生极大 z 分数 → 必须早退。"""
+    cfg = cfg_for_test()
+    det = ChangeDetector(cfg)
+    normal = make_frame(base=120)
+    det.analyze(normal, ts=0.0)
+    dark = make_frame(base=2, seed=3)     # 几乎全黑
+    a = det.analyze(dark, ts=1.0)
+    assert a.has_change is False
+    assert a.trigger_reason == "too_dark"
+
+
+def test_tile_abs_floor_suppresses_flat_region_noise():
+    """平坦区域 1–2 个灰度抖动不应被放大成 z 分数。"""
+    from findy.edge.change_detection import TileStats, tile_means
+
+    cfg = cfg_for_test(tile_abs_floor=3.0)
+    stats = TileStats(cfg.tile_rows, cfg.tile_cols, history=10)
+    base = make_frame(base=100)
+    means = tile_means(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY), cfg.tile_rows, cfg.tile_cols)
+    for _ in range(10):
+        stats.update(means)
+    jitter = means + 1.0        # 只差 1 个灰度，低于 abs_floor
+    z = stats.zscores(jitter, abs_floor=cfg.tile_abs_floor)
+    assert float(z.max()) == 0.0
+
+    bigger = means + 6.0        # 超过 abs_floor
+    z2 = stats.zscores(bigger, abs_floor=cfg.tile_abs_floor)
+    assert float(z2.max()) > 0.0
+
+
+def test_config_roundtrip_and_defaults():
+    cfg = ChangeDetectionConfig()
+    d = cfg.to_dict()
+    assert d["persist_hits"] >= 2
+    assert 0 < d["ssim_silence"] <= 1
+    assert d["min_area_ratio"] > 0
+
+
+# ---------------------------------------------------------------------------
+# 事件状态机
+# ---------------------------------------------------------------------------
+from findy.edge.change_detection import ChangeAssessment, ChangeRegion  # noqa: E402
+
+
+def mk_assessment(ts, regions=None, score=0.8, change=True):
+    regions = regions or [ChangeRegion(0.1, 0.1, 0.1, 0.1, 0.004, z=10.0)]
+    return ChangeAssessment(
+        has_change=change, score=score, regions=regions if change else [],
+        ssim_global=0.9 if change else 0.99, trigger_reason="tile_z" if change else "",
+        ts=ts,
+    )
+
+
+def test_state_machine_requires_persistence():
+    sm = EventStateMachine(cfg_for_test(persist_hits=3, persist_span_s=0.0))
+    assert sm.update(mk_assessment(1.0)) is None      # 1 次
+    assert sm.update(mk_assessment(1.5)) is None      # 2 次
+    ev = sm.update(mk_assessment(2.0))                # 3 次 → 确认
+    assert ev is not None
+    assert ev.event_type
+    assert ev.dedupe_key
+
+
+def test_state_machine_dedupes_within_cooldown():
+    cfg = cfg_for_test(persist_hits=2, persist_span_s=0.0, cooldown_s=30.0)
+    sm = EventStateMachine(cfg)
+    sm.update(mk_assessment(1.0)); ev1 = sm.update(mk_assessment(1.2))
+    assert ev1 is not None
+    # 冷却期内同一位置再来一次（弱变化）→ 不重复出事件
+    sm.update(mk_assessment(2.0, score=0.4)); ev2 = sm.update(mk_assessment(2.2, score=0.4))
+    assert ev2 is None
+
+
+def test_state_machine_resets_on_silence():
+    sm = EventStateMachine(cfg_for_test())
+    sm.update(mk_assessment(1.0))
+    assert sm.state == "SUSPECT"
+    sm.update(mk_assessment(1.5, change=False))
+    assert sm.state == "STABLE"
+
+
+def test_regions_cluster_merge_close_boxes():
+    sm = EventStateMachine(cfg_for_test())
+    a = ChangeRegion(0.10, 0.10, 0.05, 0.05, 0.002, z=8)
+    b = ChangeRegion(0.58, 0.10, 0.05, 0.05, 0.002, z=8)
+    merged = sm._cluster([a, b])
+    assert len(merged) == 2   # 距离远，不合并
+    c = ChangeRegion(0.115, 0.105, 0.05, 0.05, 0.002, z=8)
+    merged2 = sm._cluster([a, c])
+    assert len(merged2) == 1  # 重叠，合并
+# ---------------------------------------------------------------------------
+# 集成：ChangePipeline（检测 + 状态机 + 参考帧提交）
+# ---------------------------------------------------------------------------
+from findy.edge.change_detection import ChangePipeline  # noqa: E402
+
+
+def test_pipeline_emits_event_and_rebaselines():
+    cfg = cfg_for_test(persist_hits=2, persist_span_s=0.0, auto_rebaseline_s=60.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    frame_list = [base] * 4 + [with_rect(base, 40, 60, 14, 14)] * 3
+    events = []
+    for i, f in enumerate(frame_list):
+        a, ev = pipe.process(f, ts=float(i))
+        if ev:
+            events.append(ev)
+    assert len(events) == 1, f"应只出 1 个事件，实际 {len(events)}"
+    assert pipe.stats["events"] == 1
+    # 事件后参考帧应被更新为 after 帧
+    assert pipe.detector.ref.updated_reason == "event"
+
+
+def test_pipeline_auto_rebaseline_stops_permanent_alarm():
+    """30 分钟 soak 实测问题：不提交参考帧会永久报警。兜底必须生效。"""
+    cfg = cfg_for_test(persist_hits=99, persist_span_s=0.0, auto_rebaseline_s=5.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    pipe.process(base, ts=0.0)
+    changed = with_rect(base, 40, 60, 14, 14)
+    reasons = []
+    for i in range(1, 40):
+        a, _ = pipe.process(changed, ts=float(i))
+        reasons.append(a.trigger_reason)
+    assert "auto_rebaseline" in reasons, "持续告警必须被兜底重置"
+    assert pipe.stats["rebaselines"] >= 1
+    # 重置后应回到静默
+    assert reasons[-1] in {"silent", "below_threshold", "auto_rebaseline"}, reasons[-3:]
+
+
+def test_pipeline_snapshot_fields():
+    pipe = ChangePipeline(cfg_for_test())
+    pipe.process(make_frame(), ts=0.0)
+    snap = pipe.snapshot()
+    for key in ("frames", "change_frames", "events", "rebaselines", "change_ratio", "state"):
+        assert key in snap
+    assert 0.0 <= snap["change_ratio"] <= 1.0

@@ -1,0 +1,159 @@
+# Build artifacts and local caches
+.tmp/
+.tmp_store/
+pytest-of-*/
+node_modules/
+.pnpm-store/
+*.log
+__pycache__/
+.pylibs/
+
+# Python virtualenv / dependencies
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Findy runtime data (images, database, models) - never commit
+/data/
+/models/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Local secrets / config overrides
+config/findy.local.yaml
+.env
+
+# 用户从工作台下载的验收导出（可能含真实设备/隐私信息，不提交）
+findy-acceptance-run-*.json
+
+# 用户调研资料（明确不推送远程 GitHub；本地文件必须保留，仅从 Git 索引移除）
+/Findyy_一页纸结论_2026-10.docx
+/Findyy_一页纸结论_2026-10.pdf
+/Findyy_市场调研报告_2026-10.docx
+/Findyy_市场调研报告_2026-10.pdf
+/Findyy_竞品对比矩阵_2026-10.xlsx
+/Findyy_需求证据台账_2026-10.xlsx
+/桌面记忆相机_竞品与市场数据_2026-10-22.md
+/调研_找不到东西_公开证据采集.md
+# 同类调研产物（2026-11 新增，同样仅本地保留）
+/Findy_Intelligent_Vision_Deep_Research_V1.md
+/Findy_智能视觉调研_执行摘要_V1.md
+/Findy_独立智能硬件产品架构调研报告_2026-11.docx
+/Findy_独立智能硬件产品架构调研报告_2026-11.md
+/Findy_独立智能硬件产品架构调研报告_2026-11.pdf
+
+# 本地数据集原始图像（隐私数据，不推送；清单/标注见 datasets/）
+/data/datasets/
+# 调研原始资料/专利 PDF：仅本地保留，不进入 Git（精确路径，不忽略整个 research）
+/research/raw/CN109993045A.pdf
+/research/raw/CN109993045A.txt
+
+# ---------------------------------------------------------------------------
+# R0 protection additions (2026-11-27)
+# 目标：源码/测试/文档可入库；运行产物、媒体、模型权重、第三方资料与个人信息不入库。
+# 被忽略的内容仍保留在本机，并由
+# docs/architecture/findy_r0_baseline_and_migration_readiness.md
+# 与 R0 保护副本（仓库外）共同记录，不做删除。
+# ---------------------------------------------------------------------------
+
+# 本地模型权重（体积大且许可不可追溯）
+/yolo26s.pt
+*.onnx
+*.pt
+*.safetensors
+
+# 工具在仓库根留下的 pip 临时目录 / pytest / inductor 临时目录
+/pip-install-*/
+/pip-unpack-*/
+/pip-ephem-wheel-cache-*/
+/pip-build-tracker-*/
+/pip-uninstall-*/
+/tmpb98v03p4/
+/tmpqafrphhg/
+/torchinductor_*/
+/findy_r0/
+/.r0_work/
+
+# 本地 agent / 工具状态
+/.workbuddy/
+
+# 宣传站构建产物与依赖树（源码入库，构建产物不入库）
+/node_modules/
+/brand-site/node_modules/
+/brand-site/.astro/
+/brand-site/dist/
+/brand-site-versions/
+/brand-site-pages/
+
+# UI 截图与证据二进制：可能包含用户物品照片，仅本地保留
+/docs/evidence/**/*.png
+/docs/evidence/**/*.jpg
+/docs/evidence/**/*.jpeg
+/docs/evidence/**/*.webp
+/docs/evidence/**/*.mp4
+/docs/evidence/**/*.html
+/docs/evidence/**/*.css
+/docs/evidence/**/*.js
+/docs/evidence/**/*.svg
+/docs/evidence/**/*.ico
+/docs/evidence/**/*.webmanifest
+
+# 宣传站：独立交付物（含 11MB 媒体资产），源码保留在本机与仓库外保护副本，不入本仓库基线
+/brand-site/
+
+# 第三方厂商 datasheet PDF 与生成图（本地研究资料）
+/research/hardware/*.pdf
+/research/hardware/*.png
+/research/vision_v1/**/*.png
+
+# 含个人对话/截图内容的本地收集材料（隐私：不入 Git）
+/tools/wx_intake/
+
+# Ground Truth 真实素材：只保留目录与规范，媒体文件（照片/视频）永不入 Git
+/tests/fixtures/ground_truth/images/*
+!/tests/fixtures/ground_truth/images/.gitkeep
+/tests/fixtures/ground_truth/videos/*
+!/tests/fixtures/ground_truth/videos/.gitkeep
+
+# ===========================================================================
+# 仓库清洁规则（2026-11-28）
+# 目标：代码/测试/文档入库；调研资料、无关产物、含个人信息或设备标识的
+# 证据文件一律不入库（文件保留在本机，不删除）。
+# ===========================================================================
+
+# --- 市场调研与商业资料（与产品代码无关）---
+/report.md
+/assets/charts/
+/Findy_Intelligent_Vision_Deep_Research_V1.md
+/Findy_*.md
+/Findy_*.docx
+/Findy_*.pdf
+/Findy_*.xlsx
+/Findyy_*.docx
+/Findyy_*.pdf
+/Findyy_*.xlsx
+/桌面记忆相机_*.md
+/调研_*.md
+
+# --- 内部协作与个人环境记录（含本机路径、其他项目、账号环境信息）---
+/docs/collab/
+/docs/feishu-collab/
+
+# --- 设备证据与运行证据（含设备 MAC/串口/屏幕文本快照，涉隐私）---
+/docs/evidence/
+
+# --- 历史硬件（ESP32-S3-EYE 已降级为历史验证设备）的归档数据集 ---
+/datasets/real_esp32_m1/
+
+# --- 本机研究资料（体积大、含第三方资料）---
+/research/
+
+# --- 本地验收导出（可能含真实设备与隐私信息）---
+/findy-acceptance-run-*.json
+
+# --- 素材工作台导出与哈希清单（含真实素材路径，不入库）---
+/tests/fixtures/ground_truth/_hashes.csv
+/tests/fixtures/ground_truth/manifest_local.csv

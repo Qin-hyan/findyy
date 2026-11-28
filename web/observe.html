@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/brand/png/app-icon/findy-app-192.png?v=c360e51c8471" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta property="og:site_name" content="Findy" />
+  <meta property="og:image" content="/brand/og-image-1200x630.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <title>最近观察 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/movement.css?v=20261127-revert1" />
+</head>
+<body class="app-main" data-page="observe">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe" class="is-active" aria-current="page">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+      <div class="app-header-actions">
+        <span class="avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3.2"/><path d="M5.2 20c.4-3.7 3-6 6.8-6s6.4 2.3 6.8 6"/></svg>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-page observe-page">
+    <header class="page-heading observe-heading wm-enter" style="--enter-delay: 0ms">
+      <div>
+        <h1>最近观察</h1>
+      </div>
+      <span class="filter-pill" id="source-pill" title="当前采集源（由 /api/status 实时读取）">采集源读取中…</span>
+    </header>
+
+    <section class="observe-feature wm-enter" style="--enter-delay: 50ms" aria-label="最近一次观察">
+      <div class="capture-stage">
+        <div class="viewport" id="viewport">
+          <div class="placeholder" id="viewport-placeholder">
+            <p>还没有抓拍记录</p>
+          </div>
+          <img id="capture-img" alt="最近一次抓拍" hidden />
+
+          <div class="stage-badges" aria-live="polite">
+            <span class="stage-badge stage-time" id="capture-time">—</span>
+            <span class="stage-badge stage-quality" id="capture-quality" hidden></span>
+            <span class="stage-badge" id="stage-privacy" hidden></span>
+            <span class="stage-badge" id="stage-superres" hidden></span>
+            <span class="stage-badge" id="stage-detections">—</span>
+            <span class="source-badge src-unknown" id="capture-source">未知来源</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="observe-summary">
+        <div class="observe-summary-top">
+          <span class="source-badge src-unknown" id="observe-feature-source">来源读取中</span>
+          <span class="observe-id" id="observe-capture-id">—</span>
+        </div>
+        <time class="observe-time" id="observe-time">正在读取…</time>
+        <p class="observe-zone" id="observe-zone">最近一次抓拍</p>
+        <a class="last-recognized-link" id="last-recognized-link" href="#" hidden>最近识别帧 →</a>
+
+        <div class="observe-detected">
+          <div class="observe-detected-head">
+            <span>识别到的物品</span>
+            <strong id="observe-detected-count">—</strong>
+          </div>
+          <div class="observe-detected-list" id="observe-detected-list">
+            <span class="muted small">正在加载检测结果…</span>
+          </div>
+        </div>
+
+        <div class="observe-actions">
+          <button type="button" class="pending-btn is-primary" id="capture-btn">立即观察一次</button>
+          <span class="observe-auto-state" id="observe-auto-state">智能观察状态读取中…</span>
+          <a class="text-button" href="/settings">观察与识别设置 <span aria-hidden="true">→</span></a>
+          <a class="text-button" href="/mobile" target="_blank" rel="noopener">手机采集端 <span aria-hidden="true">↗</span></a>
+          <span class="observe-status" id="capture-status"></span>
+          <a class="pending-btn" id="capture-next" href="/unknown" hidden></a>
+        </div>
+      </aside>
+    </section>
+
+    <section class="cloud-vlm-panel wm-enter" id="cloud-vlm-panel" hidden style="--enter-delay: 140ms" aria-label="云端视觉识别">
+      <div class="section-head section-head-spaced">
+        <h2>识别结果</h2>
+        <span class="muted small" id="cloud-vlm-meta"></span>
+      </div>
+      <div id="cloud-vlm-body" class="cloud-vlm-body"></div>
+    </section>
+
+    <section class="observe-history wm-enter" id="object-movements" style="--enter-delay: 170ms" aria-label="物品移动记录">
+      <div class="section-head section-head-spaced">
+        <div>
+          <h2>物品移动记录</h2>
+          <p class="muted small" id="movement-summary">按物品归类 · 同一位置重复观察不会生成移动记录</p>
+        </div>
+        <span class="filter-pill" id="movement-pending-pill" hidden></span>
+      </div>
+      <div class="movement-board" id="observe-items">
+        <p class="empty-note">正在读取物品观察历史…</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
+    <p class="muted small"><a href="/workbench">验收工作台</a> · <a href="/lab">历史图片实验室</a></p>
+  </footer>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/app.js?v=20261127-revert1"></script>
+</body>
+</html>
