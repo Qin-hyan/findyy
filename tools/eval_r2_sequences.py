@@ -58,7 +58,7 @@ def load_gt_sessions(gt_root: Path) -> list[dict]:
         if path.name.endswith(".events.json"):
             continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
         except Exception:
             continue
         if "shot_id" in payload or "session_id" not in payload:
@@ -137,8 +137,12 @@ def evaluate_clip(clip_dir: Path, *, fps: float, cfg: ChangeDetectionConfig,
     }
 
 
-def scene_id_from_dir(name: str) -> str:
-    # 目录名形如 20261128_desk1_s1
+def scene_id_from_dir(name: str, sessions: list[dict] | None = None) -> str:
+    """目录名 → 场景 id。优先剥掉 session 前缀，支持 s1_trim190_240 这类派生片段。"""
+    for session in sessions or []:
+        prefix = f"{session.get('session_id', '')}_"
+        if prefix and name.startswith(prefix):
+            return name[len(prefix):]
     return name.rsplit("_", 1)[-1]
 
 
@@ -152,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-frames", type=int, default=0, help="每段最多跑多少帧（0=全部）")
     parser.add_argument("--t-match", type=float, default=5.0, help="事件级匹配时间窗（秒）")
     parser.add_argument("--prune-first", type=int, default=0, help="跳过每段开头 N 帧（等曝光/人离开画面）")
+    parser.add_argument("--no-rois", action="store_true", help="忽略 annotations/*.rois.json 里的排除区")
     args = parser.parse_args(argv)
 
     gt_root = Path(args.gt_root)
@@ -159,14 +164,27 @@ def main(argv: list[str] | None = None) -> int:
     gt_by_scene = gt_events_by_scene(sessions)
 
     cfg = ChangeDetectionConfig()
+    # 交互设备排除区（鼠标/键盘）：工作台画框后写入 annotations/<session>.rois.json
+    rois_all: list[list[float]] = []
+    if not args.no_rois:
+        for session in sessions:
+            for path in (gt_root / "annotations").glob(f"{session.get('session_id','')}.rois.json"):
+                try:
+                    rois_all.extend(json.loads(path.read_text(encoding="utf-8")).get("rois") or [])
+                except Exception:
+                    pass
+    if rois_all:
+        cfg.exclude_regions = tuple(tuple(r) for r in rois_all)
+        print(f"[rois] 已载入 {len(rois_all)} 个排除区")
+
     clips = sorted(p for p in (gt_root / "videos").iterdir() if p.is_dir())
     if args.only:
         wanted = {x.strip() for x in args.only.split(",") if x.strip()}
-        clips = [c for c in clips if scene_id_from_dir(c.name) in wanted]
+        clips = [c for c in clips if scene_id_from_dir(c.name, sessions) in wanted]
 
     results = []
     for clip in clips:
-        scene = scene_id_from_dir(clip.name)
+        scene = scene_id_from_dir(clip.name, sessions)
         print(f"[run] {clip.name} ...", flush=True)
         res = evaluate_clip(clip, fps=args.fps, cfg=cfg,
                             max_frames=args.max_frames or None)
