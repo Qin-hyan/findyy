@@ -86,6 +86,17 @@ git push -u origin feature/pi5-edge-architecture
 | 私密路径 | **0**（已校验 data/models/docs/evidence/research/report.md/assets/charts/datasets/real_esp32_m1/docs/collab/docs/feishu-collab/tools/wx_intake 均不在树中） |
 | 设备 MAC 字符串 | **0**（已校验） |
 
+**推送记录（2026-11-28 14:0x）**
+
+| 项 | 值 |
+|---|---|
+| 远端 | `origin` → `https://github.com/Qin-hyan/findyy.git` |
+| 推送命令 | `git push -u origin pi5-edge-snapshot:pi5-edge-snapshot` |
+| 结果 | ✅ 新建远端分支 `origin/pi5-edge-snapshot` = `821a87c` |
+| `main` | **未改动**（远端 main 仍为 `35c25f7`） |
+| 本地完整历史分支 | `feature/pi5-edge-architecture`（32 个提交）**仍在本地，未推送** |
+| 首次尝试 | 失败（`Connection was reset`）：当时热点网络到 github.com 443 不通；重试时 TCP 443 已可连通，属网络抖动 |
+
 推送命令（需要你先把远端私有仓库建好）：
 
 ```bash
