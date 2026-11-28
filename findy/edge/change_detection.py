@@ -87,9 +87,21 @@ class ChangeDetectionConfig:
     illumination_explained_ratio: float = 0.80
     illumination_min_coverage: float = 0.60
 
-    # 持续性
+    # 持续性（旧事件状态机用；新流程改用"稳定后比对"）
     persist_hits: int = 2
     persist_span_s: float = 1.5
+    # 稳定后比对（settle-compare）：
+    #   变化期间只累积"挂起事件"；等画面稳定 settle_s 秒后，再把稳定帧与
+    #   "变化前的参考帧"对比。仍然不同 → 真实变化；恢复原样 → 瞬态
+    #   （手经过/灯光闪烁），直接丢弃。这是区分"手在动"与"东西被挪走"的关键。
+    settle_s: float = 2.0
+    min_pending_s: float = 0.4
+    max_pending_s: float = 30.0
+    # "静帧"判据：相邻两帧的平均绝对差与变化像素占比都足够小才算画面稳定。
+    # 有了它就不必依赖"检测器说没变化"——物品真的被挪走后检测器仍会一直报
+    # 变化（参考帧还是旧的），但画面本身是静止的，此时才能进入 settle-compare。
+    quiet_mean_abs_diff: float = 2.0
+    quiet_changed_ratio: float = 0.002
 
     # 合并/去重
     merge_region_iou: float = 0.2
@@ -697,6 +709,41 @@ class ChangeDetector:
                 assessment.trigger_reason = "auto_rebaseline"
         return assessment
 
+    def compare_frames(self, before_bgr: np.ndarray, after_bgr: np.ndarray,
+                       ts: float | None = None) -> ChangeAssessment:
+        """对比两张**原始 BGR 帧**（稳定帧 vs 变化前参考帧）。
+
+        这是 settle-compare 判定：只有"稳定后仍然不同"才算真实变化，
+        手经过/灯光闪烁会在稳定后恢复原样，从而被丢弃。
+        """
+        ts = _now() if ts is None else ts
+        g1 = to_analysis_gray(before_bgr, self.cfg)
+        g2 = to_analysis_gray(after_bgr, self.cfg)
+        ssim_g = _ssim_global(g1, g2)
+        is_illum, illum_score = illumination_explained(g1, g2, self.cfg)
+        diff = cv2.absdiff(g1, g2)
+        threshold = int(max(self.cfg.tile_abs_floor, 12))
+        min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
+        regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px, cfg=self.cfg)
+        biggest = max((r.area_ratio for r in regions), default=0.0)
+        persistent = bool(regions) and (
+            ssim_g < self.cfg.ssim_local_candidate
+            or biggest >= self.cfg.min_area_ratio * 2.0
+        ) and not is_illum
+        score = 0.0
+        if persistent:
+            strength = min(1.0, max((r.z for r in regions), default=0.0) / max(1e-6, self.cfg.tile_z_threshold * 2))
+            score = min(1.0, 0.5 * strength + 0.3 * min(1.0, biggest / 0.02) + 0.2 * (1.0 - ssim_g))
+        return ChangeAssessment(
+            has_change=persistent,
+            score=float(score),
+            regions=regions if persistent else [],
+            ssim_global=ssim_g,
+            trigger_reason=("illumination" if is_illum else "settle_compare"),
+            illumination_explained=bool(is_illum),
+            ts=ts,
+        )
+
     def commit_reference(self, frame_bgr: np.ndarray, ts: float, reason: str = "event") -> None:
         """事件确认后把 after 帧设为新参考帧。"""
         gray = to_analysis_gray(frame_bgr, self.cfg)
@@ -813,6 +860,51 @@ class EventStateMachine:
         self._first_hit_ts = None
         return event
 
+    def emit(
+        self,
+        assessment: ChangeAssessment,
+        *,
+        ref_phash: int | None = None,
+        started_at: float | None = None,
+    ) -> ChangeEvent | None:
+        """直接按"已确认的变化"出事件（settle-compare 流程用）。
+
+        与 :meth:`update` 的区别：不再按"命中次数"累积持续性——持续性已由
+        "稳定仍在变化"这件事本身保证；这里只做区域合并、去重键与冷却。
+        """
+        if not assessment.has_change or not assessment.regions:
+            return None
+        ts = assessment.ts or _now()
+        clusters = self._cluster(assessment.regions)
+        if not clusters:
+            return None
+        event_type = self._event_type(clusters)
+        key = self._dedupe_key(clusters[0], event_type, ref_phash)
+        if ts < self._cooldown_until.get(key, 0.0):
+            self.state = "COOLDOWN"
+            return None
+        self._counter += 1
+        event = ChangeEvent(
+            event_uid=f"evt-{self.camera_id}-{self._counter:06d}",
+            event_type=event_type,
+            started_at=float(started_at if started_at is not None else ts),
+            confirmed_at=ts,
+            regions=clusters,
+            confidence=float(min(1.0, max(assessment.score, 0.5))),
+            trigger_reason=assessment.trigger_reason or "settle_compare",
+            dedupe_key=key,
+            scores={
+                "region_strength": max((r.z for r in clusters), default=0.0),
+                "area": max((r.area_ratio for r in clusters), default=0.0),
+                "ssim_global": assessment.ssim_global,
+                "score": assessment.score,
+            },
+        )
+        self._cooldown_until[key] = ts + self.cfg.cooldown_s
+        self._recent_events.append(event)
+        self.state = "CONFIRMED"
+        return event
+
     def recent_events(self, limit: int = 20) -> list[dict[str, Any]]:
         return [e.to_dict() for e in self._recent_events[-limit:]]
 
@@ -826,15 +918,23 @@ def describe_config(cfg: ChangeDetectionConfig | None = None) -> dict[str, Any]:
         "note": "阈值是设计初值，尚未用真实复杂桌面数据标定（GT 数据集 BLOCKED）",
     }
 class ChangePipeline:
-    """检测器 + 事件状态机的最小集成（R3 的接线点）。
+    """检测器 + 事件状态机的集成（settle-compare 流程）。
 
-    调用方只需 ``pipeline.process(frame_bgr, ts)``：
+    为什么不是"命中 N 次就出事件"
+    ------------------------------
+    真实桌面里手会一直动。按"连续 N 帧有变化"确认，会把整段手势判定为变化，
+    实测 3221 帧里 78–96% 被判变化、产生 229 个事件，完全不可用。
 
-    * 返回 ``(assessment, event|None)``；
-    * 事件确认时**自动**把当前帧提交为新参考帧，避免"报警后参考帧不更新"
-      导致永久误报（30 分钟 soak 实测：不接线时 85.6% 帧持续报警）。
+    正确做法是**等画面稳定后再比对**：
 
-    这里不做落库、不做上传——那些属于 Event Manager / Upload Scheduler。
+    1. 检测到变化 → 记下"变化前的稳定帧"，进入 pending（不发事件）；
+    2. 变化持续期间只更新 pending（不重复发事件、不反复更新参考帧）；
+    3. 画面稳定 ``settle_s`` 秒（或 pending 超过 ``max_pending_s``）后：
+       - 把"当前稳定帧"与"变化前稳定帧"对比（:meth:`ChangeDetector.compare_frames`）；
+       - **仍然不同** → 真实变化 → 出事件（before=变化前帧，after=稳定帧）；
+       - **恢复原样** → 瞬态（手经过/灯光闪）→ 丢弃，并刷新参考帧。
+
+    这样 S9（挥手）在稳定后画面复原，不会出事件；S1–S8（物品真的变了）会出。
     """
 
     def __init__(
@@ -846,23 +946,93 @@ class ChangePipeline:
         self.cfg = cfg or ChangeDetectionConfig()
         self.detector = ChangeDetector(self.cfg)
         self.state_machine = EventStateMachine(self.cfg, camera_id=camera_id)
-        self.stats = {"frames": 0, "change_frames": 0, "events": 0, "rebaselines": 0}
+        self.stats = {
+            "frames": 0, "change_frames": 0, "events": 0,
+            "rebaselines": 0, "pending_started": 0, "transient_discarded": 0,
+        }
+        self._pending: dict[str, Any] | None = None
+        self._last_stable_frame = None
+        self._prev_gray = None
 
-    def process(self, frame_bgr: np.ndarray, ts: float | None = None):
+    # ------------------------------------------------------------------
+    def _start_pending(self, frame, ts: float, score: float) -> None:
+        self._pending = {
+            "before": self._last_stable_frame if self._last_stable_frame is not None else frame,
+            "started_at": ts,
+            "last_change_at": ts,
+            "score": score,
+        }
+        self.stats["pending_started"] += 1
+
+    def _quiet(self, frame_bgr) -> bool:
+        """相邻帧是否"几乎没动"（用于判断画面是否已稳定）。"""
+        import cv2 as _cv2
+
+        gray = to_analysis_gray(frame_bgr, self.cfg)
+        if self._prev_gray is None:
+            self._prev_gray = gray
+            return False
+        diff = _cv2.absdiff(self._prev_gray, gray)
+        mean_abs = float(diff.mean())
+        changed = float((diff > 12).mean())
+        self._prev_gray = gray
+        return mean_abs <= self.cfg.quiet_mean_abs_diff and changed <= self.cfg.quiet_changed_ratio
+
+    def process(self, frame_bgr, ts: float | None = None):
+        """喂一帧，返回 ``(assessment, event|None)``。"""
+        quiet = self._quiet(frame_bgr)
         assessment = self.detector.analyze(frame_bgr, ts=ts)
+        ts = assessment.ts
         self.stats["frames"] += 1
         if assessment.trigger_reason == "auto_rebaseline":
             self.stats["rebaselines"] += 1
-        event = None
         if assessment.has_change:
             self.stats["change_frames"] += 1
-            event = self.state_machine.update(
-                assessment, ref_phash=self.detector.ref.phash()
-            )
-            if event is not None:
-                self.stats["events"] += 1
-                self.detector.commit_reference(frame_bgr, assessment.ts, "event")
-        return assessment, event
+
+        # ---- 画面仍在动：只累积挂起事件 ----
+        if not quiet:
+            if self._pending is None:
+                if assessment.has_change:
+                    self._start_pending(frame_bgr, ts, assessment.score)
+            else:
+                self._pending["last_change_at"] = ts
+                self._pending["score"] = max(self._pending["score"], assessment.score)
+            return assessment, None
+
+        # ---- 画面已稳定 ----
+        if self._pending is None:
+            self._last_stable_frame = frame_bgr
+            return assessment, None
+
+        settled_for = ts - self._pending["last_change_at"]
+        pending_for = ts - self._pending["started_at"]
+        if settled_for < self.cfg.settle_s and pending_for < self.cfg.max_pending_s:
+            return assessment, None
+
+        before = self._pending["before"]
+        started_at = self._pending["started_at"]
+        self._pending = None
+
+        verdict = self.detector.compare_frames(before, frame_bgr, ts=ts)
+        if not verdict.has_change:
+            # 瞬态（手经过/灯光闪）：稳定后画面复原 → 丢弃并接受新基准
+            self.stats["transient_discarded"] += 1
+            self.detector.commit_reference(frame_bgr, ts, "transient")
+            self._last_stable_frame = frame_bgr
+            return assessment, None
+
+        event = self.state_machine.emit(
+            verdict, ref_phash=self.detector.ref.phash(), started_at=started_at
+        )
+        if event is not None:
+            self.stats["events"] += 1
+        self.detector.commit_reference(frame_bgr, ts, "event")
+        self._last_stable_frame = frame_bgr
+        return verdict, event
+    def last_reference_frame(self):
+        """当前参考帧（分析用小灰度），供调试/可视化。"""
+        ref = self.detector.ref.reference
+        return None if ref is None else ref.copy()
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -872,5 +1042,9 @@ class ChangePipeline:
             ),
             "state": self.state_machine.state,
             "reference_reason": self.detector.ref.updated_reason,
+            "pending": None if self._pending is None else {
+                "started_at": round(self._pending["started_at"], 2),
+                "last_change_at": round(self._pending["last_change_at"], 2),
+            },
             "recent_events": self.state_machine.recent_events(5),
         }
