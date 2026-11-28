@@ -68,12 +68,16 @@ class EdgeRunner:
         *,
         decode: Callable[[bytes], Any] | None = None,
         clock: Callable[[], float] = time.time,
+        min_stable_mean: float = 8.0,
+        max_stable_mean: float = 245.0,
     ) -> None:
         self.source = source
         self.pipeline = pipeline
         self.event_manager = event_manager
         self._decode = decode or self._default_decode
         self._clock = clock
+        self.min_stable_mean = float(min_stable_mean)
+        self.max_stable_mean = float(max_stable_mean)
         self.status = EdgeRunnerStatus(started_at=clock())
         self.last_result: dict[str, Any] | None = None
         # "before" 帧 = 最近一张**无变化**的原始帧（稳定参考帧），
@@ -118,7 +122,13 @@ class EdgeRunner:
         assessment, event = self.pipeline.process(image, ts=self._clock())
 
         if not assessment.has_change:
-            self._last_stable_frame = image
+            # 只把"可用"的画面记为稳定参考帧：接近全黑/全白（曝光未收敛、
+            # 遮挡、强光过曝）的帧不能作为 before 帧，否则会产生假事件
+            mean = float(image.mean())
+            if self.min_stable_mean <= mean <= self.max_stable_mean:
+                self._last_stable_frame = image
+            else:
+                s.last_error = f"skip unstable frame (mean={mean:.1f})"
             self.last_result = {
                 "ok": True, "stage": "analyze", "has_change": False,
                 "reason": assessment.trigger_reason,
@@ -195,10 +205,13 @@ def build_runner(
     store = EventStore(db)
     store.ensure_schema()
     privacy = PrivacyProcessor(cfg)
+    from pathlib import Path
+
+    data_dir = Path(cfg.data_dir)
     keyframes = KeyframeSelector(
         privacy,
-        base_dir=cfg.data_dir + "/events",
-        rel_root=cfg.data_dir,
+        base_dir=data_dir / "events",
+        rel_root=data_dir,
         source_kind="webcam",
     )
     scheduler = UploadScheduler(
