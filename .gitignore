@@ -157,3 +157,7 @@ findy-acceptance-run-*.json
 # --- 素材工作台导出与哈希清单（含真实素材路径，不入库）---
 /tests/fixtures/ground_truth/_hashes.csv
 /tests/fixtures/ground_truth/manifest_local.csv
+
+# 测试/临时目录（pytest 与工具在仓库根留下的 tempdir）
+/tmp*/
+/pytest-of-*/
