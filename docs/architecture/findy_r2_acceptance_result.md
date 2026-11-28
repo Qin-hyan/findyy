@@ -36,7 +36,7 @@
 离线回放：把每段帧序列按 5 fps 喂给 `ChangePipeline`，统计检出事件，再按场景级/事件级两类口径打分。
 
 ```
-python tools/eval_r2_sequences.py --out reports/r2_eval_v4.json --md reports/r2_eval_v4.md --t-match 10
+python tools/eval_r2_sequences.py --out reports/r2_eval_v5.json --md reports/r2_eval_v5.md --t-match 10
 ```
 
 ## 3. 关键结果
@@ -88,6 +88,7 @@ python tools/eval_r2_sequences.py --out reports/r2_eval_v4.json --md reports/r2_
 | v1（命中计数） | **229** | 2/2 | 手一直在动就被判"连续变化"，78–96% 帧被判变化 → 改用 **settle-compare**：等画面稳定后再把稳定帧与变化前参考帧比对 |
 | v2（settle-compare） | 30 | 0/2 | 静帧判据改为"相邻帧差"（不再依赖检测器说没变化），S9/S10 不再误报 |
 | v3/v4（+合并+区域对比过滤） | 30 | 0/2 | 增加事件合并窗口、区域平均差过滤；s1 仍是 20 个，判断为真实多次操作（未标注） |
+| v5（+挂起启动修正+排除区） | 32 | 0/2 | 修复「小面积变化被下采样后判为静止、挂起永不启动」；新增交互设备排除区；场景级指标不变 |
 
 **核心设计修订**（已写入代码与文档）：
 
