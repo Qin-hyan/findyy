@@ -114,6 +114,12 @@ class ChangeDetectionConfig:
     dynamic_duty_threshold: float = 0.30
     dynamic_z_multiplier: float = 3.0
 
+    # 交互设备排除区（归一化 [x, y, w, h] 列表）。
+    # 鼠标/键盘常驻画面且频繁移动，会被判成"物品变化"。允许把这类区域排除在
+    # 变化判定之外（对应 R0 设计里的"交互设备过滤接口"）。
+    # 代价：被排除区域里真实发生的变化也不会被检出——范围要小、按需启用。
+    exclude_regions: tuple = ()
+
     # 评分权重（内部一致性，和为 1）
     w_region_strength: float = 0.35
     w_area: float = 0.25
@@ -602,7 +608,7 @@ class ChangeDetector:
         is_illum, illum_score = illumination_explained(ref, cur, self.cfg)
 
         # 5) 差分与区域
-        diff = cv2.absdiff(ref, cur)
+        diff = self._mask_exclusions(cv2.absdiff(ref, cur))
         threshold = int(max(self.cfg.tile_abs_floor, 12))
         min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
         regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px,
@@ -709,6 +715,24 @@ class ChangeDetector:
                 assessment.trigger_reason = "auto_rebaseline"
         return assessment
 
+    def _mask_exclusions(self, diff: np.ndarray) -> np.ndarray:
+        """把排除区（鼠标/键盘）从差分图里清零。"""
+        regions = getattr(self.cfg, "exclude_regions", ()) or ()
+        if not regions:
+            return diff
+        h, w = diff.shape[:2]
+        out = diff.copy()
+        for rect in regions:
+            try:
+                x, y, rw, rh = (float(v) for v in rect[:4])
+            except Exception:
+                continue
+            x1, y1 = max(0, int(x * w)), max(0, int(y * h))
+            x2, y2 = min(w, int((x + rw) * w)), min(h, int((y + rh) * h))
+            if x2 > x1 and y2 > y1:
+                out[y1:y2, x1:x2] = 0
+        return out
+
     def compare_frames(self, before_bgr: np.ndarray, after_bgr: np.ndarray,
                        ts: float | None = None) -> ChangeAssessment:
         """对比两张**原始 BGR 帧**（稳定帧 vs 变化前参考帧）。
@@ -721,7 +745,7 @@ class ChangeDetector:
         g2 = to_analysis_gray(after_bgr, self.cfg)
         ssim_g = _ssim_global(g1, g2)
         is_illum, illum_score = illumination_explained(g1, g2, self.cfg)
-        diff = cv2.absdiff(g1, g2)
+        diff = self._mask_exclusions(cv2.absdiff(g1, g2))
         threshold = int(max(self.cfg.tile_abs_floor, 12))
         min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
         regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px, cfg=self.cfg)
@@ -989,12 +1013,18 @@ class ChangePipeline:
         if assessment.has_change:
             self.stats["change_frames"] += 1
 
-        # ---- 画面仍在动：只累积挂起事件 ----
-        if not quiet:
+        # ---- 有变化：累积挂起事件（不论当前帧是否「静止」）----
+        # 小物体出现后画面本身就是静止的；若只在「画面在动」时才开始挂起，
+        # 会永远等不到事件（实测：小面积变化下采样后占比 0.14%，被判为静止）。
+        if assessment.has_change:
             if self._pending is None:
-                if assessment.has_change:
-                    self._start_pending(frame_bgr, ts, assessment.score)
-            else:
+                self._start_pending(frame_bgr, ts, assessment.score)
+
+        # ---- 画面仍在动：刷新"最后活动时间"，先不结算 ----
+        # 注意：只有"画面在动"才刷新 last_change_at。物品停住之后 has_change
+        # 仍会一直为真（参考帧是旧的），若此时也刷新，就永远等不到稳定。
+        if not quiet:
+            if self._pending is not None:
                 self._pending["last_change_at"] = ts
                 self._pending["score"] = max(self._pending["score"], assessment.score)
             return assessment, None

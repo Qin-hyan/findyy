@@ -67,6 +67,12 @@
       font-size:12px;max-height:260px}
   .flash{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f5a4e;color:#eafff9;
          padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:50}
+  #countdown{position:fixed;inset:0;background:rgba(8,10,14,.82);display:none;align-items:center;
+             justify-content:center;flex-direction:column;z-index:80}
+  #countdown.show{display:flex}
+  #countdown .num{font:700 120px/1 ui-monospace,Consolas,monospace;color:var(--accent)}
+  #countdown .tip{color:var(--muted);margin-top:10px;font-size:14px}
+  .mic-on{color:var(--ok)!important;border-color:#2f7f6d!important}
   .flash.show{opacity:1}
   @media(max-width:900px){.preview-wrap{grid-template-columns:1fr}}
 </style>
@@ -132,6 +138,37 @@
     </div>
     <canvas id="canvas" style="display:none"></canvas>
   </div>
+  <div class="card">
+    <h4 style="margin:0 0 8px">采集方式（避免手和鼠标进画面）</h4>
+    <div class="row">
+      <div class="field" style="margin:0"><label>点按钮后延时采集</label>
+        <select id="capDelay">
+          <option value="0">不延时</option>
+          <option value="3" selected>3 秒（推荐）</option>
+          <option value="5">5 秒</option>
+          <option value="10">10 秒</option>
+        </select></div>
+      <div class="field" style="margin:0"><label>打点回溯（记录动作发生的时刻）</label>
+        <select id="markRetro">
+          <option value="0">不回溯</option>
+          <option value="1">1 秒</option>
+          <option value="2" selected>2 秒（推荐）</option>
+          <option value="3">3 秒</option>
+        </select></div>
+      <div class="field" style="margin:0"><label>语音控制</label>
+        <button id="btnVoice">🎤 开启语音（默认关）</button></div>
+    </div>
+    <div class="hint">
+      点“采集/开始录制”后会有倒计时，<b>趁这几秒把手拿开</b>再拍，画面才干净。
+      打点时手会进画面，所以记录的时间会<b>自动往前回退</b>到你做动作的那一刻。
+      键盘也能用：<kbd>1</kbd>–<kbd>8</kbd> 拍对应照片、<kbd>R</kbd> 开始/停止录制、<kbd>M</kbd> 打点（前提是键盘不在画面里）。
+    </div>
+    <div class="warnbox" id="voiceWarn" style="display:none">
+      语音识别用的是浏览器的 Web Speech API：<b>音频会被发到浏览器厂商的服务器</b>（Chrome 走 Google），
+      与 Findy 的隐私原则冲突。因此默认关闭，仅在你明确接受时才用。命令：<code>拍一</code>…<code>拍八</code>、
+      <code>开始录制</code>、<code>停止</code>、<code>记一下</code>。
+    </div>
+  </div>
 </section>
 
 <!-- ============ 2 session ============ -->
@@ -186,6 +223,8 @@
     <div class="row">
       <div class="field"><label>录制帧率</label>
         <select id="recFps"><option value="5">5 帧/秒（推荐）</option><option value="10">10 帧/秒</option><option value="2">2 帧/秒</option></select></div>
+      <div class="field"><label>当前录制场景</label>
+        <select id="recShotSelect"></select></div>
       <div class="field"><label>事件类型（打点用）</label>
         <select id="evType">
           <option value="object_moved">物品移动</option>
@@ -232,6 +271,7 @@
 </section>
 </main>
 <div class="flash" id="flash"></div>
+<div id="countdown"><div class="num" id="cdNum">3</div><div class="tip" id="cdTip">准备中，请把手离开画面</div></div>
 
 <script>
 'use strict';
@@ -438,6 +478,37 @@ function grabJpeg(quality = 0.92) {
   return c.toDataURL('image/jpeg', quality);
 }
 
+/* ---------------- 倒计时 / 延时 ---------------- */
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function countdown(seconds, tip) {
+  if (!seconds || seconds <= 0) return;
+  const box = $('countdown'), num = $('cdNum'), t = $('cdTip');
+  t.textContent = tip || '请把手和鼠标离开画面';
+  box.classList.add('show');
+  for (let i = seconds; i >= 1; i--) {
+    num.textContent = i;
+    await sleep(1000);
+  }
+  box.classList.remove('show');
+}
+
+function recShotOptions() {
+  const sel = $('recShotSelect');
+  if (sel.options.length) return;
+  VIDEO_SHOTS.forEach(s => {
+    const o = document.createElement('option');
+    o.value = s.id; o.textContent = s.name;
+    sel.appendChild(o);
+  });
+}
+
+async function captureDelayed(shot, kind) {
+  const delay = Number($('capDelay').value || 0);
+  await countdown(delay, '即将采集：' + (shot.name || shot.id) + '，请把手离开画面');
+  return capture(shot, kind);
+}
+
 /* ---------------- 采集 ---------------- */
 async function capture(shot, kind) {
   if (!state.session.id) { flash('请先在 02 填 session_id 并保存'); return false; }
@@ -519,7 +590,7 @@ function renderShots() {
   box.querySelectorAll('button[data-shot]').forEach(b => {
     b.addEventListener('click', () => {
       const shot = PHOTO_SHOTS.find(s => s.id === b.dataset.shot);
-      capture(shot, 'photo');
+      captureDelayed(shot, 'photo');
     });
   });
 
@@ -546,8 +617,12 @@ function renderShots() {
 /* ---------------- 录制（帧序列） ---------------- */
 const MAX_REC_FRAMES = 6000;   // 上限保护：5fps 约 20 分钟，防止忘记停止
 
-function startRecording(shotId) {
+async function startRecording(shotId) {
   if (!stream) { flash('请先开启预览'); return; }
+  if (!recTimer) {
+    const delay = Number($('capDelay').value || 0);
+    await countdown(delay, '即将开始录制：' + shotId + '，请把手离开画面后开始动作');
+  }
   if (recTimer) { flash('已在录制 ' + recShot + '，请先按“■ 停止录制”'); return; }
   if (!state.session.id) { flash('请先保存 session'); return; }
   recShot = shotId; recStart = Date.now(); recCount = 0;
@@ -587,16 +662,21 @@ function stopRecording(reason) {
 /* ---------------- 事件打点 ---------------- */
 function markEvent() {
   if (!recTimer) { flash('先开始录制再打点'); return; }
+  const retro = Number($('markRetro').value || 0);
+  const raw = (Date.now() - recStart) / 1000;
+  const stamped = Math.max(0, raw - retro);
   const ev = {
     shot_id: recShot,
-    t: Number(((Date.now() - recStart) / 1000).toFixed(2)),
+    t: Number(stamped.toFixed(2)),
+    raw_t: Number(raw.toFixed(2)),
+    retro_s: retro,
     type: $('evType').value,
     obj: $('evObj').value.trim() || null,
     at: new Date().toISOString()
   };
   state.events.push(ev); saveLS(); renderEvents();
   if (state.serverOk) api('/api/event', { session: state.session.id, shot_id: recShot, event: ev }).catch(() => {});
-  flash('已打点 ' + ev.t + 's');
+  flash('已打点：记录 ' + ev.t.toFixed(1) + 's（实际点击 ' + raw.toFixed(1) + 's，已回溯 ' + retro + 's）', 2600);
 }
 
 function renderEvents() {
@@ -728,6 +808,22 @@ function bind() {
   $('btnMark').addEventListener('click', markEvent);
   // 停止录制：按钮常驻 + Esc 快捷键（旧版按钮会被重渲染删掉，导致停不下来）
   $('btnStopRec').addEventListener('click', () => stopRecording());
+
+  // 键盘：1-8 拍照片、R 录制开关、M 打点（前提：键盘不在画面里）
+  document.addEventListener('keydown', (e) => {
+    if (e.target && ['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.key >= '1' && e.key <= '8') {
+      const shot = PHOTO_SHOTS[Number(e.key) - 1];
+      if (shot) captureDelayed(shot, 'photo');
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (recTimer) stopRecording('键盘 R'); else startRecording($('recShotSelect').value || 's1');
+    } else if (e.key === 'm' || e.key === 'M') {
+      markEvent();
+    }
+  });
+
+  // 语音控制（默认关闭；开启后音频会上传到浏览器厂商）
+  $('btnVoice').addEventListener('click', toggleVoice);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && recTimer) { e.preventDefault(); stopRecording('Esc'); }
   });
@@ -758,8 +854,58 @@ function renderObjects() {
      <div class="muted" style="font-size:11px">${o.appearance || ''} ${o.from ? '· 初始:' + o.from : ''} ${o.to ? '· 最终:' + o.to : ''}</div></div></div>`).join('');
 }
 
+/* ---------------- 语音控制（可选，注意隐私） ---------------- */
+let voiceRec = null, voiceOn = false;
+
+function toggleVoice() {
+  if (voiceOn) {
+    if (voiceRec) { try { voiceRec.stop(); } catch (e) {} }
+    voiceOn = false; voiceRec = null;
+    $('btnVoice').textContent = '🎤 开启语音（默认关）';
+    $('btnVoice').classList.remove('mic-on');
+    $('voiceWarn').style.display = 'none';
+    flash('语音已关闭');
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { flash('当前浏览器不支持语音识别（请用 Chrome/Edge）', 3500); return; }
+  voiceRec = new SR();
+  voiceRec.lang = 'zh-CN';
+  voiceRec.continuous = true;
+  voiceRec.interimResults = false;
+  voiceRec.onresult = (ev) => {
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) handleVoice(ev.results[i][0].transcript.trim());
+    }
+  };
+  voiceRec.onerror = (e) => { flash('语音错误：' + e.error, 3000); };
+  voiceRec.onend = () => { if (voiceOn) { try { voiceRec.start(); } catch (e) {} } };
+  try { voiceRec.start(); } catch (e) { flash('语音启动失败：' + e.message); return; }
+  voiceOn = true;
+  $('btnVoice').textContent = '🎤 语音已开启（点击关闭）';
+  $('btnVoice').classList.add('mic-on');
+  $('voiceWarn').style.display = 'block';
+  flash('语音已开启：拍一~拍八 / 开始录制 / 停止 / 记一下');
+}
+
+function handleVoice(text) {
+  const t = text.replace(/\s/g, '');
+  const cn = { '一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,
+               '1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8 };
+  if (/(停止|停下|结束)/.test(t)) { stopRecording('语音'); return; }
+  if (/(开始|录制|开拍)/.test(t)) { startRecording($('recShotSelect').value || 's1'); return; }
+  if (/(记一下|打点|标记|记下)/.test(t)) { markEvent(); return; }
+  const m = t.match(/拍(.)|采集(.)/);
+  if (m) {
+    const key = m[1] || m[2];
+    const idx = cn[key];
+    if (idx) { captureDelayed(PHOTO_SHOTS[idx - 1], 'photo'); return; }
+  }
+  flash('没听懂：' + text, 2200);
+}
+
 (async function init() {
-  loadLS(); bind(); renderShots(); renderObjects(); renderEvents(); renderChecks();
+  loadLS(); bind(); recShotOptions(); renderShots(); renderObjects(); renderEvents(); renderChecks();
   await detectEnv();
   if (state.serverOk) {
     try { await listCameras(); } catch (e) {}

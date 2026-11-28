@@ -277,3 +277,38 @@ def test_pipeline_snapshot_fields():
                 "pending_started", "transient_discarded", "change_ratio", "state"):
         assert key in snap
     assert 0.0 <= snap["change_ratio"] <= 1.0
+# ---------------------------------------------------------------------------
+# 交互设备排除区（鼠标/键盘）
+# ---------------------------------------------------------------------------
+def test_exclude_region_suppresses_change_inside_it():
+    """把变化区域排除后，不应再被判为变化。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    # 变化发生在 (40,60) 14x14，归一化约 (0.125,0.33,0.044,0.078)
+    # 变化框在分析图(320x180)里约 x 0.083–0.113, y 0.222–0.272，需完整覆盖
+    cfg.exclude_regions = ((0.07, 0.19, 0.08, 0.12),)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    changed = with_rect(base, 40, 60, 14, 14)
+    frames = [base] * 5 + [changed] * 4 + [changed] * 12
+    _, events = run_sequence(pipe, frames)
+    assert events == [], "排除区内变化不应出事件"
+
+
+def test_exclude_region_does_not_hide_change_outside():
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    cfg.exclude_regions = ((0.75, 0.75, 0.20, 0.20),)   # 右下角
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    changed = with_rect(base, 40, 60, 14, 14)           # 左上，未被排除
+    frames = [base] * 5 + [changed] * 4 + [changed] * 12
+    _, events = run_sequence(pipe, frames)
+    assert len(events) == 1, "排除区外的真实变化仍应检出"
+
+
+def test_mask_exclusions_zeroes_only_rect():
+    det = ChangeDetector(cfg_for_test())
+    det.cfg.exclude_regions = ((0.5, 0.5, 0.25, 0.25),)
+    diff = np.full((100, 100), 50, dtype=np.uint8)
+    out = det._mask_exclusions(diff)
+    assert out[55:70, 55:70].max() == 0      # 区域内清零
+    assert out[0:10, 0:10].max() == 50       # 区域外保留
