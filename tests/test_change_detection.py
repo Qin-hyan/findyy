@@ -312,3 +312,29 @@ def test_mask_exclusions_zeroes_only_rect():
     out = det._mask_exclusions(diff)
     assert out[55:70, 55:70].max() == 0      # 区域内清零
     assert out[0:10, 0:10].max() == 50       # 区域外保留
+
+# ---------------------------------------------------------------------------
+# 细长结构（线缆）降权
+# ---------------------------------------------------------------------------
+def test_thin_strip_only_is_ignored():
+    """只有一条细长区域（线缆抖动）时不应出事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    # 与实测线缆同量级：4x14 像素 → 下采样后归一化 0.0083 x 0.0517
+    # （长宽比 6.2、面积 0.043%，与 s9 实测的 7.1 / 0.049% 一致）
+    thin = with_rect(base, 200, 80, 4, 14)
+    v = det.compare_frames(base, thin, ts=10.0)
+    assert v.has_change is False, v.to_dict()
+    assert v.trigger_reason == "thin_structure_ignored"
+
+
+def test_thick_region_still_detected_alongside_thin():
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    img = with_rect(base, 200, 80, 4, 14)       # 细长条（同上量级）
+    img = with_rect(img, 60, 60, 60, 50)        # 正常块
+    v = det.compare_frames(base, img, ts=10.0)
+    assert v.has_change is True
+    assert v.regions, "应保留非细长区域"

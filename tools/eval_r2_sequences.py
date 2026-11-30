@@ -176,23 +176,30 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = ChangeDetectionConfig()
     # 交互设备排除区（鼠标/键盘）：工作台画框后写入 annotations/<session>.rois.json
-    rois_all: list[list[float]] = []
+    # 交互设备排除区（鼠标/键盘）：工作台画框后写入 annotations/<session>.rois.json
+    # 必须按 session 分开：把 A 机位的排除区套到 B 机位的片段上会误杀真实变化
+    rois_by_session: dict[str, tuple] = {}
     if not args.no_rois:
         for session in sessions:
-            for path in (gt_root / "annotations").glob(f"{session.get('session_id','')}.rois.json"):
+            sid = str(session.get("session_id") or "")
+            if not sid:
+                continue
+            for path in (gt_root / "annotations").glob(f"{sid}.rois.json"):
                 try:
-                    rois_all.extend(json.loads(path.read_text(encoding="utf-8")).get("rois") or [])
+                    data = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
+                    rois = data.get("rois") or []
+                    if rois:
+                        rois_by_session[sid] = tuple(tuple(r) for r in rois)
                 except Exception:
                     pass
+    if rois_by_session:
+        print("[rois] " + ", ".join(f"{k}:{len(v)}" for k, v in rois_by_session.items()))
     if args.settle:
         cfg.settle_s = float(args.settle)
     if args.quiet_mean:
         cfg.quiet_mean_abs_diff = float(args.quiet_mean)
     if args.quiet_ratio >= 0:
         cfg.quiet_changed_ratio = float(args.quiet_ratio)
-    if rois_all:
-        cfg.exclude_regions = tuple(tuple(r) for r in rois_all)
-        print(f"[rois] 已载入 {len(rois_all)} 个排除区")
 
     clips = sorted(p for p in (gt_root / "videos").iterdir() if p.is_dir())
     if args.session:
@@ -209,7 +216,15 @@ def main(argv: list[str] | None = None) -> int:
     for clip in clips:
         scene = scene_id_from_dir(clip.name, sessions)
         print(f"[run] {clip.name} ...", flush=True)
-        res = evaluate_clip(clip, fps=args.fps, cfg=cfg,
+        clip_cfg = ChangeDetectionConfig()
+        for key, val in cfg.__dict__.items():
+            if val != getattr(ChangeDetectionConfig(), key, None):
+                setattr(clip_cfg, key, val)
+        for sid, rois in rois_by_session.items():
+            if clip.name.startswith(sid + "_"):
+                clip_cfg.exclude_regions = rois
+                break
+        res = evaluate_clip(clip, fps=args.fps, cfg=clip_cfg,
                             max_frames=args.max_frames or None)
         base_scene = scene.split("_take")[0]        # s5_take2 -> s5
         res["scene"] = scene
