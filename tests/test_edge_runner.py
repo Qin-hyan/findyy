@@ -1,4 +1,4 @@
-﻿"""EdgeRunner 编排单元测试（Mock 相机 + 假隐私，不触碰真实相机）。"""
+"""EdgeRunner 编排单元测试（Mock 相机 + 假隐私，不触碰真实相机）。"""
 from __future__ import annotations
 
 import numpy as np
@@ -170,16 +170,21 @@ def test_runner_run_n_frames(tmp_path):
     assert result["frames"] == 3
 
 def test_runner_skips_overexposed_frame_as_reference(tmp_path):
-    """Pi 实测：相机刚打开首帧接近全白，不能当 before 帧。"""
+    """Pi 实测：相机刚打开首帧接近全白，不能当 before 帧。
+
+    需要推进时钟：settle-compare 要等画面稳定才结算，时钟不动永远等不到。
+    """
     db = _db(tmp_path)
-    mgr, store = _manager(db, tmp_path)
+    mgr, _store = _manager(db, tmp_path)
     white = np.full((180, 320, 3), 252, dtype=np.uint8)   # 过曝帧
-    frames = [white] * 2 + [_frame()] * 3 + [_frame(rect=True)] * 4
-    runner = EdgeRunner(SeqSource(frames), ChangePipeline(_cfg()), mgr, clock=lambda: 1000.0)
+    normal = _frame()
+    frames = [white] * 2 + [normal] * 10 + [_frame(rect=True)] * 8
+    t = {"v": 1000.0}
+    runner = EdgeRunner(SeqSource(frames), ChangePipeline(_cfg()), mgr,
+                        clock=lambda: t["v"])
     for _ in range(len(frames)):
+        t["v"] += 0.25
         runner.step()
-    if store.stats()["total"]:
-        row = store.get(store.due_for_upload(limit=1)[0]["event_uid"]) if store.due_for_upload() else None
-    # 关键断言：过曝帧没有被保留为稳定参考帧
+    # 关键断言：稳定参考帧不是那张过曝帧
     assert runner._last_stable_frame is not None
     assert float(runner._last_stable_frame.mean()) < 200.0
