@@ -252,6 +252,7 @@
         </select></div>
       <div class="field"><label>涉及物品</label><input id="evObj" placeholder="O1 或 O1,O2" style="width:110px"></div>
       <button id="btnMark" disabled>📍 记录事件（当前秒数）</button>
+      <button id="btnUndoMark" disabled>↩ 撤销上次打点</button>
     </div>
     <div class="okbox" id="recStatus">未在录制</div>
     <div class="hint" style="margin:8px 0">
@@ -692,9 +693,24 @@ function markEvent() {
     obj: $('evObj').value.trim() || null,
     at: new Date().toISOString()
   };
-  state.events.push(ev); saveLS(); renderEvents();
+  state.events.push(ev); saveLS(); renderEvents(); btnUndoMark.disabled = false;
   if (state.serverOk) api('/api/event', { session: state.session.id, shot_id: recShot, event: ev }).catch(() => {});
   flash('已打点：记录 ' + ev.t.toFixed(1) + 's（实际点击 ' + raw.toFixed(1) + 's，已回溯 ' + retro + 's）', 2600);
+}
+
+function undoMark() {
+  if (!state.events.length) { flash('没有可撤销的打点'); return; }
+  const last = state.events[state.events.length - 1];
+  const ok = confirm('撤销最后一条打点？\n' + last.shot_id + ' · ' + last.t.toFixed(1) + 's · ' + last.type);
+  if (!ok) return;
+  state.events.pop();
+  saveLS(); renderEvents();
+  // 服务端也追加一条"撤销"记录，便于事后核对
+  if (state.serverOk && state.session.id) {
+    api('/api/event', { session: state.session.id, shot_id: last.shot_id,
+      event: { revoke: true, target_t: last.t, target_type: last.type } }).catch(() => {});
+  }
+  flash('已撤销，剩 ' + state.events.length + ' 条');
 }
 
 function renderEvents() {
@@ -825,6 +841,7 @@ function bind() {
   });
 
   $('btnMark').addEventListener('click', markEvent);
+  $('btnUndoMark').addEventListener('click', undoMark);
   // 停止录制：按钮常驻 + Esc 快捷键（旧版按钮会被重渲染删掉，导致停不下来）
   $('btnStopRec').addEventListener('click', () => stopRecording());
 

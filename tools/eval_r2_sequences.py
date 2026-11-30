@@ -273,6 +273,10 @@ def main(argv: list[str] | None = None) -> int:
         "clips": len(results),
         "frames": total_frames,
         "events_detected": total_events,
+        # 被用户标记为"误打/作废"的 GT 事件数（不计入任何指标，仅作记录）
+        "invalid_events_ignored": sum(
+            1 for s in sessions for e in (s.get("events") or []) if e.get("valid") is False
+        ),
         "scene_level": {
             "positives": len(positives),
             "hit": len(hit),
