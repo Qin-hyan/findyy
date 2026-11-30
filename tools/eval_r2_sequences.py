@@ -68,13 +68,19 @@ def load_gt_sessions(gt_root: Path) -> list[dict]:
 
 
 def gt_events_by_scene(sessions: list[dict]) -> dict[str, list[dict]]:
+    """按 <session_id>_<shot_id> 建索引，避免两个 session 的同名场景串味。"""
     out: dict[str, list[dict]] = {}
     for session in sessions:
+        sid = str(session.get("session_id") or "").strip()
         for event in session.get("events") or []:
             scene = str(event.get("shot_id") or "").strip()
             if not scene:
                 continue
-            out.setdefault(scene, []).append(event)
+            if scene.startswith(sid + "_"):
+                key = scene
+            else:
+                key = f"{sid}_{scene}" if sid else scene
+            out.setdefault(key, []).append(event)
     return out
 
 
@@ -153,10 +159,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(REPO_ROOT / "reports" / "r2_eval.json"))
     parser.add_argument("--md", default=str(REPO_ROOT / "reports" / "r2_eval.md"))
     parser.add_argument("--only", default="", help="逗号分隔的场景 id，如 s1,s9")
+    parser.add_argument("--session", default="", help="只评某个 session（目录名前缀），如 20261201_desk1")
     parser.add_argument("--max-frames", type=int, default=0, help="每段最多跑多少帧（0=全部）")
     parser.add_argument("--t-match", type=float, default=5.0, help="事件级匹配时间窗（秒）")
     parser.add_argument("--prune-first", type=int, default=0, help="跳过每段开头 N 帧（等曝光/人离开画面）")
     parser.add_argument("--no-rois", action="store_true", help="忽略 annotations/*.rois.json 里的排除区")
+    parser.add_argument("--settle", type=float, default=0.0, help="覆盖 settle_s（秒）")
+    parser.add_argument("--quiet-mean", type=float, default=0.0, help="覆盖静帧平均差阈值")
+    parser.add_argument("--quiet-ratio", type=float, default=-1.0, help="覆盖静帧变化像素比阈值")
     args = parser.parse_args(argv)
 
     gt_root = Path(args.gt_root)
@@ -173,11 +183,20 @@ def main(argv: list[str] | None = None) -> int:
                     rois_all.extend(json.loads(path.read_text(encoding="utf-8")).get("rois") or [])
                 except Exception:
                     pass
+    if args.settle:
+        cfg.settle_s = float(args.settle)
+    if args.quiet_mean:
+        cfg.quiet_mean_abs_diff = float(args.quiet_mean)
+    if args.quiet_ratio >= 0:
+        cfg.quiet_changed_ratio = float(args.quiet_ratio)
     if rois_all:
         cfg.exclude_regions = tuple(tuple(r) for r in rois_all)
         print(f"[rois] 已载入 {len(rois_all)} 个排除区")
 
     clips = sorted(p for p in (gt_root / "videos").iterdir() if p.is_dir())
+    if args.session:
+        prefix = args.session.strip()
+        clips = [c for c in clips if c.name.startswith(prefix + "_")]
     if args.only:
         wanted = {x.strip() for x in args.only.split(",") if x.strip()}
         clips = [c for c in clips if scene_id_from_dir(c.name, sessions) in wanted]
@@ -192,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         res["scene_name"] = SCENE_NAMES.get(scene, scene)
         res["expected"] = "positive" if scene in POSITIVE_SCENES else (
             "negative" if scene in NEGATIVE_SCENES else "unknown")
-        res["gt_events"] = gt_by_scene.get(scene, [])
+        res["gt_events"] = gt_by_scene.get(clip.name, []) or gt_by_scene.get(scene, [])
         results.append(res)
         print(f"      frames={res['frames']} events={res['n_events']} "
               f"change_ratio={res['change_ratio']} wall={res['wall_s']}s", flush=True)
