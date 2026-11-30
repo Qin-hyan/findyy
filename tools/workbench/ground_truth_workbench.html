@@ -254,6 +254,10 @@
       <button id="btnMark" disabled>📍 记录事件（当前秒数）</button>
     </div>
     <div class="okbox" id="recStatus">未在录制</div>
+    <div class="hint" style="margin:8px 0">
+      <b>录制要点（很关键）</b>：动作做完后，<b>保持不动 3–5 秒再点“停止录制”</b>。
+      算法要等画面静止才能确认“真的变了”；如果镜头还在动就停录，这一段会被判成“没等到结果”。
+    </div>
     <div class="row" id="recBar" style="margin:10px 0 4px">
       <button class="danger" id="btnStopRec" disabled>■ 停止录制</button>
       <span class="muted" id="recInfo">空闲（按 Esc 也可停止）</span>
