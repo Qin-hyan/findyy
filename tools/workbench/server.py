@@ -36,6 +36,7 @@ import json
 import re
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -104,7 +105,17 @@ def save_frame(root: Path, *, session: str, shot_id: str, kind: str,
             (folder / name).write_bytes(raw)
         rel = f"images/{name}"
     elif kind == "frame":
-        folder = _safe_dir(root, "videos", f"{session}_{shot_id}")
+        base = f"{session}_{shot_id}"
+        folder = _safe_dir(root, "videos", base)
+        # 若同一场景已有帧、且最后一帧是 5 分钟以前写的，说明是"重新录制"，
+        # 自动换到 takeN 子目录，避免两次录像被拼成一段（实测会导致评测失真）。
+        existing = sorted(folder.glob("frame_*.jpg"))
+        if existing and (time.time() - existing[-1].stat().st_mtime) > 300:
+            n = 2
+            while (root / "videos" / f"{base}_take{n}").is_dir():
+                n += 1
+            base = f"{base}_take{n}"
+            folder = _safe_dir(root, "videos", base)
         with _lock:
             existing = len(list(folder.glob("frame_*.jpg")))
             name = f"frame_{existing + 1:05d}.jpg"
