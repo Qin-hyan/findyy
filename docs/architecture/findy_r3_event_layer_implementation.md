@@ -98,6 +98,22 @@ suspected → confirming → confirmed → queued → uploading → uploaded
 
 > 说明：修复前产生的 2 条历史事件行仍在 Pi 的数据库里（旧代码遗留），**未删除**；重新跑时未新增。
 
+## 4.4 上传 worker（2026-12-01 补）
+
+`findy/edge/upload_worker.py`：取 `due_for_upload()` → `pair_vision.analyze_pair()`
+→ 结果写 `<event_dir>/vision_result.json`，并用 `UploadScheduler`（授权/间隔/小时上限/
+预算）与 `EventStore.record_attempt`（重试/终态）驱动状态机。
+
+| 关注点 | 实现 |
+|---|---|
+| 幂等 | 只处理 `state ∈ {confirmed,queued}` 且到 `next_retry_at_utc` 的事件 |
+| 失败隔离 | 单条失败不影响批次；关键帧缺失直接记失败并进重试 |
+| 预算 | `note_success(cost_cny=...)` 累计当日花费 |
+| 结果去向 | 默认 `JsonFileSink` 写旁车 JSON（不建 Object、不改 Observation/Identity） |
+
+**未做**：pair 结果 → v8 `observations` 的映射（需先定契约：after 帧 detections 如何
+落成 observation、before 差异如何表达），留到 R3.2。**未验证**：真实云端调用（只跑假 provider）。
+
 ## 5. 已知局限
 
 | 局限 | 说明 |
