@@ -120,6 +120,11 @@ class ChangeDetectionConfig:
     # 代价：被排除区域里真实发生的变化也不会被检出——范围要小、按需启用。
     exclude_regions: tuple = ()
 
+    # 细长结构（线缆/笔）降权：只有"又细又小"的区域时不判为物品变化。
+    thin_aspect_ratio: float = 5.0
+    thin_max_area_ratio: float = 0.001
+    ignore_thin_only: bool = True
+
     # 评分权重（内部一致性，和为 1）
     w_region_strength: float = 0.35
     w_area: float = 0.25
@@ -749,6 +754,42 @@ class ChangeDetector:
         threshold = int(max(self.cfg.tile_abs_floor, 12))
         min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
         regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px, cfg=self.cfg)
+
+        # 细长结构过滤：实测挥手反例里"唯一差异"是一条 0.8%×5.9% 的细长条
+        # （长宽比 7.1、面积 0.049%），而真实物品变化的长宽比都在 1.2–3.0。
+        # 若**所有**候选区域都是"又细又小"，判为线缆抖动/边缘位移，不出事件。
+        thin_note = ""
+        if getattr(self.cfg, "ignore_thin_only", True) and regions:
+            def _is_thin(r) -> bool:
+                aspect = max(r.w / max(r.h, 1e-6), r.h / max(r.w, 1e-6))
+                return (aspect >= getattr(self.cfg, "thin_aspect_ratio", 5.0)
+                        and r.area_ratio <= getattr(self.cfg, "thin_max_area_ratio", 0.001))
+
+            if all(_is_thin(r) for r in regions):
+                return ChangeAssessment(
+                    has_change=False, score=0.0, regions=[],
+                    ssim_global=ssim_g, trigger_reason="thin_structure_ignored", ts=ts,
+                )
+            regions = [r for r in regions if not _is_thin(r)] or regions
+
+        # 边缘侵入抑制：贴边且很小的区域通常是手/手臂进出画面
+        # （实测挥手反例的误报里有 2 个贴在 y=0 上边缘）。
+        if regions:
+            m = getattr(self.cfg, "edge_margin_ratio", 0.02)
+            cap = getattr(self.cfg, "edge_max_area_ratio", 0.005)
+
+            def _edge(r) -> bool:
+                return (r.x <= m or r.y <= m
+                        or (r.x + r.w) >= (1.0 - m) or (r.y + r.h) >= (1.0 - m))
+
+            if all(_edge(r) and r.area_ratio <= cap for r in regions):
+                return ChangeAssessment(
+                    has_change=False, score=0.0, regions=[],
+                    ssim_global=ssim_g, trigger_reason="edge_intrusion_ignored", ts=ts,
+                )
+            kept = [r for r in regions if not (_edge(r) and r.area_ratio <= cap)]
+            regions = kept or regions
+
         biggest = max((r.area_ratio for r in regions), default=0.0)
         persistent = bool(regions) and (
             ssim_g < self.cfg.ssim_local_candidate

@@ -1,0 +1,479 @@
+{
+  "gt_root": "D:\\Findyy\\tests\\fixtures\\ground_truth",
+  "fps": 5.0,
+  "evaluated_at": "2026-12-01T02:35:43+0800",
+  "clips": 10,
+  "frames": 834,
+  "events_detected": 11,
+  "scene_level": {
+    "positives": 7,
+    "hit": 7,
+    "miss": 0,
+    "scene_recall": 1.0,
+    "negatives": 2,
+    "false_positive_scenes": 0
+  },
+  "event_level": {
+    "gt_events_with_time": 0,
+    "matched": 0,
+    "latency_median_s": null,
+    "latency_max_s": null,
+    "detail": []
+  },
+  "missed_scenes": [],
+  "false_positive_detail": [],
+  "per_clip": [
+    {
+      "clip": "20261128_desk1_s10",
+      "frames": 85,
+      "decode_fail": 0,
+      "duration_s": 17.0,
+      "events": [],
+      "n_events": 0,
+      "change_frames": 84,
+      "change_ratio": 0.9882,
+      "analyze_ms_median": 16.82,
+      "wall_s": 4.0,
+      "fps_processed": 21.2,
+      "scene": "s10",
+      "scene_name": "光照变化（反例）",
+      "expected": "negative"
+    },
+    {
+      "clip": "20261128_desk1_s1_trim190_240",
+      "frames": 250,
+      "decode_fail": 0,
+      "duration_s": 50.0,
+      "events": [
+        {
+          "t": 31.4,
+          "started_t": 0.4,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.3917,
+              "y": 0.0,
+              "w": 0.1271,
+              "h": 0.2333,
+              "area_ratio": 0.029653,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.5917,
+              "y": 0.0,
+              "w": 0.0854,
+              "h": 0.1296,
+              "area_ratio": 0.011073,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.6542,
+              "y": 0.5296,
+              "w": 0.0875,
+              "h": 0.0556,
+              "area_ratio": 0.004861,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 245,
+      "change_ratio": 0.98,
+      "analyze_ms_median": 17.06,
+      "wall_s": 9.3,
+      "fps_processed": 26.9,
+      "scene": "s1_trim190_240",
+      "scene_name": "s1_trim190_240",
+      "expected": "unknown"
+    },
+    {
+      "clip": "20261128_desk1_s2",
+      "frames": 90,
+      "decode_fail": 0,
+      "duration_s": 18.0,
+      "events": [
+        {
+          "t": 2.4,
+          "started_t": 0.2,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.6708,
+              "y": 0.5926,
+              "w": 0.0354,
+              "h": 0.0222,
+              "area_ratio": 0.000787,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.6646,
+              "y": 0.763,
+              "w": 0.0187,
+              "h": 0.0259,
+              "area_ratio": 0.000486,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        },
+        {
+          "t": 13.8,
+          "started_t": 10.8,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.5062,
+              "y": 0.137,
+              "w": 0.0125,
+              "h": 0.0963,
+              "area_ratio": 0.001204,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 2,
+      "change_frames": 64,
+      "change_ratio": 0.7111,
+      "analyze_ms_median": 27.07,
+      "wall_s": 4.3,
+      "fps_processed": 20.8,
+      "scene": "s2",
+      "scene_name": "物品拿起",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s3",
+      "frames": 72,
+      "decode_fail": 0,
+      "duration_s": 14.4,
+      "events": [
+        {
+          "t": 2.4,
+          "started_t": 0.2,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.4313,
+              "y": 0.0,
+              "w": 0.0813,
+              "h": 0.0889,
+              "area_ratio": 0.007222,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        },
+        {
+          "t": 8.4,
+          "started_t": 4.6,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.8104,
+              "y": 0.0,
+              "w": 0.0813,
+              "h": 0.1407,
+              "area_ratio": 0.011435,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 2,
+      "change_frames": 50,
+      "change_ratio": 0.6944,
+      "analyze_ms_median": 27.77,
+      "wall_s": 3.5,
+      "fps_processed": 20.5,
+      "scene": "s3",
+      "scene_name": "物品进入",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s4",
+      "frames": 60,
+      "decode_fail": 0,
+      "duration_s": 12.0,
+      "events": [
+        {
+          "t": 4.0,
+          "started_t": 0.4,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.4313,
+              "y": 0.0,
+              "w": 0.075,
+              "h": 0.1148,
+              "area_ratio": 0.008611,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 34,
+      "change_ratio": 0.5667,
+      "analyze_ms_median": 27.74,
+      "wall_s": 2.9,
+      "fps_processed": 20.7,
+      "scene": "s4",
+      "scene_name": "物品离开",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s5",
+      "frames": 44,
+      "decode_fail": 0,
+      "duration_s": 8.8,
+      "events": [
+        {
+          "t": 6.6,
+          "started_t": 0.2,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.1042,
+              "y": 0.0,
+              "w": 0.3771,
+              "h": 0.437,
+              "area_ratio": 0.164799,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.4313,
+              "y": 0.537,
+              "w": 0.0187,
+              "h": 0.0259,
+              "area_ratio": 0.000486,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 40,
+      "change_ratio": 0.9091,
+      "analyze_ms_median": 17.41,
+      "wall_s": 1.5,
+      "fps_processed": 28.7,
+      "scene": "s5",
+      "scene_name": "物品遮挡",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s6",
+      "frames": 46,
+      "decode_fail": 0,
+      "duration_s": 9.2,
+      "events": [
+        {
+          "t": 6.6,
+          "started_t": 0.2,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.1708,
+              "y": 0.0,
+              "w": 0.3396,
+              "h": 0.4333,
+              "area_ratio": 0.147153,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.4333,
+              "y": 0.537,
+              "w": 0.0083,
+              "h": 0.0259,
+              "area_ratio": 0.000216,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 45,
+      "change_ratio": 0.9783,
+      "analyze_ms_median": 17.03,
+      "wall_s": 1.4,
+      "fps_processed": 32.6,
+      "scene": "s6",
+      "scene_name": "物品重新出现",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s7",
+      "frames": 70,
+      "decode_fail": 0,
+      "duration_s": 14.0,
+      "events": [
+        {
+          "t": 3.0,
+          "started_t": 0.4,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.4354,
+              "y": 0.0,
+              "w": 0.0708,
+              "h": 0.1148,
+              "area_ratio": 0.008133,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        },
+        {
+          "t": 11.2,
+          "started_t": 4.2,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.3396,
+              "y": 0.2259,
+              "w": 0.0833,
+              "h": 0.2222,
+              "area_ratio": 0.018519,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.2854,
+              "y": 0.0,
+              "w": 0.1292,
+              "h": 0.0926,
+              "area_ratio": 0.01196,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.4313,
+              "y": 0.5519,
+              "w": 0.0208,
+              "h": 0.0111,
+              "area_ratio": 0.000231,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 2,
+      "change_frames": 59,
+      "change_ratio": 0.8429,
+      "analyze_ms_median": 16.7,
+      "wall_s": 2.1,
+      "fps_processed": 33.3,
+      "scene": "s7",
+      "scene_name": "密集抽离",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s8",
+      "frames": 46,
+      "decode_fail": 0,
+      "duration_s": 9.2,
+      "events": [
+        {
+          "t": 6.2,
+          "started_t": 0.6,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.4313,
+              "y": 0.0,
+              "w": 0.0729,
+              "h": 0.1185,
+              "area_ratio": 0.008642,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.2896,
+              "y": 0.0593,
+              "w": 0.0271,
+              "h": 0.0407,
+              "area_ratio": 0.001103,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.4875,
+              "y": 0.3037,
+              "w": 0.0104,
+              "h": 0.0222,
+              "area_ratio": 0.000231,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 43,
+      "change_ratio": 0.9348,
+      "analyze_ms_median": 16.72,
+      "wall_s": 1.4,
+      "fps_processed": 33.1,
+      "scene": "s8",
+      "scene_name": "相似互换",
+      "expected": "positive"
+    },
+    {
+      "clip": "20261128_desk1_s9",
+      "frames": 71,
+      "decode_fail": 0,
+      "duration_s": 14.2,
+      "events": [],
+      "n_events": 0,
+      "change_frames": 69,
+      "change_ratio": 0.9718,
+      "analyze_ms_median": 16.12,
+      "wall_s": 2.1,
+      "fps_processed": 34.2,
+      "scene": "s9",
+      "scene_name": "无关运动（反例）",
+      "expected": "negative"
+    }
+  ],
+  "caveats": [
+    "仅 S1 有 GT 事件时间戳；其余场景只有场景级标签，故时延指标仅对 S1 有意义",
+    "帧序列时间戳由帧序号/帧率推算，未做相机时钟对齐",
+    "本报告是离线回放结果，不等于树莓派实时性能"
+  ]
+}
