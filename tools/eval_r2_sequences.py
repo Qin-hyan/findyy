@@ -159,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(REPO_ROOT / "reports" / "r2_eval.json"))
     parser.add_argument("--md", default=str(REPO_ROOT / "reports" / "r2_eval.md"))
     parser.add_argument("--only", default="", help="逗号分隔的场景 id，如 s1,s9")
-    parser.add_argument("--session", default="", help="只评某个 session（目录名前缀），如 20261201_desk1")
+    parser.add_argument("--session", default="", help="只评某个 session（目录名前缀）")
+    parser.add_argument("--exclude", default="", help="逗号分隔的完整目录名，排除（如被两次录像拼接的片段）")
     parser.add_argument("--max-frames", type=int, default=0, help="每段最多跑多少帧（0=全部）")
     parser.add_argument("--t-match", type=float, default=5.0, help="事件级匹配时间窗（秒）")
     parser.add_argument("--prune-first", type=int, default=0, help="跳过每段开头 N 帧（等曝光/人离开画面）")
@@ -197,6 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.session:
         prefix = args.session.strip()
         clips = [c for c in clips if c.name.startswith(prefix + "_")]
+    if args.exclude:
+        bad = {x.strip() for x in args.exclude.split(",") if x.strip()}
+        clips = [c for c in clips if c.name not in bad]
     if args.only:
         wanted = {x.strip() for x in args.only.split(",") if x.strip()}
         clips = [c for c in clips if scene_id_from_dir(c.name, sessions) in wanted]
@@ -207,10 +211,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[run] {clip.name} ...", flush=True)
         res = evaluate_clip(clip, fps=args.fps, cfg=cfg,
                             max_frames=args.max_frames or None)
+        base_scene = scene.split("_take")[0]        # s5_take2 -> s5
         res["scene"] = scene
-        res["scene_name"] = SCENE_NAMES.get(scene, scene)
-        res["expected"] = "positive" if scene in POSITIVE_SCENES else (
-            "negative" if scene in NEGATIVE_SCENES else "unknown")
+        res["scene_name"] = SCENE_NAMES.get(base_scene, scene)
+        res["expected"] = "positive" if base_scene in POSITIVE_SCENES else (
+            "negative" if base_scene in NEGATIVE_SCENES else "unknown")
         res["gt_events"] = gt_by_scene.get(clip.name, []) or gt_by_scene.get(scene, [])
         results.append(res)
         print(f"      frames={res['frames']} events={res['n_events']} "
