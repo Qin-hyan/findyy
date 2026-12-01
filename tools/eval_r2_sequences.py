@@ -169,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exclude", default="", help="逗号分隔的完整目录名，排除（如被两次录像拼接的片段）")
     parser.add_argument("--max-frames", type=int, default=0, help="每段最多跑多少帧（0=全部）")
     parser.add_argument("--t-match", type=float, default=5.0, help="事件级匹配时间窗（秒）")
+    parser.add_argument("--merge-window", type=float, default=0.0, help="覆盖 merge_window_s（秒）")
+    parser.add_argument("--cooldown", type=float, default=0.0, help="覆盖 cooldown_s（秒）")
     parser.add_argument("--gt-cluster-s", type=float, default=8.0,
                         help="把间隔小于该值的多个 GT 打点合并为一次动作（与算法的合并策略对齐；0=不合并）")
     parser.add_argument("--prune-first", type=int, default=0, help="跳过每段开头 N 帧（等曝光/人离开画面）")
@@ -220,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg.settle_s = float(args.settle)
     if args.quiet_mean:
         cfg.quiet_mean_abs_diff = float(args.quiet_mean)
+    if args.merge_window:
+        cfg.merge_window_s = float(args.merge_window)
+    if args.cooldown:
+        cfg.cooldown_s = float(args.cooldown)
     if args.quiet_ratio >= 0:
         cfg.quiet_changed_ratio = float(args.quiet_ratio)
 
