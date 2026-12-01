@@ -191,9 +191,10 @@ def main(argv: list[str] | None = None) -> int:
             if not exp:
                 continue
             shot = str(video.get("shot_id") or "")
-            if shot:
+            if shot and sid:
+                # 只按 <session>_<shot> 建键：裸 shot_id 会让某个 session 的覆盖
+                # （如 desk1b 的 s5=none）串到其他 session 的同名场景上
                 expected_overrides[f"{sid}_{shot}"] = exp
-                expected_overrides[shot] = exp
 
     cfg = ChangeDetectionConfig()
     # 交互设备排除区（鼠标/键盘）：工作台画框后写入 annotations/<session>.rois.json
@@ -251,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         res["scene"] = scene
         res["scene_name"] = SCENE_NAMES.get(base_scene, scene)
         # session JSON 的 videos[].expected 可覆盖（如 s5 全程无变化 → none）
-        override = expected_overrides.get(clip.name) or expected_overrides.get(base_scene)
+        override = expected_overrides.get(clip.name)
         if override:
             res["expected"] = override
         else:
@@ -285,6 +286,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if expected != "positive":
             continue  # expected=none/unknown 不参与事件级
+        if not (r.get("gt_events") or []):
+            # 没有 GT 时间的片段只能算场景级；其检出不能算 FP，否则会虚增误报
+            continue
         raw_gts = sorted(float(g.get("t", 0.0)) for g in (r.get("gt_events") or []))
         # 聚成"动作窗口"：同一段里快速连续的多次打点，算法会合并为一次事件，
         # 公平比较时 GT 也按同样粒度合并为 [start, end]；检出落在窗口内即算命中。
