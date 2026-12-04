@@ -61,12 +61,15 @@ def _seed_object(db, cfg, camera_id, tmp_path, *, name="耳机盒", category="�
     return obj, capture_id
 
 
-def test_parse_keeps_last_seen_for_unknown_name(env):
-    """词表里没有的名字（电饭煲）也要保留 last_seen 意图，交给 v8 按名称查。"""
-    _, _, catalog, regions, _, _ = env
+def test_unknown_name_falls_back_to_registered_object(env):
+    """词表里没有的名字（电饭煲）也要能查到——靠 answer() 的自由名兜底。"""
+    db, cfg, catalog, regions, camera_id, tmp_path = env
+    _seed_object(db, cfg, camera_id, tmp_path, name="电饭煲", category="电饭煲")
     plan = parse_query("我的电饭煲在哪", catalog, regions)
-    assert plan.intent == "last_seen", "词表未匹配时不应直接降级为 help"
-    assert plan.class_zh is None
+    assert plan.class_zh is None, "词表确实没有这个类别（前置条件）"
+    payload = answer(db, cfg, catalog, regions, "我的电饭煲在哪")
+    assert payload["results"], "即使词表未收录，也应能按已登记名称查到"
+    assert payload["results"][0]["label"] == "电饭煲"
 
 
 def test_parse_matches_catalog_when_possible(env):
