@@ -338,3 +338,33 @@ def test_thick_region_still_detected_alongside_thin():
     v = det.compare_frames(base, img, ts=10.0)
     assert v.has_change is True
     assert v.regions, "应保留非细长区域"
+
+# ---------------------------------------------------------------------------
+# 瞬态主导抑制（手经过）
+# ---------------------------------------------------------------------------
+def test_hand_pass_with_small_residue_is_suppressed():
+    """手大幅移动、稳定后只留小残留 → 判为手经过，不出事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    # 手：大面积快速移动（占画面约 25%）
+    hand = [with_rect(base, 20 + i * 20, 40, 120, 90) for i in range(6)]
+    # 稳定后只留一小块残留（占比远小于运动面积）
+    # 残留要大于 min_area_px 才会形成区域，但仍远小于运动面积（约 0.15%）
+    residue = with_rect(base, 30, 50, 20, 20)
+    frames = [base] * 4 + hand + [residue] * 14
+    _, events = run_sequence(pipe, frames)
+    assert events == [], f"手经过不应出事件，实际 {len(events)}"
+    assert pipe.stats.get("transient_dominant_discarded", 0) >= 1
+
+
+def test_real_change_kept_when_motion_and_residue_similar():
+    """真实变化：运动面积与残留面积同量级 → 保留事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    hand = [with_rect(base, 20 + i * 16, 40, 60, 50) for i in range(5)]
+    moved = with_rect(base, 60, 70, 55, 45)     # 残留与运动同量级
+    frames = [base] * 4 + hand + [moved] * 14
+    _, events = run_sequence(pipe, frames)
+    assert len(events) == 1, f"真实变化应出 1 个事件，实际 {len(events)}"
