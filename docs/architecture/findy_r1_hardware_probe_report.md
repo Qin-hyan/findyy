@@ -13,7 +13,7 @@
 |---|---|
 | 主机名 | `findy-pi` |
 | IPv4 | `172.28.116.244`（手机热点网段，网关 172.28.116.56） |
-| MAC | `2c:cf:67:xx:xx:xx`（Raspberry Pi OUI） |
+| MAC | `2c:cf:67:xx:xx:xx`（Raspberry Pi OUI，末三字节已脱敏） |
 | SSH | 端口 22 开放，密码认证可用，`systemctl is-active ssh` = active |
 | 登录用户 | `findy`（uid 1000），所属组含 `sudo`、`video`、`gpio`、`i2c`、`spi`、`render` |
 | sudo | **需要密码**（非免密） |
