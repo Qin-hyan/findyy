@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from ..util import utc_now_iso
 from .change_detection import ChangeEvent, ChangeRegion
 
 # ---------------------------------------------------------------------------
@@ -171,6 +172,33 @@ class EventStore:
         )
 
     # -- 状态 -------------------------------------------------------
+    def mark_ingested(
+        self,
+        event_uid: str,
+        *,
+        after_capture_id: int | None = None,
+        before_capture_id: int | None = None,
+        vision_result_uid: str | None = None,
+    ) -> None:
+        """把"已落成 observations"写回事件（幂等，可重复调用）。
+
+        与 :meth:`set_state` 分开：状态机语义（uploaded）和业务链接（capture_id）
+        是两件事，分开后便于只补写关联而不动状态。
+        """
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE change_events SET"
+                " after_capture_id=COALESCE(?, after_capture_id),"
+                " before_capture_id=COALESCE(?, before_capture_id),"
+                " vision_result_uid=COALESCE(?, vision_result_uid),"
+                " state=CASE WHEN state IN ('uploaded') THEN state ELSE 'uploaded' END,"
+                " processing_status='done', processing_error=NULL,"
+                " updated_at_utc=?"
+                " WHERE event_uid=?",
+                (after_capture_id, before_capture_id, vision_result_uid, now, event_uid),
+            )
+
     def set_state(self, event_uid: str, state: str, **fields: Any) -> bool:
         allowed = {
             "suspected", "confirming", "confirmed", "queued", "uploading",

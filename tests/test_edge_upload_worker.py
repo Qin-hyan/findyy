@@ -145,3 +145,38 @@ def test_run_for_returns_aggregate(db, camera_id, tmp_path):
                           pair_callable=ok_pair)
     out = worker.run_for(seconds=0.2, interval_s=0.05, sleep=lambda s: None)
     assert out["uploaded"] >= 1
+def test_worker_calls_ingestor_on_success(db, camera_id, tmp_path):
+    """上传成功后必须落成 observation（R3 接线）。"""
+    from findy.edge.event_ingest import EventIngestor
+    from PIL import Image
+
+    store = EventStore(db); store.ensure_schema()
+    uid = seed(store, camera_id, tmp_path)
+    # seed 写的是假字节，换成真实 JPEG 才能被 PIL 打开
+    for name in ("before.jpg", "after.jpg"):
+        Image.new("RGB", (320, 180), (110, 110, 110)).save(tmp_path / "events" / uid / name, format="JPEG")
+
+    class _Cfg2(_Cfg):
+        def __init__(self):
+            self.vision = type("V", (), {"v2_unknown_confidence": 0.55})()
+            self.crops_dir = str(tmp_path / "crops")
+
+    cfg2 = _Cfg2()
+    ingestor = EventIngestor(db, cfg2, store, data_dir=tmp_path)
+    def pair_with_bbox(before, after, cfg, **kw):
+        return {"ok": True, "schema_valid": True, "latency_ms": 900, "provider": "fake",
+                "model_id": "fake-vl", "cost_cny": 0.0002, "raw_text": "{}",
+                "detections": [{"category": "鼠标", "description": "黑色鼠标",
+                                "bbox": [0.2, 0.3, 0.5, 0.7], "confidence": 0.8,
+                                "identification_status": "recognized",
+                                "appearance_features": {"color": "黑色"}}]}
+
+    worker = UploadWorker(store, UploadScheduler(min_interval_s=0), cfg=cfg2,
+                          sink=JsonFileSink(tmp_path), data_dir=tmp_path,
+                          pair_callable=pair_with_bbox, ingestor=ingestor)
+    rep = worker.tick()
+    assert rep.uploaded == 1
+    ingest_detail = [d for d in rep.details if "ingest" in d]
+    assert ingest_detail and ingest_detail[0]["ingest"]["ok"] is True
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM observations").fetchone()["c"] >= 1
