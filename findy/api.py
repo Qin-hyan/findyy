@@ -583,6 +583,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
             )
         except KeyError:
             raise HTTPException(status_code=404, detail=f"未知 Provider: {name}")
+        # 多线路排序字段（primary/fallback + priority），供 findy/vlm/chain.py 使用
+        entry = data["providers"].get(name) or {}
+        role = payload.get("role")
+        if role is not None and str(role).lower() in {"primary", "fallback"}:
+            entry["role"] = str(role).lower()
+        if payload.get("priority") is not None:
+            try:
+                entry["priority"] = int(payload.get("priority"))
+            except (TypeError, ValueError):
+                pass
+        data["providers"][name] = entry
         data["updated_at"] = datetime.now(timezone.utc).isoformat()
         vlm_ui.save_store(store_path, data)
         return {"ok": True, "provider": vlm_ui.public_provider(name, data["providers"].get(name))}
