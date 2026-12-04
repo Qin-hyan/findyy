@@ -158,14 +158,10 @@ def parse_query(text: str, catalog: ObjectCatalog, regions: list[Region] | None 
     if plan.intent == "list" and plan.class_zh and not plan.region:
         plan.region = None
     # 需要物品名的意图，如果没解析出物品，降级为帮助（而不是硬猜一个类别）。
-    # 例外：last_seen 保留意图，交给 v8 按 Object 名称做"自由名"查询
-    # （用户自己起的名字不在词表里，但数据库里有）。
+    # 自由名（用户自起名）的查询由 answer() 在 help 分支里再兜一次。
     if plan.intent in {"last_seen", "history", "presence", "count", "moved"} and not plan.class_zh:
-        if plan.intent == "last_seen":
-            plan.notes.append("词表未匹配，将按已登记物品名称查找")
-        else:
-            plan.intent = "help"
-            plan.notes.append("没有识别出要查询的物品名称，已改为展示使用说明")
+        plan.intent = "help"
+        plan.notes.append("没有识别出要查询的物品名称，已改为展示使用说明")
     return plan
 
 
@@ -773,7 +769,12 @@ def answer(
     started = time.perf_counter()
     plan = parse_query(text, catalog, regions, cfg.app.tz)
     if plan.intent == "help":
-        payload = _answer_help(catalog)
+        # 兜底：词表里没有的类别（用户自起名）也允许按已登记物品名称查一次；
+        # 查不到再展示使用说明，保持原有帮助行为不变。
+        free = None
+        if any(w in (text or "") for w in ("在哪", "哪里", "哪儿", "放哪")):
+            free = _answer_last_seen_v8(db, cfg, catalog, plan, text)
+        payload = free or _answer_help(catalog)
     elif plan.intent == "last_seen":
         # 先按 v8 Object 名称查（用户自己起的名字也能查）；查不到再走 legacy track。
         payload = _answer_last_seen_v8(db, cfg, catalog, plan, text) or _EXECUTORS[
