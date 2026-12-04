@@ -104,6 +104,7 @@ class UploadWorker:
         retry_backoff_s: float = 60.0,
         pair_callable: Callable[..., dict] | None = None,
         clock: Callable[[], float] = time.time,
+        ingestor: Any | None = None,
     ) -> None:
         self.store = store
         self.scheduler = scheduler
@@ -113,6 +114,8 @@ class UploadWorker:
         self.retry_backoff_s = float(retry_backoff_s)
         self._pair = pair_callable or analyze_pair
         self._clock = clock
+        # 可选：把识别结果落成 observations（R3 接线）。为 None 时只写旁车 JSON。
+        self.ingestor = ingestor
 
     # ------------------------------------------------------------------
     def _load_image(self, rel_path: str | None) -> bytes | None:
@@ -161,6 +164,12 @@ class UploadWorker:
                     self.sink.write(event, result)
                 except Exception as exc:  # noqa: BLE001
                     report.errors.append(f"{uid}: sink 写入失败 {exc}")
+                if self.ingestor is not None:
+                    try:
+                        ingest_report = self.ingestor.ingest(event, result)
+                        report.details.append({"event_uid": uid, "ingest": ingest_report.to_dict()})
+                    except Exception as exc:  # noqa: BLE001
+                        report.errors.append(f"{uid}: 入库失败 {type(exc).__name__}: {exc}")
                 self.scheduler.note_success(cost_cny=float(result.get("cost_cny") or 0.0))
                 report.uploaded += 1
                 report.details.append({

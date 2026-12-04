@@ -130,3 +130,22 @@ suspected → confirming → confirmed → queued → uploading → uploaded
 2. **把 pair 结果接到 Identity**：`same_object/position_changed` 只作弱证据/候选提示；
 3. **真实 GT 验证**：等用户白天素材；
 4. **清理 Pi 测试数据**：待用户确认后重置 `data/`（或保留作冒烟记录）。
+## 4.5 事件落库接线（2026-12-05）
+
+`findy/edge/event_ingest.py`：把「已确认事件 + 双图识别结果」落成 v8 的 `captures` + `observations`，
+让既有的身份关联、位置历史、查询回答能用上它。
+
+| 步骤 | 说明 |
+|---|---|
+| 1 | after 关键帧 → `captures` 一行（`source_kind='edge'`, `source_ref='edge-event:<uid>:after'`） |
+| 2 | before 关键帧 → 另一行 capture（只登记，不生成 observation） |
+| 3 | `V8ObservationEngine.create_many()` 用 pair 的 detections 生成 observations（裁切/颜色特征/区域归属全复用） |
+| 4 | 回写 `change_events`：`after_capture_id` / `before_capture_id` / `vision_result_uid`，state→`uploaded`，processing_status→`done` |
+
+**幂等**：`captures.device_seq` 由 `event_uid + kind` 哈希派生，重复 ingest 不会重复建 capture（单测覆盖）。
+
+**不做什么**：不创建 Object、不写 Identity/Memory——归属仍由既有 identity 流程决定。
+
+**接法**：`UploadWorker(..., ingestor=EventIngestor(...))`；不传 ingestor 时保持旧行为（只写旁车 JSON）。
+
+测试：`tests/test_edge_event_ingest.py`（6 例）+ worker 集成 1 例。
