@@ -79,14 +79,29 @@ class ChangeDetectionConfig:
 
     # 抖动补偿
     camera_shift_max_px: float = 8.0   # 超过该位移判为相机移动
+    # 相位相关峰下限：低于该值说明画面缺乏可对齐特征（平坦/低光），
+    # 此时位移估计不可信，必须忽略（否则每帧被误判为 camera_moved、检测器失明）
+    min_phase_response: float = 0.05
 
     # 光照判别
     illumination_explained_ratio: float = 0.80
     illumination_min_coverage: float = 0.60
 
-    # 持续性
+    # 持续性（旧事件状态机用；新流程改用"稳定后比对"）
     persist_hits: int = 2
     persist_span_s: float = 1.5
+    # 稳定后比对（settle-compare）：
+    #   变化期间只累积"挂起事件"；等画面稳定 settle_s 秒后，再把稳定帧与
+    #   "变化前的参考帧"对比。仍然不同 → 真实变化；恢复原样 → 瞬态
+    #   （手经过/灯光闪烁），直接丢弃。这是区分"手在动"与"东西被挪走"的关键。
+    settle_s: float = 2.0
+    min_pending_s: float = 0.4
+    max_pending_s: float = 30.0
+    # "静帧"判据：相邻两帧的平均绝对差与变化像素占比都足够小才算画面稳定。
+    # 有了它就不必依赖"检测器说没变化"——物品真的被挪走后检测器仍会一直报
+    # 变化（参考帧还是旧的），但画面本身是静止的，此时才能进入 settle-compare。
+    quiet_mean_abs_diff: float = 2.0
+    quiet_changed_ratio: float = 0.002
 
     # 合并/去重
     merge_region_iou: float = 0.2
@@ -98,6 +113,28 @@ class ChangeDetectionConfig:
     # 动态区域（线缆/键盘/手）
     dynamic_duty_threshold: float = 0.30
     dynamic_z_multiplier: float = 3.0
+
+    # 交互设备排除区（归一化 [x, y, w, h] 列表）。
+    # 鼠标/键盘常驻画面且频繁移动，会被判成"物品变化"。允许把这类区域排除在
+    # 变化判定之外（对应 R0 设计里的"交互设备过滤接口"）。
+    # 代价：被排除区域里真实发生的变化也不会被检出——范围要小、按需启用。
+    exclude_regions: tuple = ()
+
+    # 细长结构（线缆/笔）降权：只有"又细又小"的区域时不判为物品变化。
+    thin_aspect_ratio: float = 5.0
+    thin_max_area_ratio: float = 0.001
+    ignore_thin_only: bool = True
+
+    # 瞬态主导抑制（手/手臂经过）：
+    #   手经过时"画面动得很大、稳定后只留很小残留"，真实物品变化是"动多少留多少"。
+    #   实测 16 段真实变化 比值 0.4–5.9；3 段手/灯误报 6.7 / 8.4 / 100.2。
+    transient_dominance_ratio: float = 13.0
+    transient_dominant_max_persistent: float = 0.012
+    suppress_transient_dominant: bool = True
+
+    # 边缘侵入抑制：贴边小区域常是手。默认关闭（会误杀贴边的真实变化）。
+    edge_margin_ratio: float = 0.0
+    edge_max_area_ratio: float = 0.005
 
     # 评分权重（内部一致性，和为 1）
     w_region_strength: float = 0.35
@@ -249,15 +286,20 @@ def _ssim_global(a: np.ndarray, b: np.ndarray) -> float:
     return max(0.0, 1.0 - diff * 2.0)
 
 
-def _phase_shift(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
-    """相位相关估计全局平移（像素）。"""
+def _phase_shift(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float, float]:
+    """相位相关估计全局平移，返回 ``(dx, dy, response)``。
+
+    ``response`` 是相关峰的值（0–1）。平坦/低纹理画面上相位相关没有可靠峰值，
+    必须用 response 判断结果是否可信——否则会把噪声当成"相机移动了几十像素"，
+    导致每帧被判 camera_moved、检测器彻底失明（合成平坦图实测）。
+    """
     try:
-        (dx, dy), _ = cv2.phaseCorrelate(prev.astype(np.float32), cur.astype(np.float32))
+        (dx, dy), response = cv2.phaseCorrelate(prev.astype(np.float32), cur.astype(np.float32))
     except Exception:  # pragma: no cover
-        return 0.0, 0.0
-    if not (math.isfinite(dx) and math.isfinite(dy)):
-        return 0.0, 0.0
-    return float(dx), float(dy)
+        return 0.0, 0.0, 0.0
+    if not (math.isfinite(dx) and math.isfinite(dy) and math.isfinite(float(response))):
+        return 0.0, 0.0, 0.0
+    return float(dx), float(dy), float(response)
 
 
 def _gradient_orientation(gray: np.ndarray) -> np.ndarray:
@@ -548,15 +590,19 @@ class ChangeDetector:
                 ssim_global=_ssim_global(ref, gray), ts=ts,
             )
 
-        # 1) 抖动补偿
-        dx, dy = _phase_shift(ref, gray)
-        shift = math.hypot(dx, dy)
-        camera_moved = shift > self.cfg.camera_shift_max_px
+        # 1) 抖动补偿：只有相位相关峰足够强时才相信位移估计
+        dx, dy, phase_response = _phase_shift(ref, gray)
+        camera_moved = False
         cur = gray
-        if 0.5 < shift <= self.cfg.camera_shift_max_px:
-            m = np.float32([[1, 0, -dx], [0, 1, -dy]])
-            cur = cv2.warpAffine(gray, m, (gray.shape[1], gray.shape[0]),
-                                 flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if phase_response >= self.cfg.min_phase_response:
+            shift = math.hypot(dx, dy)
+            camera_moved = shift > self.cfg.camera_shift_max_px
+            if 0.5 < shift <= self.cfg.camera_shift_max_px:
+                m = np.float32([[1, 0, -dx], [0, 1, -dy]])
+                cur = cv2.warpAffine(gray, m, (gray.shape[1], gray.shape[0]),
+                                     flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        else:
+            dx = dy = 0.0
 
         # 2) 全局相似度
         ssim_g = _ssim_global(ref, cur)
@@ -578,7 +624,7 @@ class ChangeDetector:
         is_illum, illum_score = illumination_explained(ref, cur, self.cfg)
 
         # 5) 差分与区域
-        diff = cv2.absdiff(ref, cur)
+        diff = self._mask_exclusions(cv2.absdiff(ref, cur))
         threshold = int(max(self.cfg.tile_abs_floor, 12))
         min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
         regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px,
@@ -684,6 +730,95 @@ class ChangeDetector:
                 assessment.regions = []
                 assessment.trigger_reason = "auto_rebaseline"
         return assessment
+
+    def _mask_exclusions(self, diff: np.ndarray) -> np.ndarray:
+        """把排除区（鼠标/键盘）从差分图里清零。"""
+        regions = getattr(self.cfg, "exclude_regions", ()) or ()
+        if not regions:
+            return diff
+        h, w = diff.shape[:2]
+        out = diff.copy()
+        for rect in regions:
+            try:
+                x, y, rw, rh = (float(v) for v in rect[:4])
+            except Exception:
+                continue
+            x1, y1 = max(0, int(x * w)), max(0, int(y * h))
+            x2, y2 = min(w, int((x + rw) * w)), min(h, int((y + rh) * h))
+            if x2 > x1 and y2 > y1:
+                out[y1:y2, x1:x2] = 0
+        return out
+
+    def compare_frames(self, before_bgr: np.ndarray, after_bgr: np.ndarray,
+                       ts: float | None = None) -> ChangeAssessment:
+        """对比两张**原始 BGR 帧**（稳定帧 vs 变化前参考帧）。
+
+        这是 settle-compare 判定：只有"稳定后仍然不同"才算真实变化，
+        手经过/灯光闪烁会在稳定后恢复原样，从而被丢弃。
+        """
+        ts = _now() if ts is None else ts
+        g1 = to_analysis_gray(before_bgr, self.cfg)
+        g2 = to_analysis_gray(after_bgr, self.cfg)
+        ssim_g = _ssim_global(g1, g2)
+        is_illum, illum_score = illumination_explained(g1, g2, self.cfg)
+        diff = self._mask_exclusions(cv2.absdiff(g1, g2))
+        threshold = int(max(self.cfg.tile_abs_floor, 12))
+        min_area_px = max(24, int(self.cfg.min_area_ratio * diff.shape[0] * diff.shape[1]))
+        regions = extract_regions(diff, threshold=threshold, min_area_px=min_area_px, cfg=self.cfg)
+
+        # 细长结构过滤：实测挥手反例里"唯一差异"是一条 0.8%×5.9% 的细长条
+        # （长宽比 7.1、面积 0.049%），而真实物品变化的长宽比都在 1.2–3.0。
+        # 若**所有**候选区域都是"又细又小"，判为线缆抖动/边缘位移，不出事件。
+        thin_note = ""
+        if getattr(self.cfg, "ignore_thin_only", True) and regions:
+            def _is_thin(r) -> bool:
+                aspect = max(r.w / max(r.h, 1e-6), r.h / max(r.w, 1e-6))
+                return (aspect >= getattr(self.cfg, "thin_aspect_ratio", 5.0)
+                        and r.area_ratio <= getattr(self.cfg, "thin_max_area_ratio", 0.001))
+
+            if all(_is_thin(r) for r in regions):
+                return ChangeAssessment(
+                    has_change=False, score=0.0, regions=[],
+                    ssim_global=ssim_g, trigger_reason="thin_structure_ignored", ts=ts,
+                )
+            regions = [r for r in regions if not _is_thin(r)] or regions
+
+        # 边缘侵入抑制：贴边且很小的区域通常是手/手臂进出画面
+        # （实测挥手反例的误报里有 2 个贴在 y=0 上边缘）。
+        if regions:
+            m = getattr(self.cfg, "edge_margin_ratio", 0.02)
+            cap = getattr(self.cfg, "edge_max_area_ratio", 0.005)
+
+            def _edge(r) -> bool:
+                return (r.x <= m or r.y <= m
+                        or (r.x + r.w) >= (1.0 - m) or (r.y + r.h) >= (1.0 - m))
+
+            if all(_edge(r) and r.area_ratio <= cap for r in regions):
+                return ChangeAssessment(
+                    has_change=False, score=0.0, regions=[],
+                    ssim_global=ssim_g, trigger_reason="edge_intrusion_ignored", ts=ts,
+                )
+            kept = [r for r in regions if not (_edge(r) and r.area_ratio <= cap)]
+            regions = kept or regions
+
+        biggest = max((r.area_ratio for r in regions), default=0.0)
+        persistent = bool(regions) and (
+            ssim_g < self.cfg.ssim_local_candidate
+            or biggest >= self.cfg.min_area_ratio * 2.0
+        ) and not is_illum
+        score = 0.0
+        if persistent:
+            strength = min(1.0, max((r.z for r in regions), default=0.0) / max(1e-6, self.cfg.tile_z_threshold * 2))
+            score = min(1.0, 0.5 * strength + 0.3 * min(1.0, biggest / 0.02) + 0.2 * (1.0 - ssim_g))
+        return ChangeAssessment(
+            has_change=persistent,
+            score=float(score),
+            regions=regions if persistent else [],
+            ssim_global=ssim_g,
+            trigger_reason=("illumination" if is_illum else "settle_compare"),
+            illumination_explained=bool(is_illum),
+            ts=ts,
+        )
 
     def commit_reference(self, frame_bgr: np.ndarray, ts: float, reason: str = "event") -> None:
         """事件确认后把 after 帧设为新参考帧。"""
@@ -801,6 +936,51 @@ class EventStateMachine:
         self._first_hit_ts = None
         return event
 
+    def emit(
+        self,
+        assessment: ChangeAssessment,
+        *,
+        ref_phash: int | None = None,
+        started_at: float | None = None,
+    ) -> ChangeEvent | None:
+        """直接按"已确认的变化"出事件（settle-compare 流程用）。
+
+        与 :meth:`update` 的区别：不再按"命中次数"累积持续性——持续性已由
+        "稳定仍在变化"这件事本身保证；这里只做区域合并、去重键与冷却。
+        """
+        if not assessment.has_change or not assessment.regions:
+            return None
+        ts = assessment.ts or _now()
+        clusters = self._cluster(assessment.regions)
+        if not clusters:
+            return None
+        event_type = self._event_type(clusters)
+        key = self._dedupe_key(clusters[0], event_type, ref_phash)
+        if ts < self._cooldown_until.get(key, 0.0):
+            self.state = "COOLDOWN"
+            return None
+        self._counter += 1
+        event = ChangeEvent(
+            event_uid=f"evt-{self.camera_id}-{self._counter:06d}",
+            event_type=event_type,
+            started_at=float(started_at if started_at is not None else ts),
+            confirmed_at=ts,
+            regions=clusters,
+            confidence=float(min(1.0, max(assessment.score, 0.5))),
+            trigger_reason=assessment.trigger_reason or "settle_compare",
+            dedupe_key=key,
+            scores={
+                "region_strength": max((r.z for r in clusters), default=0.0),
+                "area": max((r.area_ratio for r in clusters), default=0.0),
+                "ssim_global": assessment.ssim_global,
+                "score": assessment.score,
+            },
+        )
+        self._cooldown_until[key] = ts + self.cfg.cooldown_s
+        self._recent_events.append(event)
+        self.state = "CONFIRMED"
+        return event
+
     def recent_events(self, limit: int = 20) -> list[dict[str, Any]]:
         return [e.to_dict() for e in self._recent_events[-limit:]]
 
@@ -814,15 +994,23 @@ def describe_config(cfg: ChangeDetectionConfig | None = None) -> dict[str, Any]:
         "note": "阈值是设计初值，尚未用真实复杂桌面数据标定（GT 数据集 BLOCKED）",
     }
 class ChangePipeline:
-    """检测器 + 事件状态机的最小集成（R3 的接线点）。
+    """检测器 + 事件状态机的集成（settle-compare 流程）。
 
-    调用方只需 ``pipeline.process(frame_bgr, ts)``：
+    为什么不是"命中 N 次就出事件"
+    ------------------------------
+    真实桌面里手会一直动。按"连续 N 帧有变化"确认，会把整段手势判定为变化，
+    实测 3221 帧里 78–96% 被判变化、产生 229 个事件，完全不可用。
 
-    * 返回 ``(assessment, event|None)``；
-    * 事件确认时**自动**把当前帧提交为新参考帧，避免"报警后参考帧不更新"
-      导致永久误报（30 分钟 soak 实测：不接线时 85.6% 帧持续报警）。
+    正确做法是**等画面稳定后再比对**：
 
-    这里不做落库、不做上传——那些属于 Event Manager / Upload Scheduler。
+    1. 检测到变化 → 记下"变化前的稳定帧"，进入 pending（不发事件）；
+    2. 变化持续期间只更新 pending（不重复发事件、不反复更新参考帧）；
+    3. 画面稳定 ``settle_s`` 秒（或 pending 超过 ``max_pending_s``）后：
+       - 把"当前稳定帧"与"变化前稳定帧"对比（:meth:`ChangeDetector.compare_frames`）；
+       - **仍然不同** → 真实变化 → 出事件（before=变化前帧，after=稳定帧）；
+       - **恢复原样** → 瞬态（手经过/灯光闪）→ 丢弃，并刷新参考帧。
+
+    这样 S9（挥手）在稳定后画面复原，不会出事件；S1–S8（物品真的变了）会出。
     """
 
     def __init__(
@@ -834,23 +1022,122 @@ class ChangePipeline:
         self.cfg = cfg or ChangeDetectionConfig()
         self.detector = ChangeDetector(self.cfg)
         self.state_machine = EventStateMachine(self.cfg, camera_id=camera_id)
-        self.stats = {"frames": 0, "change_frames": 0, "events": 0, "rebaselines": 0}
+        self.stats = {
+            "frames": 0, "change_frames": 0, "events": 0,
+            "rebaselines": 0, "pending_started": 0, "transient_discarded": 0,
+        }
+        self._pending: dict[str, Any] | None = None
+        self._last_stable_frame = None
+        self._prev_gray = None
 
-    def process(self, frame_bgr: np.ndarray, ts: float | None = None):
+    # ------------------------------------------------------------------
+    def _start_pending(self, frame, ts: float, score: float) -> None:
+        self._pending = {
+            "before": self._last_stable_frame if self._last_stable_frame is not None else frame,
+            "started_at": ts,
+            "last_change_at": ts,
+            "score": score,
+        }
+        self.stats["pending_started"] += 1
+
+    def _quiet(self, frame_bgr) -> bool:
+        """相邻帧是否"几乎没动"（用于判断画面是否已稳定）。"""
+        import cv2 as _cv2
+
+        gray = to_analysis_gray(frame_bgr, self.cfg)
+        if self._prev_gray is None:
+            self._prev_gray = gray
+            return False
+        diff = _cv2.absdiff(self._prev_gray, gray)
+        mean_abs = float(diff.mean())
+        changed = float((diff > 12).mean())
+        # 记录"运动面积"峰值，settle 时用来判断是否瞬态主导（手经过）
+        self._motion_max_area = max(getattr(self, "_motion_max_area", 0.0), changed)
+        self._prev_gray = gray
+        return mean_abs <= self.cfg.quiet_mean_abs_diff and changed <= self.cfg.quiet_changed_ratio
+
+    def process(self, frame_bgr, ts: float | None = None):
+        """喂一帧，返回 ``(assessment, event|None)``。"""
+        quiet = self._quiet(frame_bgr)
         assessment = self.detector.analyze(frame_bgr, ts=ts)
+        ts = assessment.ts
         self.stats["frames"] += 1
         if assessment.trigger_reason == "auto_rebaseline":
             self.stats["rebaselines"] += 1
-        event = None
         if assessment.has_change:
             self.stats["change_frames"] += 1
-            event = self.state_machine.update(
-                assessment, ref_phash=self.detector.ref.phash()
+
+        # ---- 有变化：累积挂起事件（不论当前帧是否「静止」）----
+        # 小物体出现后画面本身就是静止的；若只在「画面在动」时才开始挂起，
+        # 会永远等不到事件（实测：小面积变化下采样后占比 0.14%，被判为静止）。
+        if assessment.has_change:
+            if self._pending is None:
+                self._start_pending(frame_bgr, ts, assessment.score)
+
+        # ---- 画面仍在动：刷新"最后活动时间"，先不结算 ----
+        # 注意：只有"画面在动"才刷新 last_change_at。物品停住之后 has_change
+        # 仍会一直为真（参考帧是旧的），若此时也刷新，就永远等不到稳定。
+        if not quiet:
+            if self._pending is not None:
+                self._pending["last_change_at"] = ts
+                self._pending["score"] = max(self._pending["score"], assessment.score)
+            return assessment, None
+
+        # ---- 画面已稳定 ----
+        if self._pending is None:
+            self._last_stable_frame = frame_bgr
+            return assessment, None
+
+        settled_for = ts - self._pending["last_change_at"]
+        pending_for = ts - self._pending["started_at"]
+        if settled_for < self.cfg.settle_s and pending_for < self.cfg.max_pending_s:
+            return assessment, None
+
+        before = self._pending["before"]
+        started_at = self._pending["started_at"]
+        self._pending = None
+
+        verdict = self.detector.compare_frames(before, frame_bgr, ts=ts)
+
+        # 瞬态主导抑制：手经过时"画面动得很大、稳定后只留很小残留"；
+        # 真实物品变化是"动多少留多少"。实测 16 段真实变化 比值 0.4–5.9，
+        # 3 段手/灯误报 6.7 / 8.4 / 100.2。
+        motion_area = float(getattr(self, "_motion_max_area", 0.0))
+        persistent_area = max((r.area_ratio for r in verdict.regions), default=0.0)
+        if (verdict.has_change and self.cfg.suppress_transient_dominant
+                and persistent_area > 0
+                and motion_area >= self.cfg.transient_dominance_ratio * persistent_area
+                and persistent_area <= self.cfg.transient_dominant_max_persistent):
+            self.stats["transient_dominant_discarded"] = (
+                self.stats.get("transient_dominant_discarded", 0) + 1
             )
-            if event is not None:
-                self.stats["events"] += 1
-                self.detector.commit_reference(frame_bgr, assessment.ts, "event")
-        return assessment, event
+            self.detector.commit_reference(frame_bgr, ts, "transient")
+            self._last_stable_frame = frame_bgr
+            self._motion_max_area = 0.0
+            return assessment, None
+
+        if not verdict.has_change:
+            # 瞬态（手经过/灯光闪）：稳定后画面复原 → 丢弃并接受新基准
+            self.stats["transient_discarded"] += 1
+            self.detector.commit_reference(frame_bgr, ts, "transient")
+            self._last_stable_frame = frame_bgr
+            self._motion_max_area = 0.0
+            return assessment, None
+
+        event = self.state_machine.emit(
+            verdict, ref_phash=self.detector.ref.phash(), started_at=started_at
+        )
+        if event is not None:
+            self.stats["events"] += 1
+        self.detector.commit_reference(frame_bgr, ts, "event")
+        self._last_stable_frame = frame_bgr
+        self._motion_max_area = 0.0
+        return verdict, event
+
+    def last_reference_frame(self):
+        """当前参考帧（分析用小灰度），供调试/可视化。"""
+        ref = self.detector.ref.reference
+        return None if ref is None else ref.copy()
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -860,5 +1147,9 @@ class ChangePipeline:
             ),
             "state": self.state_machine.state,
             "reference_reason": self.detector.ref.updated_reason,
+            "pending": None if self._pending is None else {
+                "started_at": round(self._pending["started_at"], 2),
+                "last_change_at": round(self._pending["last_change_at"], 2),
+            },
             "recent_events": self.state_machine.recent_events(5),
         }

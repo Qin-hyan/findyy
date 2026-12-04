@@ -157,3 +157,11 @@ findy-acceptance-run-*.json
 # --- 素材工作台导出与哈希清单（含真实素材路径，不入库）---
 /tests/fixtures/ground_truth/_hashes.csv
 /tests/fixtures/ground_truth/manifest_local.csv
+
+# 测试/临时目录（pytest 与工具在仓库根留下的 tempdir）
+/tmp*/
+/pytest-of-*/
+
+# GT 真实标注/事件文件（含用户物品名称与位置，属真实数据，仅本地保留）
+/tests/fixtures/ground_truth/annotations/*
+!/tests/fixtures/ground_truth/annotations/.gitkeep

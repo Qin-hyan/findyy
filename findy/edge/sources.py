@@ -91,6 +91,7 @@ class V4L2Source:
         tz_name: str = "Asia/Shanghai",
         camera_name: str | None = None,
         fourcc: str = "MJPG",
+        warmup_frames: int = 5,
         capture: Any = None,
     ) -> None:
         self.device_index = int(device_index)
@@ -104,6 +105,10 @@ class V4L2Source:
         # YUYV 在 1080p 只有 5fps。必须显式指定 FOURCC，否则 OpenCV 默认
         # 走 YUYV，帧率掉到 5fps 而不报错。
         self.fourcc = (fourcc or "MJPG").upper()
+        # 打开后前几帧自动曝光/白平衡尚未收敛（Pi 实测首帧 mean≈250 接近全白）。
+        # 这些帧不能被当成"稳定参考帧"，否则会产生假事件，因此先丢弃若干帧。
+        self.warmup_frames = max(0, int(warmup_frames))
+        self._discarded = 0
         self._seq = _SeqCounter()
         self._cap = capture  # 测试注入点
         self._opened = False
@@ -177,6 +182,10 @@ class V4L2Source:
 
         self.open()
         assert self._cap is not None
+        # 预热：丢弃前 N 帧（自动曝光/白平衡收敛），避免首帧全白/全黑被当参考帧
+        while self._discarded < self.warmup_frames:
+            self._cap.read()
+            self._discarded += 1
         ok, frame = self._cap.read()
         if not ok or frame is None:
             raise SourceError("USB 摄像头取帧失败（read() 返回 False）；疑似断连或设备被占用")
@@ -207,6 +216,8 @@ class V4L2Source:
             "height": self.height,
             "fps": self.fps,
             "fourcc": self.fourcc,
+            "warmup_frames": self.warmup_frames,
+            "discarded": self._discarded,
         }
 
 

@@ -3,846 +3,1058 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Findy R2 素材收集工作台</title>
+<title>Findy R2 素材收集工作台 v2</title>
 <style>
-  :root{
-    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2b3140;
-    --text:#e6e9ef; --muted:#98a2b3; --accent:#5ee0c0; --accent2:#7aa2ff;
-    --warn:#ffb86b; --danger:#ff6b6b; --ok:#5ee0c0;
-  }
+  :root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2b3140;--text:#e6e9ef;
+        --muted:#98a2b3;--accent:#5ee0c0;--accent2:#7aa2ff;--warn:#ffb86b;--danger:#ff6b6b;--ok:#5ee0c0}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
        font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
-  header{position:sticky;top:0;z-index:10;background:rgba(15,17,21,.94);
-         backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:10px 20px}
-  header h1{margin:0;font-size:16px;letter-spacing:.3px}
-  header .sub{color:var(--muted);font-size:12px;margin-top:2px}
-  .layout{display:grid;grid-template-columns:260px 1fr;min-height:calc(100vh - 62px)}
-  nav{border-right:1px solid var(--line);padding:12px 10px;position:sticky;top:62px;
-      align-self:start;max-height:calc(100vh - 62px);overflow:auto}
-  nav a{display:block;padding:7px 10px;border-radius:8px;color:var(--muted);
-        text-decoration:none;font-size:13px;margin-bottom:2px}
-  nav a:hover{background:var(--panel);color:var(--text)}
-  nav a.active{background:var(--panel2);color:var(--accent)}
-  nav .navgroup{font-size:11px;color:#5c6678;margin:12px 10px 4px;letter-spacing:.5px}
-  main{padding:20px 28px 80px;max-width:1100px}
-  section{margin-bottom:34px}
-  h2{font-size:17px;margin:0 0 4px;padding-top:6px}
-  h2 .idx{color:var(--accent);font-weight:600;margin-right:8px}
-  .lead{color:var(--muted);margin:0 0 14px;font-size:13px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
-        padding:16px 18px;margin-bottom:14px}
-  .card h3{margin:0 0 10px;font-size:14px;color:var(--accent2)}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
-  th{color:var(--muted);font-weight:500;font-size:12px}
-  code,kbd{background:#11141a;border:1px solid var(--line);border-radius:5px;
-       padding:1px 6px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
-  kbd{color:var(--accent)}
-  ul,ol{margin:8px 0 8px 20px;padding:0}
-  li{margin:4px 0}
-  .check{display:flex;gap:9px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #232834}
-  .check:last-child{border-bottom:none}
-  .check input{margin-top:4px;accent-color:var(--accent);width:15px;height:15px;flex:none}
-  .check label{flex:1;cursor:pointer}
-  .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;
-        border:1px solid var(--line);color:var(--muted);margin-left:6px}
-  .pill.must{color:var(--warn);border-color:#4a3a22}
-  .pill.warn{color:var(--danger);border-color:#4a2626}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-  .field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+  header{position:sticky;top:0;z-index:20;background:rgba(15,17,21,.96);
+         border-bottom:1px solid var(--line);padding:10px 18px;display:flex;gap:16px;
+         align-items:center;flex-wrap:wrap}
+  header h1{margin:0;font-size:16px}
+  .status{display:flex;gap:14px;align-items:center;font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--danger);margin-right:5px}
+  .dot.on{background:var(--ok)}
+  main{padding:16px 18px 90px;max-width:1280px;margin:0 auto}
+  section{margin-bottom:26px}
+  h2{font-size:16px;margin:0 0 4px}
+  h2 .idx{color:var(--accent);margin-right:8px}
+  .lead{color:var(--muted);font-size:13px;margin:0 0 12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .field{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
   .field label{font-size:12px;color:var(--muted)}
-  input[type=text],input[type=number],select,textarea{
-    background:#11141a;color:var(--text);border:1px solid var(--line);
-    border-radius:8px;padding:7px 9px;font-size:13px;font-family:inherit;width:100%}
-  textarea{resize:vertical;min-height:60px}
+  input,select,textarea{background:#11141a;color:var(--text);border:1px solid var(--line);
+        border-radius:8px;padding:7px 9px;font-size:13px;font-family:inherit}
   button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
          border-radius:9px;padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit}
-  button:hover{border-color:#3b4356;background:#232836}
+  button:hover:not(:disabled){background:#232836;border-color:#3b4356}
   button.primary{background:linear-gradient(180deg,#2b6f60,#1f5a4e);border-color:#2f7f6d;color:#eafff9}
   button.accent{background:linear-gradient(180deg,#33456e,#28365a);border-color:#3d5583;color:#e8efff}
   button.danger{background:#3a2020;border-color:#5a2b2b;color:#ffdada}
-  button.big{padding:14px 18px;font-size:15px;width:100%}
   button:disabled{opacity:.45;cursor:not-allowed}
-  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  .timer{font:600 34px/1 ui-monospace,Consolas,monospace;color:var(--accent);
-         letter-spacing:1px;text-align:center;padding:8px 0}
-  .timer small{display:block;font-size:11px;color:var(--muted);font-weight:400;letter-spacing:0}
-  .note{background:#191d26;border-left:3px solid var(--accent2);padding:10px 14px;
-        border-radius:0 8px 8px 0;color:#c3cbd9;font-size:13px;margin:10px 0}
-  .danger-note{background:#241a1a;border-left:3px solid var(--danger);padding:10px 14px;
-        border-radius:0 8px 8px 0;color:#ffd6d6;font-size:13px;margin:10px 0}
-  .progress{height:8px;background:#11141a;border-radius:99px;overflow:hidden;margin:10px 0 4px}
-  .progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2b6f60,#5ee0c0);transition:width .3s}
-  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:13px}
-  .kv dt{color:var(--muted)}
-  .kv dd{margin:0}
+  .preview-wrap{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:14px}
+  video{width:100%;background:#000;border-radius:10px;border:1px solid var(--line);aspect-ratio:16/9;object-fit:contain}
+  .hint{background:#191d26;border-left:3px solid var(--accent2);padding:9px 12px;border-radius:0 8px 8px 0;
+        color:#c3cbd9;font-size:13px;margin:8px 0}
+  .warnbox{background:#241a1a;border-left:3px solid var(--danger);padding:9px 12px;border-radius:0 8px 8px 0;
+        color:#ffd6d6;font-size:13px;margin:8px 0}
+  .okbox{background:#14251f;border-left:3px solid var(--ok);padding:9px 12px;border-radius:0 8px 8px 0;
+        color:#cdf5e6;font-size:13px;margin:8px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+  .shot{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;
+        display:flex;flex-direction:column;gap:8px}
+  .shot.done{border-color:#2f7f6d;background:#16241f}
+  .shot h4{margin:0;font-size:13px}
+  .shot .desc{color:var(--muted);font-size:12px;flex:1}
+  .shot .cnt{font:600 12px ui-monospace,Consolas,monospace;color:var(--accent)}
+  .thumbs{display:flex;gap:4px;flex-wrap:wrap;min-height:34px}
+  .thumbs img{width:52px;height:34px;object-fit:cover;border-radius:5px;border:1px solid var(--line)}
   .list-item{display:flex;gap:10px;align-items:center;padding:8px 10px;background:#11141a;
              border:1px solid var(--line);border-radius:9px;margin-bottom:6px;font-size:13px}
   .list-item .t{font:600 13px ui-monospace,Consolas,monospace;color:var(--accent);min-width:62px}
   .list-item .body{flex:1}
-  .list-item .meta{color:var(--muted);font-size:11px}
-  .tag{display:inline-block;background:#20293a;color:#a9c1ff;border-radius:5px;
-       padding:0 6px;font-size:11px;margin-right:4px}
-  pre{background:#0b0e13;border:1px solid var(--line);border-radius:9px;padding:12px;
-      overflow:auto;font-size:12px;max-height:340px}
   .muted{color:var(--muted)}
-  .footer{position:fixed;bottom:0;left:0;right:0;background:rgba(15,17,21,.96);
-          border-top:1px solid var(--line);padding:9px 20px;display:flex;
-          justify-content:space-between;align-items:center;font-size:12px}
-  @media(max-width:900px){.layout{grid-template-columns:1fr}nav{display:none}.grid2,.grid3{grid-template-columns:1fr}}
+  .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;
+        border:1px solid var(--line);color:var(--muted);margin-left:6px}
+  .pill.must{color:var(--warn);border-color:#4a3a22}
+  .pill.warn{color:var(--danger);border-color:#4a2626}
+  .progress{height:8px;background:#11141a;border-radius:99px;overflow:hidden;margin:8px 0 4px}
+  .progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2b6f60,#5ee0c0);transition:width .3s}
+  pre{background:#0b0e13;border:1px solid var(--line);border-radius:9px;padding:10px;overflow:auto;
+      font-size:12px;max-height:260px}
+  .flash{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f5a4e;color:#eafff9;
+         padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:50}
+  #countdown{position:fixed;inset:0;background:rgba(8,10,14,.82);display:none;align-items:center;
+             justify-content:center;flex-direction:column;z-index:80}
+  #countdown.show{display:flex}
+  #countdown .num{font:700 120px/1 ui-monospace,Consolas,monospace;color:var(--accent)}
+  #countdown .tip{color:var(--muted);margin-top:10px;font-size:14px}
+  .mic-on{color:var(--ok)!important;border-color:#2f7f6d!important}
+  .video-wrap{position:relative;display:inline-block;width:100%}
+  #roiCanvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;display:none;border-radius:10px}
+  #roiCanvas.on{display:block}
+  .roi-item{display:flex;gap:8px;align-items:center;font:12px ui-monospace,Consolas,monospace;
+            background:#11141a;border:1px solid var(--line);border-radius:7px;padding:4px 8px;margin:3px 0}
+  .flash.show{opacity:1}
+  @media(max-width:900px){.preview-wrap{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
-  <h1>Findy R2 素材收集工作台</h1>
-  <div class="sub">按顺序做，每一步都写在这里 · 数据只在本机浏览器里，不会上传任何地方 · 采集完成后再导出文件交给研发</div>
+  <h1>Findy R2 素材工作台 <span class="muted" style="font-size:12px">v2 · 预览+一键采集</span></h1>
+  <div class="status">
+    <span><span class="dot" id="dotServer"></span>保存服务 <b id="srvText">未连接</b></span>
+    <span><span class="dot" id="dotCam"></span>摄像头 <b id="camText">未开启</b></span>
+    <span>分辨率 <b id="resText">—</b></span>
+    <span>本地帧率 <b id="fpsText">—</b></span>
+    <span>已采 <b id="shotTotal">0</b> 张</span>
+  </div>
 </header>
 
-<div class="layout">
-<nav id="toc">
-  <div class="navgroup">准备</div>
-  <a href="#s0">0 · 开始前必读</a>
-  <a href="#s1">1 · 机位与相机</a>
-  <a href="#s2">2 · 创建本次 session</a>
-  <a href="#s3">3 · 物品清单</a>
-  <div class="navgroup">拍摄</div>
-  <a href="#s4">4 · 静态复杂桌面照片</a>
-  <a href="#s5">5 · 连续视频（计时打点）</a>
-  <a href="#s6">6 · 十个必拍场景</a>
-  <div class="navgroup">收尾</div>
-  <a href="#s7">7 · 导入素材并核对</a>
-  <a href="#s8">8 · 隐私检查</a>
-  <a href="#s9">9 · 导出交给研发</a>
-  <a href="#s10">10 · 交付检查清单</a>
-</nav>
-
 <main>
-<!-- ============ 0 ============ -->
+<!-- ============ 0 使用说明 / 环境 ============ -->
 <section id="s0">
-  <h2><span class="idx">00</span>开始前必读</h2>
-  <p class="lead">这一页是操作手册 + 打点工具。你只需要照着做，不需要理解算法。</p>
-  <div class="card">
-    <h3>三条硬规则</h3>
-    <ol>
-      <li><b>相机全程不动。</b>三脚架/夹具固定好，拍完一段再动。机位一动，整段素材就作废。</li>
-      <li><b>相机参数锁定。</b>关掉自动曝光、自动白平衡、自动对焦。否则开灯和"东西被挪走"分不清。</li>
-      <li><b>每个动作前后各停 3–5 秒。</b>停下来让画面稳定，这是算法判断"变化已结束"的依据。</li>
-    </ol>
-    <div class="note">为什么这么严？因为 R2 要用这些素材判断"变化检测有没有漏检/误报"。素材一旦不标准，测出来的数字就是假的，后面全白做。</div>
-  </div>
-  <div class="card">
-    <h3>你需要准备</h3>
-    <table>
-      <tr><th>东西</th><th>要求</th></tr>
-      <tr><td>摄像头</td><td>USB 1080P 或 树莓派 CSI NoIR V2 任一；能录 1080p30 即可</td></tr>
-      <tr><td>固定支架</td><td>三脚架、桌面夹、或堆书固定。必须稳</td></tr>
-      <tr><td>你的真实桌面</td><td>保持平时的乱法：物品多、有遮挡、有线缆。不要为了拍摄特意收拾</td></tr>
-      <tr><td>纸和笔 / 手机</td><td>记录动作发生的秒数（下面有打点器可以替代）</td></tr>
-      <tr><td>安静的光</td><td>固定室内灯；拍"开灯/关灯"场景时单独录一段</td></tr>
-    </table>
+  <h2><span class="idx">00</span>先看这里：怎么启动</h2>
+  <div class="card" id="envCard">
+    <p class="muted" id="envExplain">检测环境中…</p>
+    <div id="envActions"></div>
+    <pre id="envCmd" style="display:none">python tools/workbench/server.py</pre>
+    <div class="hint">
+      <b>为什么要起这个小服务？</b> 浏览器只有在 <code>http://127.0.0.1</code> 这类「安全地址」才允许打开摄像头；
+      而且点“采集”时，服务会把照片<b>直接写进</b> <code>tests/fixtures/ground_truth/</code>，不用你手动搬文件。
+      它只监听本机、不联网、不上传任何东西。
+    </div>
   </div>
 </section>
 
-<!-- ============ 1 ============ -->
+<!-- ============ 1 摄像头与预览 ============ -->
 <section id="s1">
-  <h2><span class="idx">01</span>机位与相机设置</h2>
-  <p class="lead">照着摆，摆完拍一张"基线照"确认视野。</p>
+  <h2><span class="idx">01</span>摄像头预览与摆位</h2>
+  <p class="lead">先把画面调好：能看全整张桌面、物品有高度感、不贴边。调好再开始采集。</p>
   <div class="card">
-    <h3>摆位参数</h3>
-    <table>
-      <tr><th>项</th><th>数值</th><th>怎么判断做对了</th></tr>
-      <tr><td>镜头高度</td><td>高于桌面 35–55 cm</td><td>能看到桌面上的物品顶部，不是纯俯视</td></tr>
-      <tr><td>俯角</td><td>向下 30°–50°</td><td>画面里能看出物品的"高度"，遮挡关系明显</td></tr>
-      <tr><td>水平位置</td><td>正对桌面长边中点</td><td>左右两边到画面边缘的距离差不多</td></tr>
-      <tr><td>视野</td><td>整个桌面 + 至少一个分区（抽屉/托盘/架子）</td><td>画面四边留 10% 余量，物品不贴边</td></tr>
-      <tr><td>画面</td><td>1920×1080 @30fps</td><td>录制软件里能选到 1080p30</td></tr>
-    </table>
-  </div>
-  <div class="card">
-    <h3>相机设置（逐项确认）</h3>
-    <div id="camChecks"></div>
-  </div>
-  <div class="danger-note">
-    <b>不要</b>把相机装在会被你自己碰到的位置。拍摄时手臂碰到桌子/支架，整段画面会抖，这属于"相机抖动"干扰，会让测试结果失真。
-  </div>
-</section>
-
-<!-- ============ 2 ============ -->
-<section id="s2">
-  <h2><span class="idx">02</span>创建本次 session</h2>
-  <p class="lead">一次拍摄（同一天、同一机位、同一桌面）算一个 session。信息会用于生成标注文件。</p>
-  <div class="card">
-    <div class="grid2">
-      <div class="field"><label>session_id（建议 日期_桌面简称）</label>
-        <input id="f_session" type="text" placeholder="例：20261128_deskA"></div>
-      <div class="field"><label>拍摄日期</label>
-        <input id="f_date" type="date"></div>
-      <div class="field"><label>相机型号</label>
-        <input id="f_camera" type="text" placeholder="例：USB 1080P Camera / IMX219 NoIR V2"></div>
-      <div class="field"><label>分辨率</label>
-        <select id="f_res"><option>1920x1080</option><option>1280x720</option><option>其他</option></select></div>
-      <div class="field"><label>帧率</label>
-        <input id="f_fps" type="number" value="30"></div>
-      <div class="field"><label>光照条件</label>
-        <select id="f_light">
-          <option>白天室内自然光</option><option>白天+台灯</option>
-          <option>夜间仅室内灯</option><option>夜间仅台灯</option><option>背光/窗光直射</option>
-        </select></div>
-    </div>
-    <div class="field"><label>备注（桌面布局、特殊说明）</label>
-      <textarea id="f_notes" placeholder="例：桌面左侧抽屉打开，右侧有显示器支架，中间密集摆放"></textarea></div>
-    <div class="row">
-      <button class="primary" id="btnSaveSession">保存 session 信息</button>
-      <span class="muted" id="sessionSaved"></span>
-    </div>
-  </div>
-</section>
-
-<!-- ============ 3 ============ -->
-<section id="s3">
-  <h2><span class="idx">03</span>物品清单</h2>
-  <p class="lead">拍摄前先登记本次会动的物品。object_id 全程不变（O1、O2…）。</p>
-  <div class="card">
-    <div class="grid3">
-      <div class="field"><label>object_id</label><input id="o_id" placeholder="O1"></div>
-      <div class="field"><label>物品名称</label><input id="o_cat" placeholder="黑色无线耳机盒"></div>
-      <div class="field"><label>外观特征（区分同款）</label><input id="o_app" placeholder="左耳有划痕 / 蓝色贴纸"></div>
-      <div class="field"><label>初始位置</label><input id="o_from" placeholder="桌面左上，显示器左前 10cm"></div>
-      <div class="field"><label>最终位置</label><input id="o_to" placeholder="右下托盘内"></div>
-      <div class="field"><label>备注</label><input id="o_note" placeholder="是否为同款干扰件"></div>
-    </div>
-    <div class="row"><button class="accent" id="btnAddObj">＋ 添加物品</button>
-      <span class="muted" id="objCount"></span></div>
-    <div id="objList" style="margin-top:14px"></div>
-  </div>
-</section>
-
-<!-- ============ 4 ============ -->
-<section id="s4">
-  <h2><span class="idx">04</span>静态复杂桌面照片</h2>
-  <p class="lead">10–20 张。作用只是测"检测能力/复杂度"，<b>不能替代视频</b>。</p>
-  <div class="card">
-    <h3>八种必须拍到的桌面状态</h3>
-    <div id="photoChecks"></div>
-  </div>
-  <div class="card">
-    <h3>拍法</h3>
-    <ol>
-      <li>摆好一种状态，等 3 秒让手离开画面。</li>
-      <li>拍 1 张（手机/相机都行，但尽量用同一机位与本次视频一致）。</li>
-      <li>命名：<code>&lt;session_id&gt;_&lt;scene&gt;_&lt;序号&gt;.jpg</code>，例 <code>20261128_deskA_dense_01.jpg</code></li>
-      <li>scene 取值：<code>daily</code> <code>dense</code> <code>occlusion</code> <code>similar</code> <code>lighting</code> <code>cable</code> <code>zone</code> <code>reflective</code></li>
-      <li>放到 <code>tests\fixtures\ground_truth\images\</code></li>
-    </ol>
-    <div class="note">拍完在这里登记张数，导出的 manifest 会带上：</div>
-    <div class="grid2">
-      <div class="field"><label>照片张数</label><input id="photoCount" type="number" value="0"></div>
-      <div class="field"><label>覆盖了哪些 scene（逗号分隔）</label><input id="photoScenes" placeholder="dense,occlusion,similar,cable"></div>
-    </div>
-    <button id="btnSavePhoto">保存照片记录</button>
-  </div>
-</section>
-
-<!-- ============ 5 ============ -->
-<section id="s5">
-  <h2><span class="idx">05</span>连续视频 + 计时打点</h2>
-  <p class="lead">开始录像后，点下面的"开始计时"，之后每做一个动作就点一次"记录事件"。时间会自动算好。</p>
-  <div class="card">
-    <div class="row" style="justify-content:space-between">
-      <div class="field" style="flex:1;margin:0">
-        <label>本段视频文件名 / take</label>
-        <input id="v_take" placeholder="例：20261128_deskA_daily_take01.mp4">
+    <div class="row" style="margin-bottom:10px">
+      <div class="field" style="margin:0;min-width:260px">
+        <label>摄像头设备</label>
+        <select id="camSelect"><option value="">（先点“开启预览”再选择）</option></select>
       </div>
-      <div class="field" style="flex:1;margin:0">
-        <label>本段 scene</label>
-        <select id="v_scene">
-          <option>daily</option><option>dense</option><option>occlusion</option>
-          <option>lighting</option><option>similar</option><option>mixed</option>
+      <div class="field" style="margin:0">
+        <label>分辨率</label>
+        <select id="resSelect">
+          <option value="1920x1080">1920×1080（推荐）</option>
+          <option value="1280x720">1280×720</option>
         </select>
       </div>
+      <button class="primary" id="btnPreview">▶ 开启预览</button>
+      <button id="btnStopPreview" disabled>■ 关闭预览</button>
+      <button id="btnSnapTest" disabled>📷 拍一张测试照</button>
     </div>
-    <div class="timer" id="timer">00:00.0<small>录制开始后点"开始计时"</small></div>
-    <div class="row" style="justify-content:center;margin-bottom:12px">
-      <button class="primary" id="btnTimerStart">▶ 开始计时（= 视频 t0）</button>
-      <button id="btnTimerPause">⏸ 暂停</button>
-      <button class="danger" id="btnTimerReset">↺ 清零</button>
+    <div class="preview-wrap">
+      <div>
+        <div class="video-wrap">
+          <video id="video" autoplay playsinline muted></video>
+          <canvas id="roiCanvas"></canvas>
+        </div>
+        <div class="muted" id="camInfo" style="font-size:12px;margin-top:6px">未开启</div>
+        <div class="row" style="margin-top:8px">
+          <button id="btnRoiMode">▭ 画框排除区（鼠标/键盘）</button>
+          <button id="btnRoiClear">清除全部排除区</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">排除区不参与变化检测，避免鼠标/键盘移动被当成物品变化。</div>
+        <div id="roiList"></div>
+      </div>
+      <div>
+        <div class="field"><label>摆位检查（对照着看画面）</label></div>
+        <div id="placeChecks"></div>
+      </div>
     </div>
-    <div class="grid3">
-      <div class="field"><label>事件类型</label>
-        <select id="e_type">
-          <option value="object_moved">物品移动（换位置）</option>
-          <option value="object_added">物品进入桌面</option>
-          <option value="object_removed">物品离开桌面</option>
+    <canvas id="canvas" style="display:none"></canvas>
+  </div>
+  <div class="card">
+    <h4 style="margin:0 0 8px">采集方式（避免手和鼠标进画面）</h4>
+    <div class="row">
+      <div class="field" style="margin:0"><label>点按钮后延时采集</label>
+        <select id="capDelay">
+          <option value="0">不延时</option>
+          <option value="3" selected>3 秒（推荐）</option>
+          <option value="5">5 秒</option>
+          <option value="10">10 秒</option>
+        </select></div>
+      <div class="field" style="margin:0"><label>打点回溯（记录动作发生的时刻）</label>
+        <select id="markRetro">
+          <option value="0">不回溯</option>
+          <option value="1">1 秒</option>
+          <option value="2" selected>2 秒（推荐）</option>
+          <option value="3">3 秒</option>
+        </select></div>
+      <div class="field" style="margin:0"><label>语音控制</label>
+        <button id="btnVoice">🎤 开启语音（默认关）</button></div>
+    </div>
+    <div class="hint">
+      点“采集/开始录制”后会有倒计时，<b>趁这几秒把手拿开</b>再拍，画面才干净。
+      打点时手会进画面，所以记录的时间会<b>自动往前回退</b>到你做动作的那一刻。
+      键盘也能用：<kbd>1</kbd>–<kbd>8</kbd> 拍对应照片、<kbd>R</kbd> 开始/停止录制、<kbd>M</kbd> 打点（前提是键盘不在画面里）。
+    </div>
+    <div class="warnbox" id="voiceWarn" style="display:none">
+      语音识别用的是浏览器的 Web Speech API：<b>音频会被发到浏览器厂商的服务器</b>（Chrome 走 Google），
+      与 Findy 的隐私原则冲突。因此默认关闭，仅在你明确接受时才用。命令：<code>拍一</code>…<code>拍八</code>、
+      <code>开始录制</code>、<code>停止</code>、<code>记一下</code>。
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 session ============ -->
+<section id="s2">
+  <h2><span class="idx">02</span>本次 session</h2>
+  <div class="card">
+    <div class="row">
+      <div class="field" style="min-width:220px"><label>session_id</label>
+        <input id="fSession" placeholder="20261128_deskA"></div>
+      <div class="field"><label>日期</label><input id="fDate" type="date"></div>
+      <div class="field" style="min-width:200px"><label>相机型号</label>
+        <input id="fCam" placeholder="1080P USB Camera / IMX219"></div>
+      <div class="field"><label>光照</label>
+        <select id="fLight"><option>白天自然光</option><option>白天+台灯</option>
+          <option>夜间室内灯</option><option>背光/窗光</option></select></div>
+    </div>
+    <div class="row"><button class="primary" id="btnSaveSession">保存 session</button>
+      <span class="muted" id="sessionSaved"></span></div>
+  </div>
+</section>
+
+<!-- ============ 3 物品 ============ -->
+<section id="s3">
+  <h2><span class="idx">03</span>物品清单</h2>
+  <p class="lead">本次会动的物品先登记，object_id 全程不变（O1/O2…）。</p>
+  <div class="card">
+    <div class="row">
+      <div class="field"><label>object_id</label><input id="oId" placeholder="O1" style="width:90px"></div>
+      <div class="field"><label>名称</label><input id="oCat" placeholder="黑色耳机盒" style="width:150px"></div>
+      <div class="field"><label>区分特征</label><input id="oApp" placeholder="左耳有划痕" style="width:150px"></div>
+      <div class="field"><label>初始位置</label><input id="oFrom" placeholder="左上，显示器前" style="width:150px"></div>
+      <div class="field"><label>最终位置</label><input id="oTo" placeholder="右下托盘" style="width:150px"></div>
+      <button class="accent" id="btnAddObj">＋ 添加</button>
+    </div>
+    <div id="objList" class="muted">还没有登记</div>
+  </div>
+</section>
+
+<!-- ============ 4 静态照片采集 ============ -->
+<section id="s4">
+  <h2><span class="idx">04</span>静态照片 · 逐项一键采集</h2>
+  <p class="lead">每张卡片对应一种必须拍到的桌面状态。摆好 → 看预览 → 点“采集这张”。每项至少 1 张。</p>
+  <div class="card"><div class="grid" id="photoShots"></div></div>
+</section>
+
+<!-- ============ 5 视频序列采集 ============ -->
+<section id="s5">
+  <h2><span class="idx">05</span>连续视频 · 逐场景录制</h2>
+  <p class="lead">这里录的是<b>帧序列</b>（默认 5 帧/秒），比录 mp4 更适合做算法验收：没有编码损失、时间戳精确，研发可直接回放。
+    每段先点“开始录制”，按脚本做动作，动作发生时就点“记录事件”。</p>
+  <div class="card">
+    <div class="row">
+      <div class="field"><label>录制帧率</label>
+        <select id="recFps"><option value="5">5 帧/秒（推荐）</option><option value="10">10 帧/秒</option><option value="2">2 帧/秒</option></select></div>
+      <div class="field"><label>当前录制场景</label>
+        <select id="recShotSelect"></select></div>
+      <div class="field"><label>事件类型（打点用）</label>
+        <select id="evType">
+          <option value="object_moved">物品移动</option>
+          <option value="object_added">物品进入</option>
+          <option value="object_removed">物品离开</option>
           <option value="object_occluded">物品被遮挡</option>
           <option value="object_reappeared">物品重新出现</option>
-          <option value="mixed">遮挡+揭示（同一动作）</option>
           <option value="irrelevant_motion">无关运动（手/线缆/人）</option>
           <option value="illumination_change">光照变化（开灯/关灯）</option>
           <option value="no_change">什么都没变（对照）</option>
         </select></div>
-      <div class="field"><label>涉及物品</label><input id="e_obj" placeholder="O1 或 O1,O2"></div>
-      <div class="field"><label>位置描述</label><input id="e_pos" placeholder="从左上移到右下托盘"></div>
-      <div class="field"><label>遮挡等级</label>
-        <select id="e_occ"><option value="0">0 完全可见</option><option value="1">1 轻度遮挡(&lt;30%)</option>
-          <option value="2">2 中度遮挡(30-70%)</option><option value="3">3 重度遮挡(&gt;70%)</option></select></div>
-      <div class="field"><label>持续秒数（手入画多久）</label><input id="e_dur" type="number" step="0.5" placeholder="2"></div>
-      <div class="field"><label>备注</label><input id="e_note" placeholder="例：右手操作，屏幕反光"></div>
+      <div class="field"><label>涉及物品</label><input id="evObj" placeholder="O1 或 O1,O2" style="width:110px"></div>
+      <button id="btnMark" disabled>📍 记录事件（当前秒数）</button>
+      <button id="btnUndoMark" disabled>↩ 撤销上次打点</button>
     </div>
-    <div class="row">
-      <button class="primary" id="btnMark" style="flex:1">📍 记录事件（用当前计时时间）</button>
-      <button id="btnMarkManual">✎ 手动补录时间</button>
+    <div class="okbox" id="recStatus">未在录制</div>
+    <div class="hint" style="margin:8px 0">
+      <b>录制要点（很关键）</b>：动作做完后，<b>保持不动 3–5 秒再点“停止录制”</b>。
+      算法要等画面静止才能确认“真的变了”；如果镜头还在动就停录，这一段会被判成“没等到结果”。
+    </div>
+    <div class="row" id="recBar" style="margin:10px 0 4px">
+      <button class="danger" id="btnStopRec" disabled>■ 停止录制</button>
+      <span class="muted" id="recInfo">空闲（按 Esc 也可停止）</span>
     </div>
   </div>
+  <div class="card"><div class="grid" id="videoShots"></div></div>
   <div class="card">
-    <h3>本段事件时间轴 <span class="muted" id="evCount"></span></h3>
-    <div id="evList"><span class="muted">还没有记录</span></div>
-    <div class="row" style="margin-top:10px">
-      <button class="danger" id="btnClearEv">清空本段事件</button>
-    </div>
+    <h4 style="margin:0 0 8px">本次打点记录 <span class="muted" id="evCount"></span></h4>
+    <div id="evList" class="muted">还没有记录</div>
   </div>
-  <div class="note">
-    一段录完 → 点"结束本段并归档"保存到 session，然后清零计时、改 take 名，再录下一段。
-  </div>
-  <div class="row"><button class="accent" id="btnCloseTake">✔ 结束本段并归档</button>
-    <span class="muted" id="takeSaved"></span></div>
 </section>
 
-<!-- ============ 6 ============ -->
+<!-- ============ 6 进度 & 导出 ============ -->
 <section id="s6">
-  <h2><span class="idx">06</span>十个必拍场景</h2>
-  <p class="lead">整套素材必须全部覆盖。每做一个就打勾。</p>
-  <div class="card"><div id="sceneChecks"></div></div>
-  <div class="danger-note">
-    <b>S9 无关运动</b> 和 <b>S10 光照变化</b> 是"反例"，必须拍：它们是用来验证算法<b>不该</b>报警的。少了这两类，误报率就测不出来。
-  </div>
-</section>
-
-<!-- ============ 7 ============ -->
-<section id="s7">
-  <h2><span class="idx">07</span>导入素材并核对</h2>
-  <div class="card">
-    <h3>拷贝（不要剪切）</h3>
-    <pre># 照片
-copy 你的照片\*.jpg  D:\Findyy\tests\fixtures\ground_truth\images\
-# 视频
-copy 你的视频\*.mp4  D:\Findyy\tests\fixtures\ground_truth\videos\</pre>
-    <p class="muted">原始 SD 卡/手机里的文件保留 2 周再删。</p>
-    <h3 style="margin-top:16px">生成哈希清单（在这台电脑上跑）</h3>
-    <pre>powershell -NoProfile -Command "Get-ChildItem D:\Findyy\tests\fixtures\ground_truth\images,D:\Findyy\tests\fixtures\ground_truth\videos -Recurse -File | Get-FileHash -Algorithm SHA256 | Select-Object Path,Hash | Export-Csv D:\Findyy\tests\fixtures\ground_truth\_hashes.csv -NoTypeInformation -Encoding UTF8"</pre>
-    <div id="importChecks"></div>
-  </div>
-</section>
-
-<!-- ============ 8 ============ -->
-<section id="s8">
-  <h2><span class="idx">08</span>隐私检查</h2>
-  <div class="card">
-    <p>素材里如果出现人脸、别人的身体、手机屏幕、电脑屏幕内容，必须先处理：</p>
-    <div id="privacyChecks"></div>
-    <div class="danger-note">
-      只要出现可识别的他人肖像：要么重新拍（避开那个人），要么取得对方同意后再用。
-      <b>任何素材都不能上传云端、不能进 Git。</b>本工作台也只在本地浏览器里存数据。
-    </div>
-  </div>
-</section>
-
-<!-- ============ 9 ============ -->
-<section id="s9">
-  <h2><span class="idx">09</span>导出交给研发</h2>
-  <p class="lead">点下面按钮，会下载两个文件；把它们放进仓库对应目录即可。</p>
-  <div class="card">
-    <div class="row">
-      <button class="primary" id="btnExportAnn">⬇ 导出 annotations/&lt;session&gt;.json</button>
-      <button class="accent" id="btnExportManifest">⬇ 导出 manifest 行（CSV）</button>
-      <button id="btnExportAll">⬇ 导出全部（JSON + CSV）</button>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <button id="btnPreview">预览将要导出的内容</button>
-      <button class="danger" id="btnClearAll">清空本机所有记录</button>
-    </div>
-  </div>
-  <div class="card">
-    <h3>导出预览</h3>
-    <pre id="preview">（点"预览"查看）</pre>
-  </div>
-</section>
-
-<!-- ============ 10 ============ -->
-<section id="s10">
-  <h2><span class="idx">10</span>交付检查清单</h2>
-  <p class="lead">全部打勾才代表素材可用。没打勾的项会被研发判为"素材不合格"。</p>
+  <h2><span class="idx">06</span>检查清单与导出</h2>
   <div class="card">
     <div class="progress"><i id="progBar"></i></div>
-    <div class="muted" id="progText">0 / 0 已完成</div>
-    <div id="finalChecks" style="margin-top:12px"></div>
+    <div class="muted" id="progText">0 / 0</div>
+    <div id="finalChecks" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <button class="primary" id="btnExport">⬇ 导出 annotation JSON + manifest 行</button>
+      <button id="btnPreview">预览导出内容</button>
+      <button class="danger" id="btnClear">清空本机记录</button>
+    </div>
+    <pre id="preview" style="margin-top:10px">（点“预览”查看）</pre>
   </div>
 </section>
 </main>
-</div>
-
-<div class="footer">
-  <span>Findy R2 素材收集工作台 · 本地运行 · 不联网</span>
-  <span id="footStatus" class="muted">未保存</span>
-</div>
+<div class="flash" id="flash"></div>
+<div id="countdown"><div class="num" id="cdNum">3</div><div class="tip" id="cdTip">准备中，请把手离开画面</div></div>
 
 <script>
-/* ------------------------------------------------------------------ *
- * Findy R2 素材收集工作台
- * 纯本地：localStorage 存草稿；导出文件由用户自己保存。
- * 不发起任何网络请求。
- * ------------------------------------------------------------------ */
 'use strict';
+/* =========================================================================
+ * Findy R2 素材工作台 v2
+ * - 浏览器取流：getUserMedia（需 http://127.0.0.1 或 https）
+ * - 采集落盘：POST 到本机 server.py（直接写入 tests/fixtures/ground_truth）
+ * - 无服务时降级为浏览器下载（仍可用，但文件在 Downloads）
+ * ========================================================================= */
+const LS_KEY = 'findy_r2_workbench_v2';
+const API = '';                       // 同源
+let stream = null, recTimer = null, recShot = null, recStart = 0, recCount = 0;
+let fpsMeter = { n: 0, t: 0 };
 
-const KEY = 'findy_r2_workbench_v1';
 const state = {
-  session: { id:'', date:'', camera:'', res:'1920x1080', fps:30, light:'', notes:'' },
+  session: { id: '', date: '', camera: '', light: '白天自然光', res: '1920x1080' },
   objects: [],
-  photo: { count:0, scenes:'' },
-  takes: [],          // {take, scene, duration_s, events:[...]}
-  current: { take:'', scene:'daily', events:[], timer:{ running:false, base:0, started:0 } },
-  checks: {},         // id -> bool
-  cameraChecks: {},
-  meta: { updated:'' }
+  shots: {},          // shot_id -> {count, lastRel, thumbs:[rel]}
+  events: [],         // {shot_id, t, type, obj, at}
+  checks: {},
+  serverOk: false,
+  updated: ''
 };
 
-/* ---------- 持久化 ---------- */
-function save(){
-  state.meta.updated = new Date().toISOString();
-  try{ localStorage.setItem(KEY, JSON.stringify(state)); flash('已保存到本机'); }
-  catch(e){ flash('保存失败：'+e.message); }
+/* ---------------- 工具 ---------------- */
+const $ = (id) => document.getElementById(id);
+function flash(msg, ms = 1800) {
+  const el = $('flash'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), ms);
 }
-function load(){
-  try{
-    const raw = localStorage.getItem(KEY);
-    if(!raw) return;
-    Object.assign(state, JSON.parse(raw));
-    if(!state.current) state.current = { take:'', scene:'daily', events:[], timer:{running:false,base:0,started:0} };
-    if(!state.checks) state.checks = {};
-    if(!state.cameraChecks) state.cameraChecks = {};
-  }catch(e){ console.warn('load failed', e); }
+function saveLS() {
+  state.updated = new Date().toISOString();
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
 }
-let flashTimer=null;
-function flash(msg){
-  const el = document.getElementById('footStatus');
-  el.textContent = msg;
-  el.style.color = '#5ee0c0';
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(()=>{ el.textContent='已保存'; el.style.color=''; }, 1600);
+function loadLS() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) Object.assign(state, JSON.parse(raw));
+    if (!state.shots) state.shots = {};
+    if (!state.events) state.events = [];
+    if (!state.checks) state.checks = {};
+  } catch (e) { console.warn(e); }
+}
+async function api(path, body) {
+  const res = await fetch(API + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return res.json();
 }
 
-/* ---------- 通用组件 ---------- */
-function renderChecks(containerId, items, store, onchange){
-  const box = document.getElementById(containerId);
-  box.innerHTML = '';
-  items.forEach((it)=>{
-    const id = it.id;
-    const div = document.createElement('div');
-    div.className = 'check';
-    const cb = document.createElement('input');
-    cb.type='checkbox'; cb.id='chk_'+id; cb.checked = !!store[id];
-    cb.addEventListener('change', ()=>{ store[id]=cb.checked; save(); onchange && onchange(); });
-    const lab = document.createElement('label');
-    lab.htmlFor = 'chk_'+id;
-    lab.innerHTML = it.text + (it.must? ' <span class="pill must">必做</span>':'')
-                             + (it.warn? ' <span class="pill warn">反例</span>':'');
-    div.appendChild(cb); div.appendChild(lab); box.appendChild(div);
+/* ---------------- 采集项定义 ---------------- */
+const PHOTO_SHOTS = [
+  { id: 'ph_dense',    name: '物品密集堆叠', desc: '≥15 件物品，互相挨着', must: true },
+  { id: 'ph_occlusion',name: '互相遮挡',     desc: '≥3 组前后遮挡（A 挡住 B）', must: true },
+  { id: 'ph_partial',  name: '局部可见',     desc: '只露出一角的物品 ≥2 件', must: true },
+  { id: 'ph_similar',  name: '外观相似',     desc: '同款笔/同色充电器等 ≥2 组', must: true },
+  { id: 'ph_cable',    name: '线缆细长物',   desc: '线缆缠绕、细长结构', must: true },
+  { id: 'ph_reflect',  name: '强反光/过曝',  desc: '屏幕、金属、白纸反光', must: true },
+  { id: 'ph_zone',     name: '分区与高度差', desc: '抽屉/托盘/架子/垫高', must: true },
+  { id: 'ph_baseline', name: '基线照',       desc: '拍摄前的原始桌面状态', must: true }
+];
+
+const VIDEO_SHOTS = [
+  { id: 's1',  name: 'S1 物品移动',   desc: 'A 从一个区域平移到另一区域（≥15cm）' },
+  { id: 's2',  name: 'S2 物品拿起',   desc: '拿起 A 离开桌面 3–5 秒再放回' },
+  { id: 's3',  name: 'S3 物品进入',   desc: '把 B 从画面外放进桌面' },
+  { id: 's4',  name: 'S4 物品离开',   desc: '把 C 拿走并离开画面' },
+  { id: 's5',  name: 'S5 物品遮挡',   desc: '用大物体 D 盖住小物体 E 的一部分' },
+  { id: 's6',  name: 'S6 重新出现',   desc: '把 D 移走，露出 E' },
+  { id: 's7',  name: 'S7 密集抽离',   desc: '10+ 件中抽走中间一件' },
+  { id: 's8',  name: 'S8 相似互换',   desc: '两支同款笔互换位置' },
+  { id: 's9',  name: 'S9 无关运动',   desc: '手挥过/线缆被碰/有人走过（反例）', warn: true },
+  { id: 's10', name: 'S10 光照变化',  desc: '开灯或关灯（反例）', warn: true }
+];
+
+const PLACE_CHECKS = [
+  ['整张桌面都在画面里', '画面四边留约 10% 余量，物品不贴边'],
+  ['看得出物品高度', '不是纯俯视，能看出前后遮挡关系'],
+  ['左右分区都在', '至少包含一个抽屉/托盘/架子'],
+  ['画面稳定不抖', '用手轻推桌子，画面基本不动'],
+  ['光线均匀', '没有大面积过曝或全黑']
+];
+
+/* ---------------- 环境检测 ---------------- */
+async function detectEnv() {
+  const secure = window.isSecureContext;
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  let serverOk = false;
+  try {
+    const r = await fetch('/api/health', { cache: 'no-store' });
+    const j = await r.json();
+    serverOk = !!j.ok;
+  } catch (e) { serverOk = false; }
+  state.serverOk = serverOk;
+
+  $('dotServer').className = 'dot' + (serverOk ? ' on' : '');
+  $('srvText').textContent = serverOk ? '已连接' : '未连接';
+
+  if (serverOk) {
+    $('envExplain').innerHTML = '✅ 保存服务已连接，采集会直接写入 <code>tests/fixtures/ground_truth/</code>。';
+    $('envActions').innerHTML = '';
+    $('envCmd').style.display = 'none';
+  } else {
+    $('envExplain').innerHTML = secure
+      ? '⚠️ 摄像头可用，但<b>保存服务未连接</b>：采集会变成浏览器下载（落到 Downloads），需要你手动搬到 GT 目录。'
+      : '⚠️ 当前不是安全地址，<b>浏览器不会允许打开摄像头</b>。请先启动本地服务，再用 http://127.0.0.1:8899 打开本页。';
+    $('envCmd').style.display = 'block';
+    $('envActions').innerHTML =
+      '<div class="warnbox">在项目根目录运行：<code>python tools/workbench/server.py</code>，' +
+      '然后浏览器访问 <code>http://127.0.0.1:8899/</code>。</div>';
+  }
+  if (!secure) {
+    $('btnPreview').disabled = true;
+    $('camText').textContent = '不可用（非安全地址）';
+  }
+}
+
+/* ---------------- 摄像头 ---------------- */
+async function listCameras() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const cams = devs.filter(d => d.kind === 'videoinput');
+    const sel = $('camSelect');
+    const keep = sel.value;
+    sel.innerHTML = '';
+    cams.forEach((d, i) => {
+      const o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || ('摄像头 ' + (i + 1));
+      sel.appendChild(o);
+    });
+    if (keep) sel.value = keep;
+  } catch (e) { console.warn('enumerateDevices failed', e); }
+}
+
+async function startPreview() {
+  if (!window.isSecureContext) { flash('请用 http://127.0.0.1:8899 打开后再试'); return; }
+  stopPreview();
+  const [w, h] = ($('resSelect').value || '1920x1080').split('x').map(Number);
+  const deviceId = $('camSelect').value || undefined;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: w }, height: { ideal: h }, deviceId: deviceId ? { exact: deviceId } : undefined },
+      audio: false
+    });
+  } catch (e) {
+    flash('打开摄像头失败：' + e.name + ' ' + e.message, 4000);
+    return;
+  }
+  const v = $('video');
+  v.srcObject = stream;
+  await v.play().catch(() => {});
+  const track = stream.getVideoTracks()[0];
+  const s = track.getSettings ? track.getSettings() : {};
+  $('dotCam').className = 'dot on';
+  $('camText').textContent = '已开启';
+  $('resText').textContent = (s.width || v.videoWidth) + '×' + (s.height || v.videoHeight);
+  $('camInfo').textContent = '设备：' + (track.label || '未知') + ' · 实际 ' +
+      (s.width || v.videoWidth) + '×' + (s.height || v.videoHeight) +
+      (s.frameRate ? (' @ ' + Math.round(s.frameRate) + 'fps') : '');
+  $('btnStopPreview').disabled = false;
+  $('btnSnapTest').disabled = false;
+  $('btnPreview').textContent = '▶ 重新打开';
+  await listCameras();
+  startFpsMeter();
+}
+
+function stopPreview() {
+  if (recTimer) flash('录制中，请先停止录制', 2500);
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('video').srcObject = null;
+  $('dotCam').className = 'dot';
+  $('camText').textContent = '未开启';
+  $('resText').textContent = '—';
+  $('fpsText').textContent = '—';
+  $('btnStopPreview').disabled = true;
+  $('btnSnapTest').disabled = true;
+}
+
+function startFpsMeter() {
+  fpsMeter = { n: 0, t: performance.now() };
+  const v = $('video');
+  const tick = () => {
+    if (!stream) return;
+    fpsMeter.n++;
+    const now = performance.now();
+    if (now - fpsMeter.t >= 1000) {
+      $('fpsText').textContent = Math.round(fpsMeter.n * 1000 / (now - fpsMeter.t)) + ' fps';
+      fpsMeter = { n: 0, t: now };
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function grabJpeg(quality = 0.92) {
+  const v = $('video');
+  if (!stream || !v.videoWidth) return null;
+  const c = $('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', quality);
+}
+
+/* ---------------- 倒计时 / 延时 ---------------- */
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function countdown(seconds, tip) {
+  if (!seconds || seconds <= 0) return;
+  const box = $('countdown'), num = $('cdNum'), t = $('cdTip');
+  t.textContent = tip || '请把手和鼠标离开画面';
+  box.classList.add('show');
+  for (let i = seconds; i >= 1; i--) {
+    num.textContent = i;
+    await sleep(1000);
+  }
+  box.classList.remove('show');
+}
+
+function recShotOptions() {
+  const sel = $('recShotSelect');
+  if (sel.options.length) return;
+  VIDEO_SHOTS.forEach(s => {
+    const o = document.createElement('option');
+    o.value = s.id; o.textContent = s.name;
+    sel.appendChild(o);
   });
 }
 
-const CAMERA_ITEMS = [
-  {id:'cam_off_ae',  text:'关闭自动曝光（画面亮度不会自己变）', must:true},
-  {id:'cam_off_awb', text:'关闭自动白平衡（颜色不会自己变）', must:true},
-  {id:'cam_lock_focus', text:'锁定对焦（物品边缘清晰）', must:true},
-  {id:'cam_1080p30', text:'确认录制 1920×1080 / 30fps / 恒定帧率', must:true},
-  {id:'cam_fixed',   text:'支架固定，用手轻推桌子画面不动', must:true},
-  {id:'cam_cable',   text:'线缆已固定，不会拉扯相机', must:true},
-  {id:'cam_cover',   text:'画面覆盖整个桌面 + 至少一个分区', must:true},
-  {id:'cam_light',   text:'室内灯固定，不中途开关', must:true},
-  {id:'cam_noface',  text:'画面里没有会走动的家人/宠物（或已避开）', must:true}
-];
-
-const PHOTO_ITEMS = [
-  {id:'ph_dense', text:'物品密集堆叠（≥15 件）', must:true},
-  {id:'ph_occ',   text:'互相遮挡（≥3 组前后遮挡）', must:true},
-  {id:'ph_partial', text:'只有局部可见的物品（只露一角）', must:true},
-  {id:'ph_similar', text:'外观相似物品（同款笔/同色充电器）', must:true},
-  {id:'ph_cable', text:'大量线缆/细长结构', must:true},
-  {id:'ph_reflect', text:'强反光/过曝区域（屏幕、金属）', must:true},
-  {id:'ph_zone',  text:'桌面分区/抽屉/不同高度', must:true},
-  {id:'ph_baseline', text:'拍摄前先拍一张"当前状态基线照"', must:true}
-];
-
-const SCENE_ITEMS = [
-  {id:'s1', text:'S1 物品移动：A 从一个区域平移到另一个区域（≥15cm）', must:true},
-  {id:'s2', text:'S2 物品拿起：拿起 A 离开桌面 3–5 秒再放回', must:true},
-  {id:'s3', text:'S3 新物品进入：把 B 从画面外放进桌面', must:true},
-  {id:'s4', text:'S4 物品离开：把 C 拿走并离开画面', must:true},
-  {id:'s5', text:'S5 遮挡：用大物体 D 盖住小物体 E 的一部分', must:true},
-  {id:'s6', text:'S6 揭示：把 D 移走，露出 E', must:true},
-  {id:'s7', text:'S7 密集抽离：在 10+ 件物品中抽走中间一件', must:true},
-  {id:'s8', text:'S8 相似互换：两支同款笔互换位置', must:true},
-  {id:'s9', text:'S9 无关运动：手挥过 / 线缆被碰 / 有人走过', warn:true, must:true},
-  {id:'s10', text:'S10 光照变化：开灯/关灯（单独一段录制）', warn:true, must:true}
-];
-
-const IMPORT_ITEMS = [
-  {id:'im_copy', text:'素材已"复制"到 tests/fixtures/ground_truth/（原卡保留）', must:true},
-  {id:'im_name', text:'文件命名符合 <session_id>_<scene>_<序号>', must:true},
-  {id:'im_hash', text:'已生成 SHA-256 清单 _hashes.csv', must:true},
-  {id:'im_count', text:'照片 10–20 张、视频 ≥3 段 × 3–5 分钟', must:true}
-];
-
-const PRIVACY_ITEMS = [
-  {id:'pv_face', text:'已确认画面中没有可识别的他人面孔'},
-  {id:'pv_screen', text:'已确认画面中没有记录他人隐私内容的屏幕'},
-  {id:'pv_local', text:'素材只存在本机，没有上传任何网盘/云端'},
-  {id:'pv_nogit', text:'素材没有放进 Git（images/videos 已被 .gitignore 排除）'},
-  {id:'pv_origin', text:'原始素材卡/手机里的文件保留未删'}
-];
-
-function renderAllChecks(){
-  renderChecks('camChecks', CAMERA_ITEMS, state.cameraChecks, updateProgress);
-  renderChecks('photoChecks', PHOTO_ITEMS, state.checks, updateProgress);
-  renderChecks('sceneChecks', SCENE_ITEMS, state.checks, updateProgress);
-  renderChecks('importChecks', IMPORT_ITEMS, state.checks, updateProgress);
-  renderChecks('privacyChecks', PRIVACY_ITEMS, state.checks, updateProgress);
-  renderFinalChecks();
+async function captureDelayed(shot, kind) {
+  const delay = Number($('capDelay').value || 0);
+  await countdown(delay, '即将采集：' + (shot.name || shot.id) + '，请把手离开画面');
+  return capture(shot, kind);
 }
 
-/* ---------- 最终检查清单 ---------- */
-const FINAL_ITEMS = [
-  {id:'fi_cam', text:'机位固定、参数锁定、全程未动相机'},
-  {id:'fi_photo', text:'静态照片 10–20 张，覆盖 8 类复杂度'},
-  {id:'fi_video', text:'连续视频 ≥3 段，每段 3–5 分钟，1080p30'},
-  {id:'fi_scene', text:'S1–S10 十个场景全部拍到（含 S9/S10 反例）'},
-  {id:'fi_still', text:'每个动作前后各留 ≥3 秒静止'},
-  {id:'fi_obj', text:'物品清单已登记（object_id / 初始位置 / 最终位置）'},
-  {id:'fi_events', text:'每段视频的事件时间轴已打点'},
-  {id:'fi_copy', text:'素材已拷贝到 tests/fixtures/ground_truth/'},
-  {id:'fi_hash', text:'SHA-256 清单已生成并核对'},
-  {id:'fi_privacy', text:'隐私检查完成并记录结论'},
-  {id:'fi_noupload', text:'未上传任何素材到云端、未提交到 Git'},
-  {id:'fi_export', text:'已导出 annotation JSON 与 manifest 行'}
+/* ---------------- 采集 ---------------- */
+async function capture(shot, kind) {
+  if (!state.session.id) { flash('请先在 02 填 session_id 并保存'); return false; }
+  const dataUrl = grabJpeg();
+  if (!dataUrl) { flash('摄像头未开启'); return false; }
+
+  let rel = null;
+  if (state.serverOk) {
+    const r = await api('/api/capture', {
+      session: state.session.id, shot_id: shot.id, kind,
+      data_url: dataUrl, note: shot.name
+    });
+    if (!r.ok) { flash('保存失败：' + (r.error || '未知错误'), 3500); return false; }
+    rel = r.rel;
+  } else {
+    const name = kind === 'photo'
+      ? `${state.session.id}_${shot.id}_${String((state.shots[shot.id]?.count || 0) + 1).padStart(2, '0')}.jpg`
+      : `${state.session.id}_${shot.id}_frame_${String((state.shots[shot.id]?.count || 0) + 1).padStart(5, '0')}.jpg`;
+    downloadDataUrl(dataUrl, name);
+    rel = 'downloaded:' + name;
+  }
+
+  const s = state.shots[shot.id] || { count: 0, thumbs: [] };
+  s.count++; s.lastRel = rel;
+  s.thumbs = (s.thumbs || []).concat([rel]).slice(-4);
+  state.shots[shot.id] = s;
+  saveLS();
+  // 录制中不要整块重渲染（会打断/丢控件），只更新本场景计数
+  if (kind === 'frame') { updateShotCount(shot.id); } else { renderShots(); }
+  updateProgress();
+  flash('已采集 ' + shot.name + '（第 ' + s.count + ' 张）');
+  return true;
+}
+
+function downloadDataUrl(dataUrl, name) {
+  const a = document.createElement('a');
+  a.href = dataUrl; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+/* ---------------- 渲染 ---------------- */
+function thumbUrl(rel) {
+  if (!rel) return null;
+  if (rel.startsWith('downloaded:')) return null;
+  return '/files/' + rel.replace(/^\/+/, '');
+}
+
+function updateShotCount(shotId) {
+  const st = state.shots[shotId] || { count: 0 };
+  const grid = $('videoShots');
+  if (!grid) return;
+  const btns = grid.querySelectorAll('button[data-rec]');
+  btns.forEach(b => {
+    if (b.dataset.rec !== shotId) return;
+    const cnt = b.parentElement.querySelector('.cnt');
+    if (cnt) cnt.textContent = st.count + ' 帧';
+    const card = b.closest('.shot');
+    if (card && st.count) card.classList.add('done');
+  });
+  $('shotTotal').textContent = Object.values(state.shots).reduce((a, s) => a + (s.count || 0), 0);
+}
+
+function renderShots() {
+  const box = $('photoShots'); box.innerHTML = '';
+  PHOTO_SHOTS.forEach(shot => {
+    const st = state.shots[shot.id] || { count: 0, thumbs: [] };
+    const div = document.createElement('div');
+    div.className = 'shot' + (st.count ? ' done' : '');
+    div.innerHTML = `
+      <h4>${shot.name}${shot.must ? '<span class="pill must">必拍</span>' : ''}</h4>
+      <div class="desc">${shot.desc}</div>
+      <div class="thumbs">${(st.thumbs || []).map(t => thumbUrl(t) ? `<img src="${thumbUrl(t)}" alt="">` : '').join('')}</div>
+      <div class="row">
+        <button class="primary" data-shot="${shot.id}" data-kind="photo">📷 采集这张</button>
+        <span class="cnt">${st.count} 张</span>
+      </div>`;
+    box.appendChild(div);
+  });
+  box.querySelectorAll('button[data-shot]').forEach(b => {
+    b.addEventListener('click', () => {
+      const shot = PHOTO_SHOTS.find(s => s.id === b.dataset.shot);
+      captureDelayed(shot, 'photo');
+    });
+  });
+
+  const vbox = $('videoShots'); vbox.innerHTML = '';
+  VIDEO_SHOTS.forEach(shot => {
+    const st = state.shots[shot.id] || { count: 0 };
+    const div = document.createElement('div');
+    div.className = 'shot' + (st.count ? ' done' : '');
+    div.innerHTML = `
+      <h4>${shot.name}${shot.warn ? '<span class="pill warn">反例必拍</span>' : ''}</h4>
+      <div class="desc">${shot.desc}</div>
+      <div class="row">
+        <button class="accent" data-rec="${shot.id}">● 开始录制</button>
+        <span class="cnt">${st.count} 帧</span>
+      </div>`;
+    vbox.appendChild(div);
+  });
+  vbox.querySelectorAll('button[data-rec]').forEach(b => {
+    b.addEventListener('click', () => startRecording(b.dataset.rec));
+  });
+  $('shotTotal').textContent = Object.values(state.shots).reduce((a, s) => a + (s.count || 0), 0);
+}
+
+/* ---------------- 录制（帧序列） ---------------- */
+const MAX_REC_FRAMES = 6000;   // 上限保护：5fps 约 20 分钟，防止忘记停止
+
+async function startRecording(shotId) {
+  if (!stream) { flash('请先开启预览'); return; }
+  if (!recTimer) {
+    const delay = Number($('capDelay').value || 0);
+    await countdown(delay, '即将开始录制：' + shotId + '，请把手离开画面后开始动作');
+  }
+  if (recTimer) { flash('已在录制 ' + recShot + '，请先按“■ 停止录制”'); return; }
+  if (!state.session.id) { flash('请先保存 session'); return; }
+  recShot = shotId; recStart = Date.now(); recCount = 0;
+  const fps = Number($('recFps').value || 5);
+  $('btnMark').disabled = false;
+  $('btnStopRec').disabled = false;              // 停止按钮常驻，这里只负责启用
+  $('recStatus').textContent = '正在录制 ' + shotId + '（' + fps + ' 帧/秒）';
+  $('recStatus').className = 'warnbox';
+  recTimer = setInterval(async () => {
+    if (recCount >= MAX_REC_FRAMES) { stopRecording('已达单段上限 ' + MAX_REC_FRAMES + ' 帧，自动停止'); return; }
+    await capture({ id: shotId, name: shotId }, 'frame');
+    recCount++;
+    const sec = ((Date.now() - recStart) / 1000).toFixed(1);
+    $('recStatus').textContent = '正在录制 ' + shotId + ' · 已 ' + recCount + ' 帧 · ' + sec + 's';
+    $('recInfo').textContent = '录制中 · ' + sec + 's · ' + recCount + ' 帧（点击左侧按钮停止）';
+  }, Math.round(1000 / fps));
+}
+
+function stopRecording(reason) {
+  if (!recTimer) return;
+  clearInterval(recTimer); recTimer = null;
+  const sec = ((Date.now() - recStart) / 1000).toFixed(1);
+  const shot = recShot;
+  $('recStatus').textContent = '已停止：' + shot + '，共 ' + recCount + ' 帧 / ' + sec + 's' + (reason ? '（' + reason + '）' : '');
+  $('recStatus').className = 'okbox';
+  $('btnStopRec').disabled = true;
+  $('btnMark').disabled = true;
+  $('recInfo').textContent = '空闲（按 Esc 也可停止）';
+  recShot = null;
+  saveLS();
+  flash('已停止录制 ' + shot, 2500);
+}
+
+/* 停止按钮常驻在 #recBar，不再动态创建（旧实现每次重渲染都会把它删掉，
+   导致无法停止录制）。*/
+
+/* ---------------- 事件打点 ---------------- */
+function markEvent() {
+  if (!recTimer) { flash('先开始录制再打点'); return; }
+  const retro = Number($('markRetro').value || 0);
+  const raw = (Date.now() - recStart) / 1000;
+  const stamped = Math.max(0, raw - retro);
+  const ev = {
+    shot_id: recShot,
+    t: Number(stamped.toFixed(2)),
+    raw_t: Number(raw.toFixed(2)),
+    retro_s: retro,
+    type: $('evType').value,
+    obj: $('evObj').value.trim() || null,
+    at: new Date().toISOString()
+  };
+  state.events.push(ev); saveLS(); renderEvents(); btnUndoMark.disabled = false;
+  if (state.serverOk) api('/api/event', { session: state.session.id, shot_id: recShot, event: ev }).catch(() => {});
+  flash('已打点：记录 ' + ev.t.toFixed(1) + 's（实际点击 ' + raw.toFixed(1) + 's，已回溯 ' + retro + 's）', 2600);
+}
+
+function undoMark() {
+  if (!state.events.length) { flash('没有可撤销的打点'); return; }
+  const last = state.events[state.events.length - 1];
+  const ok = confirm('撤销最后一条打点？\n' + last.shot_id + ' · ' + last.t.toFixed(1) + 's · ' + last.type);
+  if (!ok) return;
+  state.events.pop();
+  saveLS(); renderEvents();
+  // 服务端也追加一条"撤销"记录，便于事后核对
+  if (state.serverOk && state.session.id) {
+    api('/api/event', { session: state.session.id, shot_id: last.shot_id,
+      event: { revoke: true, target_t: last.t, target_type: last.type } }).catch(() => {});
+  }
+  flash('已撤销，剩 ' + state.events.length + ' 条');
+}
+
+function renderEvents() {
+  const box = $('evList');
+  $('evCount').textContent = state.events.length ? `（${state.events.length} 条）` : '';
+  if (!state.events.length) { box.innerHTML = '<span class="muted">还没有记录</span>'; return; }
+  box.innerHTML = '';
+  state.events.slice(-30).reverse().forEach(e => {
+    const d = document.createElement('div');
+    d.className = 'list-item';
+    d.innerHTML = `<span class="t">${e.t.toFixed(1)}s</span>
+      <div class="body"><b>${e.shot_id}</b> · ${e.type}${e.obj ? ' · ' + e.obj : ''}</div>`;
+    box.appendChild(d);
+  });
+}
+
+/* ---------------- 清单与进度 ---------------- */
+const FINAL = [
+  ['fi_session', 'session 信息已保存'],
+  ['fi_obj', '物品清单已登记'],
+  ['fi_photo', '8 类静态照片各至少 1 张'],
+  ['fi_video', 'S1–S10 每段都有录制（含 S9/S10 反例）'],
+  ['fi_event', '每段视频都打了事件点'],
+  ['fi_preview', '采集时开着预览、机位未动'],
+  ['fi_privacy', '隐私检查已确认（无他人面孔/屏幕内容）'],
+  ['fi_export', '已导出 annotation JSON 与 manifest']
 ];
 
-function renderFinalChecks(){
-  const box = document.getElementById('finalChecks');
-  box.innerHTML = '';
-  FINAL_ITEMS.forEach((it)=>{
+function renderChecks() {
+  const box = $('finalChecks'); box.innerHTML = '';
+  FINAL.forEach(([id, text]) => {
     const div = document.createElement('div');
-    div.className='check';
-    const cb=document.createElement('input'); cb.type='checkbox'; cb.id='chk_'+it.id;
-    cb.checked=!!state.checks[it.id];
-    cb.addEventListener('change', ()=>{ state.checks[it.id]=cb.checked; save(); updateProgress(); });
-    const lab=document.createElement('label'); lab.htmlFor='chk_'+it.id; lab.textContent=it.text;
+    div.style.display = 'flex'; div.style.gap = '8px'; div.style.padding = '4px 0';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!state.checks[id];
+    cb.addEventListener('change', () => { state.checks[id] = cb.checked; saveLS(); updateProgress(); });
+    const lab = document.createElement('label'); lab.textContent = text; lab.style.flex = '1';
     div.appendChild(cb); div.appendChild(lab); box.appendChild(div);
   });
   updateProgress();
 }
 
-function updateProgress(){
-  const total = FINAL_ITEMS.length;
-  const done = FINAL_ITEMS.filter(i=>state.checks[i.id]).length;
-  document.getElementById('progBar').style.width = (total? done/total*100:0)+'%';
-  document.getElementById('progText').textContent = `${done} / ${total} 已完成` + (done===total? ' · ✅ 素材可以交付了':'');
+function updateProgress() {
+  const done = FINAL.filter(([id]) => state.checks[id]).length;
+  $('progBar').style.width = (done / FINAL.length * 100) + '%';
+  $('progText').textContent = `${done} / ${FINAL.length}` + (done === FINAL.length ? ' · ✅ 可以交付' : '');
 }
 
-/* ---------- session ---------- */
-function bindSession(){
-  const map = { f_session:'id', f_date:'date', f_camera:'camera', f_res:'res', f_fps:'fps', f_light:'light', f_notes:'notes' };
-  Object.entries(map).forEach(([elId, key])=>{
-    const el=document.getElementById(elId);
-    el.value = state.session[key] ?? (key==='fps'?30:'');
-    el.addEventListener('change', ()=>{
-      state.session[key] = (key==='fps') ? Number(el.value) : el.value;
-      save();
-    });
-  });
-  document.getElementById('btnSaveSession').addEventListener('click', ()=>{
-    if(!state.session.id){ alert('请先填写 session_id'); return; }
-    save();
-    document.getElementById('sessionSaved').textContent = '✓ 已保存：'+state.session.id;
-  });
-}
-
-/* ---------- 物品 ---------- */
-function renderObjects(){
-  const box=document.getElementById('objList');
-  const n=state.objects.length;
-  document.getElementById('objCount').textContent = n? `已登记 ${n} 件` : '还没有登记';
-  if(!n){ box.innerHTML='<span class="muted">还没有物品</span>'; return; }
-  box.innerHTML='';
-  state.objects.forEach((o,i)=>{
-    const d=document.createElement('div'); d.className='list-item';
-    d.innerHTML=`<span class="t">${o.id}</span>
-      <div class="body"><b>${o.category||'（未命名）'}</b>
-        <div class="meta">${o.appearance? '外观：'+o.appearance+' · ':''}${o.from? '初始：'+o.from+' · ':''}${o.to? '最终：'+o.to:''}</div>
-        ${o.note? '<div class="meta">备注：'+o.note+'</div>':''}</div>`;
-    const del=document.createElement('button'); del.textContent='删除'; del.className='danger';
-    del.addEventListener('click', ()=>{ state.objects.splice(i,1); save(); renderObjects(); });
-    d.appendChild(del); box.appendChild(d);
-  });
-}
-function bindObjects(){
-  document.getElementById('btnAddObj').addEventListener('click', ()=>{
-    const get=id=>document.getElementById(id).value.trim();
-    const id=get('o_id')||('O'+(state.objects.length+1));
-    if(state.objects.some(o=>o.id===id)){ alert('object_id 重复：'+id); return; }
-    state.objects.push({ id, category:get('o_cat'), appearance:get('o_app'),
-                         from:get('o_from'), to:get('o_to'), note:get('o_note') });
-    ['o_id','o_cat','o_app','o_from','o_to','o_note'].forEach(x=>document.getElementById(x).value='');
-    save(); renderObjects();
-  });
-}
-
-/* ---------- 照片 ---------- */
-function bindPhoto(){
-  const c=document.getElementById('photoCount'), s=document.getElementById('photoScenes');
-  c.value = state.photo.count||0; s.value = state.photo.scenes||'';
-  document.getElementById('btnSavePhoto').addEventListener('click', ()=>{
-    state.photo.count=Number(c.value)||0; state.photo.scenes=s.value.trim(); save();
-    alert('已保存照片记录：'+state.photo.count+' 张');
-  });
-}
-
-/* ---------- 计时器 ---------- */
-const timer = state.current.timer || (state.current.timer = {running:false, base:0, started:0});
-function elapsed(){
-  const extra = timer.running ? (Date.now()-timer.started)/1000 : 0;
-  return timer.base + extra;
-}
-function fmt(sec){
-  const s=Math.max(0,sec); const m=Math.floor(s/60); const r=s-m*60;
-  return String(m).padStart(2,'0')+':'+r.toFixed(1).padStart(4,'0');
-}
-let timerHandle=null;
-function tick(){
-  document.getElementById('timer').innerHTML = fmt(elapsed()) +
-    '<small>录制开始后点"开始计时"</small>';
-}
-function startTimerLoop(){ clearInterval(timerHandle); timerHandle=setInterval(tick,100); }
-function bindTimer(){
-  document.getElementById('btnTimerStart').addEventListener('click', ()=>{
-    if(timer.running) return;
-    timer.running=true; timer.started=Date.now();
-    startTimerLoop(); tick();
-  });
-  document.getElementById('btnTimerPause').addEventListener('click', ()=>{
-    if(!timer.running) return;
-    timer.base = elapsed(); timer.running=false;
-    clearInterval(timerHandle); tick(); save();
-  });
-  document.getElementById('btnTimerReset').addEventListener('click', ()=>{
-    if(!confirm('确定清零计时？（已记录的事件不会删除）')) return;
-    timer.base=0; timer.started=Date.now(); timer.running=false;
-    clearInterval(timerHandle); tick();
-  });
-  tick(); startTimerLoop();
-}
-
-/* ---------- 事件打点 ---------- */
-function renderEvents(){
-  const box=document.getElementById('evList');
-  const evs=state.current.events||[];
-  document.getElementById('evCount').textContent = evs.length? `（${evs.length} 条）` : '';
-  if(!evs.length){ box.innerHTML='<span class="muted">还没有记录</span>'; return; }
-  box.innerHTML='';
-  evs.forEach((e,i)=>{
-    const d=document.createElement('div'); d.className='list-item';
-    d.innerHTML=`<span class="t">${fmt(e.t_start_s).slice(0,5)}</span>
-      <div class="body"><span class="tag">${typeLabel(e.event_type)}</span>
-        <b>${e.object_id||'—'}</b> ${e.position_description? '· '+e.position_description:''}
-        <div class="meta">遮挡 ${e.occlusion_level}${e.duration_s? ' · 持续 '+e.duration_s+'s':''}${e.notes? ' · '+e.notes:''}${e.manual? ' · 手动补录':''}</div></div>`;
-    const del=document.createElement('button'); del.textContent='✕';
-    del.addEventListener('click', ()=>{ state.current.events.splice(i,1); save(); renderEvents(); });
-    d.appendChild(del); box.appendChild(d);
-  });
-}
-function typeLabel(t){
-  return ({object_moved:'移动',object_added:'进入',object_removed:'离开',
-    object_occluded:'遮挡',object_reappeared:'重现',mixed:'遮挡+揭示',
-    irrelevant_motion:'无关运动',illumination_change:'光照',no_change:'无变化'})[t]||t;
-}
-function addEvent(manualTime){
-  const get=id=>document.getElementById(id).value.trim();
-  const t = (manualTime!==undefined) ? manualTime : elapsed();
-  if(t<=0 && !manualTime && !confirm('计时还是 0，确定记录在 0 秒？')) return;
-  const ev = {
-    t_start_s: Math.round(t*10)/10,
-    event_type: document.getElementById('e_type').value,
-    object_id: get('e_obj') || null,
-    position_description: get('e_pos'),
-    occlusion_level: Number(document.getElementById('e_occ').value),
-    duration_s: document.getElementById('e_dur').value? Number(document.getElementById('e_dur').value): null,
-    notes: get('e_note'),
-    manual: manualTime!==undefined || false
-  };
-  if(!state.current.events) state.current.events=[];
-  state.current.events.push(ev);
-  state.current.events.sort((a,b)=>a.t_start_s-b.t_start_s);
-  save(); renderEvents();
-  ['e_obj','e_pos','e_dur','e_note'].forEach(x=>document.getElementById(x).value='');
-}
-function bindEvents(){
-  document.getElementById('btnMark').addEventListener('click', ()=>addEvent());
-  document.getElementById('btnMarkManual').addEventListener('click', ()=>{
-    const v = prompt('手动补录：事件发生在第几秒？（例 42.5）');
-    if(v===null) return;
-    const n = Number(v);
-    if(isNaN(n)||n<0){ alert('请输入 ≥0 的数字'); return; }
-    addEvent(n);
-  });
-  document.getElementById('btnClearEv').addEventListener('click', ()=>{
-    if(!confirm('清空本段所有事件？')) return;
-    state.current.events=[]; save(); renderEvents();
-  });
-  document.getElementById('btnCloseTake').addEventListener('click', ()=>{
-    const take = document.getElementById('v_take').value.trim();
-    if(!take){ alert('请先填写视频文件名'); return; }
-    const evs = state.current.events||[];
-    if(!evs.length){ alert('本段还没有记录任何事件'); return; }
-    state.takes = state.takes||[];
-    state.takes.push({
-      take, scene: document.getElementById('v_scene').value,
-      duration_s: Math.round(elapsed()*10)/10, events: evs.slice()
-    });
-    state.current.events=[];
-    timer.base=0; timer.running=false; timer.started=Date.now();
-    clearInterval(timerHandle); tick();
-    document.getElementById('v_take').value='';
-    save(); renderEvents();
-    document.getElementById('takeSaved').textContent = `✓ 已归档 ${state.takes.length} 段`;
-  });
-}
-
-/* ---------- 导出 ---------- */
-function buildAnnotation(){
-  const sid = state.session.id || 'UNNAMED_SESSION';
-  const takes = (state.takes||[]).slice();
-  if((state.current.events||[]).length){
-    takes.push({ take: document.getElementById('v_take').value||'unclosed_take',
-                 scene: document.getElementById('v_scene').value,
-                 duration_s: Math.round(elapsed()*10)/10,
-                 events: state.current.events.slice() });
-  }
-  const events = [];
-  let n=0;
-  takes.forEach(tk=>{
-    (tk.events||[]).forEach(e=>{
-      n++;
-      events.push({
-        event_id: `${sid}-e${String(n).padStart(3,'0')}`,
-        take: tk.take,
-        t_start_s: e.t_start_s,
-        event_type: e.event_type,
-        object_id: e.object_id,
-        regions: [],
-        occlusion_level: e.occlusion_level,
-        position_description: e.position_description,
-        duration_s: e.duration_s,
-        confidence: 1.0,
-        annotator_notes: [e.notes, e.manual? 'manual_timestamp':''].filter(Boolean).join(' | ')
-      });
-    });
-  });
+/* ---------------- 导出 ---------------- */
+function buildAnnotation() {
+  const sid = state.session.id || 'UNNAMED';
   return {
-    schema: 'findy.ground_truth.session/v1',
+    schema: 'findy.ground_truth.session/v2',
     session_id: sid,
-    camera: state.session.camera || 'unknown',
-    scene: (state.photo.scenes||'').split(',').map(s=>s.trim()).filter(Boolean).join(',') || 'mixed',
-    resolution: state.session.res,
-    fps: state.session.fps,
+    camera: state.session.camera,
     lighting: state.session.light,
+    resolution: state.session.res,
     captured_at: state.session.date,
-    notes: state.session.notes,
-    objects: (state.objects||[]).map(o=>({
-      object_id:o.id, category:o.category, appearance:o.appearance,
-      initial_position:o.from, final_position:o.to, notes:o.note
-    })),
-    takes: takes.map(t=>({ take:t.take, scene:t.scene, duration_s:t.duration_s })),
-    events,
-    _generated_by: 'findy_r2_workbench',
-    _warning: 'events[].regions 需研发在标注阶段补 bbox；本文件由采集者打点生成'
+    objects: state.objects,
+    photos: PHOTO_SHOTS.map(s => ({ shot_id: s.id, name: s.name, count: (state.shots[s.id]?.count || 0) })),
+    videos: VIDEO_SHOTS.map(s => ({ shot_id: s.id, name: s.name, frames: (state.shots[s.id]?.count || 0) })),
+    events: state.events,
+    exclude_regions: state.rois,
+    note: '照片/帧序列由工作台采集，事件时间相对每段录制起点'
   };
 }
-function buildManifestRows(){
-  const sid = state.session.id || 'UNNAMED_SESSION';
-  const rows = [];
+function buildManifest() {
+  const sid = state.session.id || 'UNNAMED';
   const head = 'session_id,asset_type,file_path,camera,scene,resolution,fps,duration_s,lighting,captured_at,annotator,annotation_file,status,notes';
-  rows.push(head);
-  if(state.photo.count>0){
-    rows.push([sid,'images',`images/${sid}_*.jpg`,state.session.camera,'(mixed)',
-      state.session.res,state.session.fps,'',state.session.light,state.session.date,
-      'user',`${sid}.json`,'raw',`${state.photo.count} 张，覆盖 ${state.photo.scenes}`].join(','));
-  }
-  (state.takes||[]).forEach(t=>{
-    rows.push([sid,'videos',`videos/${t.take}`,state.session.camera,t.scene,
-      state.session.res,state.session.fps,t.duration_s,state.session.light,state.session.date,
-      'user',`${sid}.json`,'annotated_events',`${(t.events||[]).length} events`].join(','));
+  const rows = [head];
+  PHOTO_SHOTS.forEach(s => {
+    const n = state.shots[s.id]?.count || 0;
+    if (n) rows.push([sid, 'images', `images/${sid}_${s.id}_*.jpg`, state.session.camera, s.id,
+      state.session.res, '', '', state.session.light, state.session.date, 'user', `${sid}.json`, 'raw', `${n} 张`].join(','));
+  });
+  VIDEO_SHOTS.forEach(s => {
+    const n = state.shots[s.id]?.count || 0;
+    if (n) rows.push([sid, 'frames', `videos/${sid}_${s.id}/`, state.session.camera, s.id,
+      state.session.res, $('recFps').value, '', state.session.light, state.session.date, 'user',
+      `${sid}.json`, 'raw', `${n} 帧`].join(','));
   });
   return rows.join('\n');
 }
-function download(name, text, mime){
-  const blob = new Blob([text], {type: mime||'text/plain;charset=utf-8'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name;
+function download(name, text, mime) {
+  const b = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name;
   document.body.appendChild(a); a.click();
-  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
-}
-function bindExport(){
-  document.getElementById('btnExportAnn').addEventListener('click', ()=>{
-    const data = buildAnnotation();
-    download(`${data.session_id}.json`, JSON.stringify(data,null,2), 'application/json');
-  });
-  document.getElementById('btnExportManifest').addEventListener('click', ()=>{
-    download(`manifest_${state.session.id||'session'}.csv`, buildManifestRows(), 'text/csv');
-  });
-  document.getElementById('btnExportAll').addEventListener('click', ()=>{
-    const data = buildAnnotation();
-    download(`${data.session_id}.json`, JSON.stringify(data,null,2), 'application/json');
-    setTimeout(()=>download(`manifest_${data.session_id}.csv`, buildManifestRows(), 'text/csv'), 400);
-  });
-  document.getElementById('btnPreview').addEventListener('click', ()=>{
-    const ann = buildAnnotation();
-    document.getElementById('preview').textContent =
-      buildManifestRows() + '\n\n' + JSON.stringify(ann,null,2).slice(0,4000) +
-      (JSON.stringify(ann,null,2).length>4000? '\n...（已截断，导出会得到完整内容）':'');
-  });
-  document.getElementById('btnClearAll').addEventListener('click', ()=>{
-    if(!confirm('这会清空本机浏览器里保存的所有记录（已导出的文件不受影响）。继续？')) return;
-    localStorage.removeItem(KEY);
-    location.reload();
-  });
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
 }
 
-/* ---------- 导航高亮 ---------- */
-function bindNav(){
-  const links = [...document.querySelectorAll('#toc a')];
-  const secs = links.map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
-  const obs = new IntersectionObserver((entries)=>{
-    entries.forEach(en=>{
-      if(en.isIntersecting){
-        links.forEach(l=>l.classList.remove('active'));
-        const a = links.find(l=>l.getAttribute('href')==='#'+en.target.id);
-        if(a) a.classList.add('active');
-      }
-    });
-  }, {rootMargin:'-30% 0px -60% 0px'});
-  secs.forEach(s=>obs.observe(s));
+/* ---------------- 绑定 ---------------- */
+function bind() {
+  $('btnPreview').addEventListener('click', startPreview);
+  $('btnStopPreview').addEventListener('click', stopPreview);
+  $('btnSnapTest').addEventListener('click', async () => {
+    const d = grabJpeg();
+    if (!d) return flash('摄像头未开启');
+    const w = window.open('', '_blank');
+    if (w) { w.document.write('<title>测试照</title><img src="' + d + '" style="max-width:100%">'); }
+    flash('已在新标签打开测试照');
+  });
+  $('camSelect').addEventListener('change', () => { if (stream) startPreview(); });
+
+  $('fSession').value = state.session.id || '';
+  $('fDate').value = state.session.date || new Date().toISOString().slice(0, 10);
+  $('fCam').value = state.session.camera || '';
+  $('fLight').value = state.session.light || '白天自然光';
+  $('resSelect').value = state.session.res || '1920x1080';
+
+  $('btnSaveSession').addEventListener('click', () => {
+    state.session.id = $('fSession').value.trim();
+    state.session.date = $('fDate').value;
+    state.session.camera = $('fCam').value.trim();
+    state.session.light = $('fLight').value;
+    state.session.res = $('resSelect').value;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(state.session.id)) {
+      return flash('session_id 只能用字母/数字/._-，且不以符号开头');
+    }
+    saveLS(); $('sessionSaved').textContent = '✓ 已保存 ' + state.session.id; flash('session 已保存');
+  });
+
+  $('btnAddObj').addEventListener('click', () => {
+    const id = $('oId').value.trim() || ('O' + (state.objects.length + 1));
+    if (state.objects.some(o => o.id === id)) return flash('object_id 重复');
+    state.objects.push({ id, category: $('oCat').value.trim(), appearance: $('oApp').value.trim(),
+                         from: $('oFrom').value.trim(), to: $('oTo').value.trim() });
+    ['oId','oCat','oApp','oFrom','oTo'].forEach(x => $(x).value = '');
+    saveLS(); renderObjects();
+  });
+
+  $('btnMark').addEventListener('click', markEvent);
+  $('btnUndoMark').addEventListener('click', undoMark);
+  // 停止录制：按钮常驻 + Esc 快捷键（旧版按钮会被重渲染删掉，导致停不下来）
+  $('btnStopRec').addEventListener('click', () => stopRecording());
+
+  // 键盘：1-8 拍照片、R 录制开关、M 打点（前提：键盘不在画面里）
+  document.addEventListener('keydown', (e) => {
+    if (e.target && ['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.key >= '1' && e.key <= '8') {
+      const shot = PHOTO_SHOTS[Number(e.key) - 1];
+      if (shot) captureDelayed(shot, 'photo');
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (recTimer) stopRecording('键盘 R'); else startRecording($('recShotSelect').value || 's1');
+    } else if (e.key === 'm' || e.key === 'M') {
+      markEvent();
+    }
+  });
+
+  // 语音控制（默认关闭；开启后音频会上传到浏览器厂商）
+  $('btnVoice').addEventListener('click', toggleVoice);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && recTimer) { e.preventDefault(); stopRecording('Esc'); }
+  });
+  // 兜底：页面关闭/刷新时主动停止，避免"看不见的录制"
+  window.addEventListener('beforeunload', () => { if (recTimer) stopRecording('页面关闭'); });
+  $('btnExport').addEventListener('click', () => {
+    const a = buildAnnotation();
+    download(a.session_id + '.json', JSON.stringify(a, null, 2), 'application/json');
+    setTimeout(() => download('manifest_' + a.session_id + '.csv', buildManifest(), 'text/csv'), 300);
+  });
+  $('btnPreview').addEventListener('click', () => {
+    $('preview').textContent = buildManifest() + '\n\n' + JSON.stringify(buildAnnotation(), null, 2).slice(0, 3000);
+  });
+  $('btnClear').addEventListener('click', () => {
+    if (!confirm('清空浏览器里保存的进度（已落盘的文件不受影响）？')) return;
+    localStorage.removeItem(LS_KEY); location.reload();
+  });
+
+  $('placeChecks').innerHTML = PLACE_CHECKS.map(([t, d]) =>
+    `<div style="padding:4px 0"><b style="font-size:12px">${t}</b><div class="muted" style="font-size:11px">${d}</div></div>`).join('');
 }
 
-/* ---------- 初始化 ---------- */
-(function init(){
-  load();
-  bindSession(); bindObjects(); bindPhoto(); bindTimer(); bindEvents(); bindExport(); bindNav();
-  renderAllChecks(); renderObjects(); renderEvents();
-  if(state.takes && state.takes.length){
-    document.getElementById('takeSaved').textContent = `已归档 ${state.takes.length} 段`;
+function renderObjects() {
+  const box = $('objList');
+  if (!state.objects.length) { box.innerHTML = '<span class="muted">还没有登记</span>'; return; }
+  box.innerHTML = state.objects.map(o =>
+    `<div class="list-item"><span class="t">${o.id}</span><div class="body"><b>${o.category || '（未命名）'}</b>
+     <div class="muted" style="font-size:11px">${o.appearance || ''} ${o.from ? '· 初始:' + o.from : ''} ${o.to ? '· 最终:' + o.to : ''}</div></div></div>`).join('');
+}
+
+/* ---------------- 交互设备排除区（画框） ---------------- */
+let roiMode = false, roiDrag = null;
+state.rois = state.rois || [];
+
+function roiContentBox() {
+  const v = $('video');
+  const rect = v.getBoundingClientRect();
+  const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const scale = Math.min(rect.width / vw, rect.height / vh);
+  const cw = vw * scale, ch = vh * scale;
+  return { rect, ox: (rect.width - cw) / 2, oy: (rect.height - ch) / 2, cw, ch };
+}
+
+function redrawRois() {
+  const cv = $('roiCanvas');
+  if (!cv) return;
+  const box = roiContentBox();
+  cv.width = Math.max(1, Math.round(box.rect.width));
+  cv.height = Math.max(1, Math.round(box.rect.height));
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.lineWidth = 2;
+  state.rois.forEach((r, i) => {
+    ctx.strokeStyle = 'rgba(255,107,107,.95)';
+    ctx.fillStyle = 'rgba(255,107,107,.14)';
+    const x = box.ox + r[0] * box.cw, y = box.oy + r[1] * box.ch;
+    const w = r[2] * box.cw, h = r[3] * box.ch;
+    ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.95)';
+    ctx.font = '12px ui-monospace,monospace';
+    ctx.fillText('#' + (i + 1), x + 4, y + 14);
+  });
+  if (roiDrag) {
+    ctx.strokeStyle = 'rgba(94,224,192,.95)';
+    ctx.strokeRect(roiDrag.x0, roiDrag.y0, roiDrag.x1 - roiDrag.x0, roiDrag.y1 - roiDrag.y0);
   }
-  document.getElementById('v_take').value = state.current.take||'';
-  document.getElementById('v_scene').value = state.current.scene||'daily';
+  renderRoiList();
+}
+
+function renderRoiList() {
+  const box = $('roiList');
+  if (!state.rois.length) { box.innerHTML = '<span class="muted" style="font-size:12px">还没有排除区</span>'; return; }
+  box.innerHTML = state.rois.map((r, i) =>
+    `<div class="roi-item">#${i + 1}  x=${r[0].toFixed(3)} y=${r[1].toFixed(3)} w=${r[2].toFixed(3)} h=${r[3].toFixed(3)}
+     <button data-roi-del="${i}" style="padding:2px 8px;font-size:11px">删除</button></div>`).join('');
+  box.querySelectorAll('button[data-roi-del]').forEach(b => {
+    b.addEventListener('click', () => { state.rois.splice(Number(b.dataset.roiDel), 1); saveRois(); });
+  });
+}
+
+function saveRois() {
+  saveLS(); redrawRois();
+  if (state.serverOk && state.session.id) {
+    api('/api/rois', { session: state.session.id, rois: state.rois }).catch(() => {});
+  }
+}
+
+function pointToNorm(e) {
+  const cv = $('roiCanvas');
+  const box = roiContentBox();
+  const rect = cv.getBoundingClientRect();
+  // canvas 内部像素与 CSS 像素可能不同，先换算到 CSS 再扣掉 letterbox
+  const sx = cv.width / Math.max(1, rect.width);
+  const sy = cv.height / Math.max(1, rect.height);
+  const px = (e.clientX - rect.left) * sx;
+  const py = (e.clientY - rect.top) * sy;
+  const x = (px - box.ox) / box.cw;
+  const y = (py - box.oy) / box.ch;
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+}
+
+function bindRoi() {
+  const cv = $('roiCanvas');
+  $('btnRoiMode').addEventListener('click', () => {
+    roiMode = !roiMode;
+    cv.classList.toggle('on', roiMode);
+    $('btnRoiMode').textContent = roiMode ? '▭ 画框中…（拖动鼠标框选，再点一次退出）' : '▭ 画框排除区（鼠标/键盘）';
+    if (!roiMode) { roiDrag = null; redrawRois(); }
+  });
+  $('btnRoiClear').addEventListener('click', () => {
+    if (!state.rois.length) return;
+    if (!confirm('清除全部排除区？')) return;
+    state.rois = []; saveRois();
+  });
+  cv.addEventListener('mousedown', (e) => {
+    if (!roiMode) return;
+    const p = pointToNorm(e); roiDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    e.preventDefault();
+  });
+  cv.addEventListener('mousemove', (e) => {
+    if (!roiDrag) return;
+    const p = pointToNorm(e); roiDrag.x1 = p.x; roiDrag.y1 = p.y; redrawRois();
+  });
+  window.addEventListener('mouseup', () => {
+    if (!roiDrag) return;
+    const x = Math.min(roiDrag.x0, roiDrag.x1), y = Math.min(roiDrag.y0, roiDrag.y1);
+    const w = Math.abs(roiDrag.x1 - roiDrag.x0), h = Math.abs(roiDrag.y1 - roiDrag.y0);
+    roiDrag = null;
+    if (w < 0.01 || h < 0.01) { redrawRois(); return; }
+    state.rois.push([+x.toFixed(4), +y.toFixed(4), +w.toFixed(4), +h.toFixed(4)]);
+    saveRois();
+    flash('已添加排除区 #' + state.rois.length);
+  });
+  $('video').addEventListener('loadedmetadata', () => redrawRois());
+  window.addEventListener('resize', () => redrawRois());
+}
+
+/* ---------------- 语音控制（可选，注意隐私） ---------------- */
+let voiceRec = null, voiceOn = false;
+
+function toggleVoice() {
+  if (voiceOn) {
+    if (voiceRec) { try { voiceRec.stop(); } catch (e) {} }
+    voiceOn = false; voiceRec = null;
+    $('btnVoice').textContent = '🎤 开启语音（默认关）';
+    $('btnVoice').classList.remove('mic-on');
+    $('voiceWarn').style.display = 'none';
+    flash('语音已关闭');
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { flash('当前浏览器不支持语音识别（请用 Chrome/Edge）', 3500); return; }
+  voiceRec = new SR();
+  voiceRec.lang = 'zh-CN';
+  voiceRec.continuous = true;
+  voiceRec.interimResults = false;
+  voiceRec.onresult = (ev) => {
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) handleVoice(ev.results[i][0].transcript.trim());
+    }
+  };
+  voiceRec.onerror = (e) => { flash('语音错误：' + e.error, 3000); };
+  voiceRec.onend = () => { if (voiceOn) { try { voiceRec.start(); } catch (e) {} } };
+  try { voiceRec.start(); } catch (e) { flash('语音启动失败：' + e.message); return; }
+  voiceOn = true;
+  $('btnVoice').textContent = '🎤 语音已开启（点击关闭）';
+  $('btnVoice').classList.add('mic-on');
+  $('voiceWarn').style.display = 'block';
+  flash('语音已开启：拍一~拍八 / 开始录制 / 停止 / 记一下');
+}
+
+function handleVoice(text) {
+  const t = text.replace(/\s/g, '');
+  const cn = { '一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,
+               '1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8 };
+  if (/(停止|停下|结束)/.test(t)) { stopRecording('语音'); return; }
+  if (/(开始|录制|开拍)/.test(t)) { startRecording($('recShotSelect').value || 's1'); return; }
+  if (/(记一下|打点|标记|记下)/.test(t)) { markEvent(); return; }
+  const m = t.match(/拍(.)|采集(.)/);
+  if (m) {
+    const key = m[1] || m[2];
+    const idx = cn[key];
+    if (idx) { captureDelayed(PHOTO_SHOTS[idx - 1], 'photo'); return; }
+  }
+  flash('没听懂：' + text, 2200);
+}
+
+(async function init() {
+  loadLS(); bind(); bindRoi(); recShotOptions(); renderShots(); renderObjects(); renderEvents(); renderChecks();
+  await detectEnv();
+  if (state.serverOk) {
+    try { await listCameras(); } catch (e) {}
+  }
+  if (window.isSecureContext) $('btnPreview').disabled = false;
+  renderRoiList();
 })();
 </script>
 </body>
