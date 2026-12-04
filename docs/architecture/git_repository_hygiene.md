@@ -145,3 +145,27 @@ git filter-repo --path report.md --path assets/charts --path docs/evidence \
 | 远端 | **未配置、未 push** |
 | 基线 | `161125f` 保留，未重写 |
 | 决策 | 策略 A（私有仓库）**待用户执行**；本仓库暂不 push |
+---
+
+## 快照推送记录
+
+| 时间 | 快照提交 | 内容 | 文件数 | 方式 |
+|---|---|---|---|---|
+| 2026-11-28 | `821a87c` | R0/R1 基线 + R2 初版代码 | 344 | 单根提交，plumbing（`commit-tree`）创建 |
+| 2026-12-04 | `865fc25` | + R2 settle-compare/手部抑制 + R3 事件层/双图/上传 worker | 384 | 在上一个快照之上 fast-forward 追加，未 force-push |
+
+**做法**（避免 `switch --orphan` 删除工作区）：
+
+```bash
+tree=$(git rev-parse HEAD^{tree})
+parent=$(git rev-parse pi5-edge-snapshot)
+commit=$(git commit-tree "$tree" -p "$parent" -F msg.txt)
+git branch -f pi5-edge-snapshot "$commit"
+git push origin pi5-edge-snapshot        # fast-forward
+```
+
+**推送前必查**：`git ls-tree -r --name-only pi5-edge-snapshot` 里不得出现
+`data/`、`models/`、GT 素材（`ground_truth/{images,videos}`）、`.onnx/.sqlite/.env`。
+
+**已知遗留**：完整设备 MAC 曾在 `821a87c` 里（现已在该提交的树中）；
+清理需要改写历史（force-push），按约定不做。后续快照已脱敏。
