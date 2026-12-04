@@ -103,119 +103,88 @@ def analyze_vision(
 ) -> dict[str, Any]:
     """Return a dict with the validated Vision Result and call metadata."""
 
-    picked = _pick_provider(cfg)
-    if provider_override is not None:
-        name, entry, provider = provider_override
-    elif picked is None:
-        return {
-            "ok": False,
-            "schema_valid": False,
-            "stage": "config",
-            "error": "没有已启用的云端 VLM Provider；请到 /vlm-config 配置并启用",
-            "prompt_version": VISION_PROMPT_VERSION,
-            "capture_id": capture_id,
-        }
-    else:
-        name, entry = picked
-        try:
-            provider = (provider_factory or _build_provider)(name, entry, cfg)
-        except Exception as exc:
-            return {
-                "ok": False,
-                "schema_valid": False,
-                "stage": "provider_init",
-                "provider": name,
-                "model_id": entry.get("model_id"),
-                "error": f"{type(exc).__name__}: {exc}",
-                "prompt_version": VISION_PROMPT_VERSION,
-                "capture_id": capture_id,
-            }
+    from ..vlm.chain import build_provider, call_with_fallback, enabled_providers
 
-    started = time.perf_counter()
-    try:
-        result = provider.generate(
-            VlmRequest(
-                image_bytes=jpeg,
-                prompt=VISION_PROMPT,
-                schema_mode="raw",
+    base_meta = {"prompt_version": VISION_PROMPT_VERSION, "capture_id": capture_id}
+    prebuilt: dict[str, Any] = {}
+
+    def _attempt(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+        started = time.perf_counter()
+        try:
+            provider = prebuilt.get("provider") or (provider_factory or build_provider)(
+                name, entry, cfg
             )
-        )
-    except Exception as exc:
-        return {
-            "ok": False,
-            "schema_valid": False,
-            "stage": "provider",
-            "provider": name,
-            "model_id": entry.get("model_id"),
-            "error": f"{type(exc).__name__}: {exc}",
-            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            "prompt_version": VISION_PROMPT_VERSION,
-            "capture_id": capture_id,
-        }
-    finally:
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False, "schema_valid": False, "stage": "provider_init",
+                "provider": name, "model_id": entry.get("model_id"),
+                "error": f"{type(exc).__name__}: {exc}", **base_meta,
+            }
         try:
-            provider.close()
-        except Exception:
-            pass
+            result = provider.generate(
+                VlmRequest(image_bytes=jpeg, prompt=VISION_PROMPT, schema_mode="raw")
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False, "schema_valid": False, "stage": "provider",
+                "provider": name, "model_id": entry.get("model_id"),
+                "error": f"{type(exc).__name__}: {exc}",
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                **base_meta,
+            }
+        finally:
+            try:
+                provider.close()
+            except Exception:  # noqa: BLE001
+                pass
 
-    latency_ms = round(float(getattr(result, "latency_ms", 0.0) or 0.0), 1)
-    base = {
-        "provider": name,
-        "model_id": getattr(result, "model_id", None) or entry.get("model_id"),
-        "model_version": None,
-        "prompt_version": VISION_PROMPT_VERSION,
-        "latency_ms": latency_ms,
-        "status_code": getattr(result, "status_code", None),
-        "usage": getattr(result, "usage", {}) or {},
-        "cost_cny": getattr(result, "cost_cny", None),
-        "raw_text": (getattr(result, "raw_text", "") or "")[:20000],
-        "capture_id": capture_id,
-    }
-    if not getattr(result, "ok", False):
-        return {
-            **base,
-            "ok": False,
-            "schema_valid": False,
-            "stage": "response",
-            "error": getattr(result, "error", None) or "VLM 请求失败",
+        latency_ms = round(float(getattr(result, "latency_ms", 0.0) or 0.0), 1)
+        base = {
+            **base_meta,
+            "provider": name,
+            "model_id": getattr(result, "model_id", None) or entry.get("model_id"),
+            "latency_ms": latency_ms,
+            "usage": getattr(result, "usage", {}) or {},
+            "cost_cny": getattr(result, "cost_cny", None),
+            "raw_text": (getattr(result, "raw_text", "") or "")[:20000],
         }
+        if not getattr(result, "ok", False):
+            return {**base, "ok": False, "schema_valid": False, "stage": "response",
+                    "error": getattr(result, "error", None) or "VLM 请求失败"}
 
-    payload = getattr(result, "payload", None)
-    validated, errors = validate_vision_payload(payload)
-    if validated is None:
-        return {
-            **base,
-            "ok": False,
-            "schema_valid": False,
-            "stage": "schema",
-            "error": "VLM 响应不符合 VisionResultV2 schema",
-            "validation_errors": errors[:20],
-        }
-
-    detections = [item.model_dump() for item in validated.detections]
-    limit = max(1, int(getattr(cfg.vision, "vlm_max_detections", 40)))
-    dropped = max(0, len(detections) - limit)
-    detections = detections[:limit]
-    if not detections:
+        payload = getattr(result, "payload", None)
+        validated, errors = validate_vision_payload(payload)
+        if validated is None:
+            return {**base, "ok": False, "schema_valid": False, "stage": "schema",
+                    "error": "VLM 响应不符合 VisionResultV2 schema",
+                    "validation_errors": errors[:20]}
+        detections = [item.model_dump() for item in validated.detections]
+        limit = max(1, int(getattr(cfg.vision, "vlm_max_detections", 40)))
+        dropped = max(0, len(detections) - limit)
+        detections = detections[:limit]
         return {
             **base,
             "ok": True,
             "schema_valid": True,
             "background": validated.background.model_dump(),
-            "detections": [],
+            "detections": detections,
             "uncertainty": validated.uncertainty,
             "evidence_level": validated.evidence_level,
-            "dropped_by_limit": 0,
+            "dropped_by_limit": dropped,
             "error": None,
         }
-    return {
-        **base,
-        "ok": True,
-        "schema_valid": True,
-        "background": validated.background.model_dump(),
-        "detections": detections,
-        "uncertainty": validated.uncertainty,
-        "evidence_level": validated.evidence_level,
-        "dropped_by_limit": dropped,
-        "error": None,
-    }
+
+    if provider_override is not None:
+        name, entry, provider_obj = provider_override
+        prebuilt["provider"] = provider_obj
+        return _attempt(name, entry)
+
+    picked = _pick_provider(cfg)
+    if picked is None:
+        return {
+            "ok": False, "schema_valid": False, "stage": "config",
+            "error": "没有已启用的云端 VLM Provider；请到 /vlm-config 配置并启用",
+            **base_meta,
+        }
+    others = [item for item in enabled_providers(cfg) if item[0] != picked[0]]
+    return call_with_fallback(cfg, _attempt, providers=[picked, *others])
