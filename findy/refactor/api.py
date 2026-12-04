@@ -352,6 +352,40 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             )
         return {"ok": True, "items": items, "pending_identity_count": runtime.status()["pending"]}
 
+    # ---------------- 秩序卡（整理后对照） ----------------
+    from .order_card import OrderCardService
+
+    @router.post("/order-cards")
+    def create_order_card(payload: dict = Body(default={})):
+        service = OrderCardService(runtime.db)
+        card = service.snapshot(
+            name=str(payload.get("name") or ""),
+            note=payload.get("note"),
+        )
+        return {"ok": True, "card": card}
+
+    @router.get("/order-cards")
+    def list_order_cards(limit: int = Query(20, ge=1, le=200)):
+        service = OrderCardService(runtime.db)
+        return {"ok": True, "cards": service.list_cards(limit=limit)}
+
+    @router.get("/order-cards/{card_uid}")
+    def get_order_card(card_uid: str):
+        service = OrderCardService(runtime.db)
+        card = service.get(card_uid)
+        if card is None:
+            raise HTTPException(status_code=404, detail="秩序卡不存在")
+        return {"ok": True, "card": card}
+
+    @router.get("/order-cards/{card_uid}/diff")
+    def order_card_diff(card_uid: str):
+        service = OrderCardService(runtime.db)
+        try:
+            diff = service.diff(card_uid)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="秩序卡不存在") from None
+        return {"ok": True, **diff.to_dict()}
+
     @router.get("/summary/today")
     def summary_today():
         from datetime import datetime, timedelta, timezone
