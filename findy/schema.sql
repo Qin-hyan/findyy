@@ -717,3 +717,25 @@ CREATE TABLE IF NOT EXISTS architecture_meta (
   key                TEXT PRIMARY KEY,
   value              TEXT
 );
+-- 秩序卡：整理完成后记录一次"应当的摆放"，下次对照找出不在原位的物品。
+CREATE TABLE IF NOT EXISTS order_cards (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_uid        TEXT NOT NULL UNIQUE,
+  name            TEXT NOT NULL,
+  capture_id      INTEGER REFERENCES captures(id),
+  item_count      INTEGER NOT NULL DEFAULT 0,
+  note            TEXT,
+  created_at_utc  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS order_card_items (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_uid        TEXT NOT NULL REFERENCES order_cards(card_uid),
+  object_uid      TEXT,
+  display_name    TEXT NOT NULL,
+  bbox_norm       TEXT,
+  region_name     TEXT,
+  created_at_utc  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_card_items_card ON order_card_items(card_uid);
