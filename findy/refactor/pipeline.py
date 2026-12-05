@@ -42,6 +42,29 @@ class V8VisionPipeline:
         self.memory_engine = memory_engine or V8MemoryEngine(cfg, db)
         self.vision_callable = vision_callable or analyze_vision
 
+    def _vision_too_soon(self, capture: dict, interval_s: float) -> bool:
+        """同相机两次云端识别的最小间隔（秒）；返回 True 表示这次应跳过。"""
+        from datetime import datetime, timezone
+
+        camera_id = capture.get("camera_id")
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT v.created_at_utc FROM vision_results v"
+                " JOIN captures c ON c.id = v.capture_id"
+                " WHERE c.camera_id = ? AND v.status = 'ok'"
+                " ORDER BY v.id DESC LIMIT 1",
+                (camera_id,),
+            ).fetchone()
+        if row is None or not row["created_at_utc"]:
+            return False
+        try:
+            last = datetime.strptime(row["created_at_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            return False
+        now = datetime.now(timezone.utc)
+        return (now - last).total_seconds() < interval_s
     def process_capture(self, capture_id: int, *, job_id: int | None = None) -> dict:
         started = time.perf_counter()
         capture = self.db.get_capture(int(capture_id))
@@ -69,6 +92,22 @@ class V8VisionPipeline:
             if job_id is not None:
                 self.store.finish_vision_job(job_id, status="skipped", skip_reason="cloud_upload_not_authorized")
             return {"ok": True, "skipped": "cloud_upload_not_authorized", "capture_id": int(capture_id)}
+        # 云端识别限流：v8 链路此前**没有**任何间隔门槛，只有抓拍节奏限制，
+        # 实测 Pi 上变成每 47 秒一次真实调用（一天上千次，烧钱）。
+        # 这里按"同相机上次成功识别时间"做闸门；被跳过的抓拍仍入库，只是不做识别。
+        interval = float(getattr(self.cfg.vision, "vlm_min_interval_seconds", 60.0) or 0.0)
+        if interval > 0 and self._vision_too_soon(capture, interval):
+            self.db.update_capture_processing(
+                int(capture_id),
+                processing_status="skipped",
+                skip_reason="vlm_interval_gate",
+                processing_finished_at_utc=utc_now_iso(),
+            )
+            if job_id is not None:
+                self.store.finish_vision_job(
+                    job_id, status="skipped", skip_reason="vlm_interval_gate"
+                )
+            return {"ok": True, "skipped": "vlm_interval_gate", "capture_id": int(capture_id)}
         prepared = self.capture_engine.prepare_for_vision(capture)
         if not prepared.get("ok"):
             self.db.update_capture_processing(
