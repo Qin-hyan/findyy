@@ -162,3 +162,24 @@ def test_replay_source_sidecar_metadata(tmp_path):
     assert frame.meta.captured_at_utc == "2026-10-27T23:30:00Z"
     with pytest.raises(SourceError):
         source.capture()  # 非 loop 模式第二次即用尽
+
+def test_webcam_source_accepts_timezone_name_string():
+    """回归：配置里 tz 是字符串，不能直接当 tzinfo 用。
+
+    Pi 上实测症状：服务正常、但采集线程每轮都抛
+    "tzinfo argument must be None or of a tzinfo subclass, not type 'str'"，
+    表现为"连着服务却永远没有新帧"。
+    """
+    from zoneinfo import ZoneInfo
+
+    from findy.config import WebcamConfig
+    from findy.sources import WebcamSource
+
+    src = WebcamSource(WebcamConfig(), "Asia/Shanghai")
+    assert isinstance(src.tz, ZoneInfo), "字符串时区应被转换成 ZoneInfo"
+    assert src.tz.key == "Asia/Shanghai"
+
+    # 传 ZoneInfo 也应保持原样（向后兼容）
+    given = ZoneInfo("Asia/Shanghai")
+    src2 = WebcamSource(WebcamConfig(), given)
+    assert src2.tz is given
