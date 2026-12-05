@@ -119,6 +119,9 @@ embedder:
 matching:
   accept_threshold: 0.82
   uncertain_threshold: 0.70
+vision:
+  # 测试里会连续上传多帧，关掉云端识别限流闸门（闸门本身有专门用例覆盖）
+  vlm_min_interval_seconds: 0
 architecture:
   enabled: true
   legacy_api_enabled: true
