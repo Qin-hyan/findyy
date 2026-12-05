@@ -5,7 +5,9 @@ from __future__ import annotations
 from ..config import Config
 from ..db import Database
 from .capture import V8CaptureEngine
+from .backup import BackupService
 from .enrollment import EnrollmentService
+from .retention import RetentionService
 from ..voice.service import VoiceService
 from .identity import ObjectIdentityEngine
 from .memory import V8MemoryEngine
@@ -32,6 +34,8 @@ class V8Runtime:
         )
         self.worker = V8VisionWorker(self.vision)
         self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
+        self.retention = RetentionService(cfg, db, store=self.store)
+        self.backup = BackupService(cfg, db)
         # 语音：只在配置启用时创建（否则不占线程/内存）
         self.voice = VoiceService(cfg, query_fn=self._voice_query) if getattr(cfg, "voice", None) else None
         # 手动录入：从同一个采集服务取帧，保证与自动链路用同一相机/同样的隐私处理
