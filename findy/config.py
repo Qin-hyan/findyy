@@ -183,6 +183,12 @@ class VisionConfig:
     v2_match_margin: float = 0.08
     v2_max_candidates: int = 3
     v2_auto_link_existing: bool = True
+    # 自动建物品（2026-12-05 用户决定）：识别置信度达标且没有同类物品时，
+    # 直接用模型给的类别建 Object，不再要求人工逐个认领；已有同类物品则自动关联
+    # （位置变化即"移动"）。默认关闭，显式开启后才产生自动记忆。
+    v2_auto_create_enabled: bool = False
+    v2_auto_create_threshold: float = 0.60
+    v2_auto_link_same_category: bool = True
     v2_cloud_upload_authorized: bool = False
 
 
@@ -428,6 +434,8 @@ class Config:
                 "vlm_min_interval_seconds": self.vision.vlm_min_interval_seconds,
                 "scene_change_threshold": self.vision.scene_change_threshold,
                 "v2_auto_link_existing": self.vision.v2_auto_link_existing,
+        "v2_auto_create_enabled": self.vision.v2_auto_create_enabled,
+        "v2_auto_create_threshold": self.vision.v2_auto_create_threshold,
                 "v2_cloud_upload_authorized": self.vision.v2_cloud_upload_authorized,
             },
             "architecture": {
