@@ -583,6 +583,24 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @router.post("/enroll/capture_sequence")
+    def enroll_capture_sequence(payload: dict = Body(default={})):
+        """视频模式：连续录一小段，自动挑清晰、角度分散的帧。"""
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {
+                "ok": True,
+                **runtime.enrollment.capture_sequence(
+                    session_id,
+                    seconds=float(payload.get("seconds") or 5.0),
+                    max_frames=int(payload.get("max_frames") or 8),
+                ),
+            }
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @router.post("/enroll/finish")
     def enroll_finish(payload: dict = Body(default={})):
         session_id = str(payload.get("session_id") or "")
@@ -600,6 +618,14 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"ok": True, **session.to_dict()}
+
+    @router.post("/objects/{object_uid}/merge-identical")
+    def merge_identical(object_uid: str):
+        """把同类别的待确认观察一次性并入该物品（认领后自动调用，也可手动补跑）。"""
+        try:
+            return runtime.identity.merge_identical_pending(object_uid)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @router.post("/observations/auto-assign")
     def auto_assign_observations(limit: int = Query(500, ge=1, le=5000)):

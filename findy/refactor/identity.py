@@ -481,7 +481,76 @@ class ObjectIdentityEngine:
         }
         if backfill:
             result["backfill"] = self.backfill(object_uid, actor=actor)
+        # 认领后把"同款"待确认条目一并并入，避免同一物品在待确认页重复堆积
+        try:
+            result["merged_identical"] = self.merge_identical_pending(object_uid)
+        except Exception:  # noqa: BLE001 - 合并失败不影响认领结果
+            log.warning("合并同款失败", exc_info=True)
         return result
+
+    def merge_identical_pending(self, object_uid: str, *, limit: int = 2000) -> dict:
+        """把"同款"的待确认观察一次性并入该物品（用户 2026-12-06 要求）。
+
+        场景：同一个物品在不同帧里被重复检测，认领其中一条后，剩下的"一模一样"
+        条目本应自动消失。规则：
+        * 类别名称相同（去空格、大小写不敏感）；
+        * 不在该物品已有的帧里（同一帧不能有两个框属于同一物品）；
+        * 若双方都有外观指纹，余弦需 ≥ merge_threshold，避免把"同名不同物"并进来。
+        """
+        target = self.store.get_object(object_uid)
+        if target is None:
+            raise KeyError("Object 不存在")
+        category = str(target.get("category") or target.get("display_name") or "").strip()
+        if not category:
+            return {"ok": True, "merged": 0, "category": "", "skipped": "无可用类别"}
+
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        emb_on = emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False))
+        merge_threshold = float(getattr(emb_cfg, "merge_threshold", 0.60)) if emb_cfg else 0.60
+
+        target_observations = self._object_observations(object_uid)
+        target_captures = {int(o["capture_id"]) for o in target_observations}
+        target_embeddings = [
+            e.get("vector") for e in self.store.embeddings_for_object(object_uid) if e.get("vector")
+        ] if emb_on else []
+
+        merged = 0
+        skipped_embedding = 0
+        for observation in self.store.unassigned_observations(limit=limit):
+            obs_uid = str(observation["observation_uid"])
+            if int(observation.get("capture_id") or 0) in target_captures:
+                continue
+            if str(observation.get("category") or "").strip().casefold() != category.casefold():
+                continue
+            if emb_on and target_embeddings:
+                emb = self.store.get_embedding(obs_uid)
+                if emb and emb.get("vector"):
+                    best = max(cosine(emb["vector"], vec) for vec in target_embeddings)
+                    if best < merge_threshold:
+                        skipped_embedding += 1
+                        continue
+            with self.db.connect() as conn:
+                self.store.assign_observation(
+                    obs_uid, object_uid, identity_status="merged_identical", conn=conn
+                )
+                self.store.add_event(
+                    event_type="observation_merged_identical",
+                    object_uid=object_uid,
+                    observation_uid=obs_uid,
+                    actor="system",
+                    payload={"category": category},
+                    conn=conn,
+                )
+            merged += 1
+        if merged:
+            with self.db.connect() as conn:
+                self.store.refresh_object_summary(object_uid, conn=conn)
+        return {
+            "ok": True,
+            "merged": merged,
+            "category": category,
+            "skipped_embedding": skipped_embedding,
+        }
 
     def claim_existing(
         self,
