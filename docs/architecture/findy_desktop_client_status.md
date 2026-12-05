@@ -142,3 +142,45 @@ SmartScreen 对**未签名且没有下载量声誉**的新程序一律拦；与�
 | 地址 | 启动脚本默认 `127.0.0.1:8765`，可传参或改脚本里的 `FINDY_PI_URL` |
 | 卸载 | 直接删除文件夹 |
 | 配置 | 无外部配置；地址来自环境变量或命令行参数 |
+---
+
+## 8. 安装报错 "Error writing temporary file"（2026-12-05 实测）
+
+### 8.1 现象
+
+在 SmartScreen 上点「更多信息 → 仍要运行」后，NSIS 安装器弹出：
+
+> NSIS Error — Error writing temporary file. Make sure your temp folder is valid.
+
+### 8.2 排查结果
+
+| 检查 | 结果 |
+|---|---|
+| `%TEMP%` | `C:\Users\<user>\AppData\Local\Temp`，存在 |
+| 用户写权限 | `<user>:(I)(F)`，实测可写入 |
+| 磁盘空间 | 120.9 GB 可用 |
+| 安装包完整性 | 1.25 MB，SHA-256 `63AAD473…66AB8D`，与构建产物一致 |
+| **静默安装实测** | 把安装包复制到短路径 `D:\findy-setup.exe` 后执行 `/S`，**exit=0，安装成功** |
+
+结论：**安装包本身没问题**。交互运行时失败，最可能是 SmartScreen「仍要运行」这条路径下
+解压到临时目录被拦（Defender 对刚被放行的未签名程序常做二次扫描），与路径长度、TEMP 权限无关。
+
+### 8.3 可行的安装方式（按推荐顺序）
+
+1. **直接用已经装好的**：本次已静默安装到 `%LOCALAPPDATA%\Findy`，桌面与开始菜单都有快捷方式；
+2. 自己重装：把安装包**复制到桌面等短路径**再双击（避免长路径 + 临时目录组合问题）；
+3. 静默安装：`Findy_0.1.0_x64-setup.exe /S`；
+4. 免安装：`dist/findy-desktop-portable.zip`。
+
+### 8.4 本次安装结果（可核验）
+
+| 项 | 值 |
+|---|---|
+| 程序目录 | `C:\Users\<user>\AppData\Local\Findy` |
+| 主程序 | `findy-desktop.exe`（3.35 MB） |
+| 卸载程序 | `uninstall.exe` |
+| WebView2 加载器 | `WebView2Loader.dll` |
+| 快捷方式 | 桌面 `Findy.lnk`、开始菜单 `Programs\Findy.lnk` |
+| 卸载注册项 | `HKCU\...\Uninstall` → DisplayName `Findy` 0.1.0 |
+
+> 启动验证仍需用户在桌面会话完成（本执行环境禁用命名管道，WebView2 无法初始化）。
