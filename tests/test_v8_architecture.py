@@ -728,3 +728,23 @@ def test_merge_identical_endpoint(v8):
     result = v8.identity.merge_identical_pending(uid)
     assert result["ok"] is True
     assert result["category"] == "钥匙"
+
+def test_group_identical_pending_collapses_duplicates(v8):
+    """待确认里同类多条应自动收敛成一件物品。"""
+    v8.cfg.vision.v2_auto_link_existing = False
+    v8.vision.vision_callable = _fake_vision(category="像素风装饰品", confidence=0.9)
+    for i in range(5):
+        _capture_and_process(v8, iso=f"2026-12-06T05:0{i}:00Z")
+    assert len(v8.store.unassigned_observations(limit=20)) == 5
+
+    plan = v8.identity.group_identical_pending(dry_run=True)
+    assert plan["groups"][0]["category"] == "像素风装饰品"
+    assert plan["groups"][0]["count"] == 5
+
+    result = v8.identity.group_identical_pending()
+    assert result["objects_created"] == 1
+    assert result["pending_left"] == 0
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1
+    assert objects[0]["display_name"] == "像素风装饰品"
+    assert objects[0]["observation_count"] == 5

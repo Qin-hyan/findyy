@@ -619,6 +619,11 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"ok": True, **session.to_dict()}
 
+    @router.post("/pending/group-identical")
+    def group_identical(min_group: int = Query(2, ge=2, le=50), dry_run: bool = Query(False)):
+        """把待确认里同类多条自动收敛成一件（认领同款的人类操作自动化）。"""
+        return runtime.identity.group_identical_pending(min_group=min_group, dry_run=dry_run)
+
     @router.post("/objects/{object_uid}/merge-identical")
     def merge_identical(object_uid: str):
         """把同类别的待确认观察一次性并入该物品（认领后自动调用，也可手动补跑）。"""
