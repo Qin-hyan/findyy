@@ -619,6 +619,33 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"ok": True, **session.to_dict()}
 
+    # ---------------- 运维：保留策略 / 备份 ----------------
+    @router.get("/maintenance/status")
+    def maintenance_status():
+        return {
+            "ok": True,
+            "retention": runtime.retention.status(),
+            "backup": runtime.backup.status(),
+        }
+
+    @router.post("/maintenance/retention/plan")
+    def retention_plan():
+        return {"ok": True, **runtime.retention.plan()}
+
+    @router.post("/maintenance/retention/run")
+    def retention_run(dry_run: bool = Query(True)):
+        try:
+            return {"ok": True, **runtime.retention.run(dry_run=dry_run)}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @router.post("/maintenance/backup/run")
+    def backup_run():
+        try:
+            return {"ok": True, **runtime.backup.run()}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
     @router.post("/pending/group-identical")
     def group_identical(min_group: int = Query(2, ge=2, le=50), dry_run: bool = Query(False)):
         """把待确认里同类多条自动收敛成一件（认领同款的人类操作自动化）。"""

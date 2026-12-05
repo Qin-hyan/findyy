@@ -162,6 +162,25 @@ class SuperresConfig:
 
 @dataclass
 @dataclass
+class RetentionConfig:
+    """数据保留：过期抓拍自动清理（默认 14 天，永远保留被引用的帧）。"""
+
+    enabled: bool = True
+    keep_days: int = 14
+    run_interval_seconds: float = 3600.0
+
+
+@dataclass
+class BackupConfig:
+    """数据库每日备份（sqlite backup API，保留最近 N 份）。"""
+
+    enabled: bool = True
+    keep: int = 7
+    dir: str = ""
+    run_interval_seconds: float = 21600.0
+
+
+@dataclass
 class EmbeddingConfig:
     """轻量外观嵌入（MobileNetV2 ONNX，约 13MB；不使用 DINOv2/OWLv2）。
 
@@ -389,6 +408,8 @@ class Config:
     vision: VisionConfig = field(default_factory=VisionConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
+    retention: RetentionConfig = field(default_factory=RetentionConfig)
+    backup: BackupConfig = field(default_factory=BackupConfig)
     architecture: ArchitectureConfig = field(default_factory=ArchitectureConfig)
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
