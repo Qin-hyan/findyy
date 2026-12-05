@@ -186,6 +186,11 @@ class VisionConfig:
     # 自动建物品（2026-12-05 用户决定）：识别置信度达标且没有同类物品时，
     # 直接用模型给的类别建 Object，不再要求人工逐个认领；已有同类物品则自动关联
     # （位置变化即"移动"）。默认关闭，显式开启后才产生自动记忆。
+    # 变化区域裁剪识别（detail pass）：整图识别对小白物体不友好（实测漏掉白色耳机盒），
+    # 先用本地变化检测找区域，裁剪放大后再单独识别。默认关闭。
+    vlm_detail_enabled: bool = False
+    vlm_detail_max_regions: int = 3
+    vlm_detail_min_crop_px: int = 320
     v2_auto_create_enabled: bool = False
     v2_auto_create_threshold: float = 0.60
     v2_auto_link_same_category: bool = True
@@ -434,6 +439,8 @@ class Config:
                 "vlm_min_interval_seconds": self.vision.vlm_min_interval_seconds,
                 "scene_change_threshold": self.vision.scene_change_threshold,
                 "v2_auto_link_existing": self.vision.v2_auto_link_existing,
+        "vlm_detail_enabled": self.vision.vlm_detail_enabled,
+        "vlm_detail_max_regions": self.vision.vlm_detail_max_regions,
         "v2_auto_create_enabled": self.vision.v2_auto_create_enabled,
         "v2_auto_create_threshold": self.vision.v2_auto_create_threshold,
                 "v2_cloud_upload_authorized": self.vision.v2_cloud_upload_authorized,

@@ -92,6 +92,8 @@ def v8(tmp_path):
     cfg.privacy.detect_screens = False
     cfg.superres.enabled = False
     cfg.vision.v2_cloud_upload_authorized = True
+    # 单测里多次处理间隔是 0 秒，关掉云端限流闸门；限流本身有专门用例覆盖
+    cfg.vision.vlm_min_interval_seconds = 0
     cfg.ensure_dirs()
     db = Database(cfg.db_path)
     db.init_schema()
@@ -574,3 +576,56 @@ def test_vision_interval_gate_allows_when_disabled(v8):
     assert v8.vision.process_capture(second["capture_id"])["ok"] is True
     with v8.db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) c FROM vision_results").fetchone()["c"] == 2
+
+# ---------------------------------------------------------------------------
+# 变化区域裁剪识别（detail pass）：整图漏掉的小物体靠裁剪放大补回来
+# ---------------------------------------------------------------------------
+def test_detail_pass_creates_extra_observation(v8, monkeypatch):
+    """整图识别返回空，但变化区域裁剪识别能补出「耳机盒」。"""
+    v8.cfg.vision.vlm_detail_enabled = True
+    v8.cfg.vision.v2_auto_create_enabled = True
+
+    # 第一帧建立参照；第二帧右下方多出一个白色小方块
+    base = Image.new("RGB", (640, 480), (200, 200, 200))
+    with_box = base.copy()
+    ImageDraw.Draw(with_box).rectangle((430, 320, 470, 360), fill=(252, 252, 252))
+
+    def to_jpeg(img):
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
+    first = v8.capture.capture(to_jpeg(base), _meta("2026-12-05T02:00:00Z"),
+                               enqueue=False, cloud_authorized=True)
+    v8.vision.vision_callable = _fake_vision(category="桌面", confidence=0.3)
+    v8.vision.process_capture(first["capture_id"])
+
+    # 第二次：整图识别什么也没看到
+    def empty_vision(*a, **k):
+        return {"ok": True, "schema_valid": True, "provider": "fake", "model_id": "m",
+                "prompt_version": "v2", "latency_ms": 1,
+                "background": {"description": "灰", "color": "灰", "material": "木"},
+                "detections": [], "uncertainty": "low",
+                "evidence_level": "direct_visual", "error": None}
+
+    v8.vision.vision_callable = empty_vision
+
+    calls = {"n": 0}
+
+    def fake_detail(crop_jpeg, cfg, capture_id=None):
+        calls["n"] += 1
+        return {"ok": True, "provider": "fake", "model_id": "m",
+                "raw_text": '{"objects":[{"category":"耳机盒","description":"白色小方盒",'
+                            '"bbox":[0.2,0.2,0.8,0.8],"confidence":0.9}]}'}
+
+    monkeypatch.setattr("findy.refactor.vision.analyze_detail", fake_detail)
+
+    second = v8.capture.capture(to_jpeg(with_box), _meta("2026-12-05T02:05:00Z"),
+                                enqueue=False, cloud_authorized=True)
+    processed = v8.vision.process_capture(second["capture_id"])
+    assert processed["ok"] is True
+    assert calls["n"] >= 1, "应至少对一个变化区域做裁剪识别"
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    names = {o["display_name"] for o in objects}
+    assert "耳机盒" in names, f"裁剪识别应补出耳机盒，实际: {names}"

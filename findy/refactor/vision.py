@@ -188,3 +188,49 @@ def analyze_vision(
         }
     others = [item for item in enabled_providers(cfg) if item[0] != picked[0]]
     return call_with_fallback(cfg, _attempt, providers=[picked, *others])
+
+
+def analyze_detail(crop_jpeg: bytes, cfg: Config, *, capture_id: int | None = None) -> dict[str, Any]:
+    """对"变化区域裁剪图"单独发一次识别（detail pass）。
+
+    与单图 `analyze_vision` 的区别：用 detail 专用提示词、返回原始文本由
+    `findy.refactor.detail_pass.DetailPass` 解析（不套 VisionResultV2 schema）。
+    仍然复用多线路回落，失败时不填默认值。
+    """
+    from ..vlm.chain import call_with_fallback, enabled_providers, is_retryable  # noqa: F401
+    from ..vlm.providers import VlmRequest
+    from .detail_pass import DETAIL_PROMPT
+
+    def _attempt(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+        from ..vlm.chain import build_provider
+
+        try:
+            provider = build_provider(name, entry, cfg)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "stage": "provider_init", "provider": name,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            result = provider.generate(
+                VlmRequest(image_bytes=crop_jpeg, prompt=DETAIL_PROMPT, schema_mode="raw")
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "stage": "provider", "provider": name,
+                    "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            try:
+                provider.close()
+            except Exception:  # noqa: BLE001
+                pass
+        if not getattr(result, "ok", False):
+            return {"ok": False, "stage": "response", "provider": name,
+                    "error": getattr(result, "error", None) or "detail 请求失败"}
+        return {
+            "ok": True,
+            "provider": name,
+            "model_id": getattr(result, "model_id", None) or entry.get("model_id"),
+            "raw_text": (getattr(result, "raw_text", "") or "")[:20000],
+            "latency_ms": getattr(result, "latency_ms", None),
+            "capture_id": capture_id,
+        }
+
+    return call_with_fallback(cfg, _attempt)
