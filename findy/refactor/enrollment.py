@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import io
 import threading
 import time
 import uuid
@@ -181,6 +182,115 @@ class EnrollmentService:
             "observation_uid": item.observation_uid,
         }
 
+    def capture_sequence(
+        self,
+        session_id: str,
+        *,
+        seconds: float = 5.0,
+        max_frames: int = 8,
+        interval_s: float = 0.35,
+    ) -> dict[str, Any]:
+        """视频模式：连续录一小段，自动挑出清晰且角度分散的若干帧。
+
+        用户只需要"拿着物品在镜头前转一圈"，不用逐帧点按钮。
+        挑选规则：按清晰度（拉普拉斯方差）排序 + 时间上均匀取样，避免挑到连续重复帧。
+        """
+        import time
+
+        from PIL import Image
+
+        session = self.get(session_id)
+        if session.finished:
+            raise ValueError("该录入会话已完成")
+        seconds = max(1.0, min(float(seconds), 15.0))
+        max_frames = max(1, min(int(max_frames), MAX_FRAMES))
+        interval_s = max(0.15, min(float(interval_s), 2.0))
+
+        candidates: list[tuple[float, float, bytes]] = []  # (sharpness, t, jpeg)
+        started = time.time()
+        while time.time() - started < seconds:
+            try:
+                frame = self.source_getter().capture()
+            except Exception:  # noqa: BLE001 - 单帧失败跳过
+                time.sleep(interval_s)
+                continue
+            try:
+                img = Image.open(io.BytesIO(frame.jpeg)).convert("RGB")
+                gray = img.convert("L")
+                sharpness = _laplacian_variance(gray)
+            except Exception:  # noqa: BLE001
+                continue
+            candidates.append((sharpness, time.time() - started, frame.jpeg))
+            time.sleep(interval_s)
+
+        if not candidates:
+            raise RuntimeError("连续录制没有拿到任何帧")
+
+        # 时间分桶取样：把时长均分成 max_frames 段，每段取最清晰的一帧
+        span = max(1e-6, candidates[-1][1])
+        chosen: list[tuple[float, float, bytes]] = []
+        for i in range(max_frames):
+            lo = span * i / max_frames
+            hi = span * (i + 1) / max_frames
+            bucket = [c for c in candidates if lo <= c[1] < hi] or []
+            if bucket:
+                chosen.append(max(bucket, key=lambda x: x[0]))
+        if not chosen:
+            chosen = sorted(candidates, key=lambda x: x[0], reverse=True)[:max_frames]
+
+        saved = 0
+        for _sharp, _t, jpeg in chosen:
+            result = self.capture_engine.capture(
+                jpeg, _sequence_meta(saved + 1), enqueue=False,
+                cloud_authorized=False,
+            )
+            if not result.get("ok"):
+                continue
+            capture = result["capture"]
+            created = self.observations.create_many(
+                capture=capture,
+                vision={
+                    "detections": [
+                        {
+                            "category": session.name,
+                            "description": f"手动录入（视频模式）：{session.name}",
+                            "bbox": [0.25, 0.20, 0.75, 0.80],
+                            "confidence": 1.0,
+                            "identification_status": "identified",
+                            "appearance_features": {"source": "enrollment_sequence"},
+                        }
+                    ],
+                    "prompt_version": "enrollment-sequence-v1",
+                    "model_version": "user",
+                },
+                image=_load_image(capture.get("file_path")),
+            )
+            if not created:
+                continue
+            observation = created[0]
+            with self.db.connect() as conn:
+                conn.execute(
+                    "UPDATE observations SET recognition_status='recognized',"
+                    " identity_status='enrolled' WHERE observation_uid=?",
+                    (observation["observation_uid"],),
+                )
+            session.frames.append(
+                EnrollmentFrame(
+                    capture_id=int(capture["id"]),
+                    observation_uid=str(observation["observation_uid"]),
+                    image_path=str(capture.get("file_path") or ""),
+                    captured_at_utc=str(capture.get("captured_at_utc") or utc_now_iso()),
+                )
+            )
+            saved += 1
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "frames_saved": saved,
+            "frame_count": len(session.frames),
+            "candidates": len(candidates),
+        }
+
     def finish(self, session_id: str) -> dict[str, Any]:
         session = self.get(session_id)
         if session.finished:
@@ -219,6 +329,38 @@ class EnrollmentService:
         }
         self._sessions.pop(session_id, None)
         return result
+
+
+def _laplacian_variance(gray) -> float:
+    """用拉普拉斯方差衡量清晰度（越大越清楚）。"""
+    import numpy as np
+
+    arr = np.asarray(gray, dtype=np.float32)
+    if arr.size == 0:
+        return 0.0
+    lap = np.abs(
+        -4 * arr[1:-1, 1:-1] + arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
+    )
+    return float(lap.var())
+
+
+def _sequence_meta(seq: int):
+    """连续录制时给每帧一个真实时间戳（不额外抓帧）。"""
+    from datetime import datetime, timezone
+
+    from ..sources import CaptureMeta
+
+    now = datetime.now(timezone.utc)
+    return CaptureMeta(
+        source="upload",
+        source_ref=f"enroll-seq-{seq}",
+        camera_name="enrollment",
+        time_synced=True,
+        time_source="host",
+        captured_at_utc=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        captured_at_local=now.strftime("%Y-%m-%d %H:%M:%S"),
+        epoch_s=now.timestamp(),
+    )
 
 
 def _load_image(path: str | None):
