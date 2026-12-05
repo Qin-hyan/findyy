@@ -655,7 +655,7 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
     def merge_identical(object_uid: str):
         """把同类别的待确认观察一次性并入该物品（认领后自动调用，也可手动补跑）。"""
         try:
-            return runtime.identity.merge_identical_pending(object_uid)
+            return runtime.identity.merge_identical_pending(object_uid, allow_category_only=True)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

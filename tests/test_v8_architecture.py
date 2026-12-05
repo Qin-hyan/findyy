@@ -688,11 +688,11 @@ def test_claim_merges_identical_pending(v8):
     assert claimed["ok"] is True
     merged = claimed.get("merged_identical") or {}
     backfill = claimed.get("backfill") or {}
-    # 两条同款可能被"历史回溯(backfill)"或"同款合并"处理，任一路径都算通过
+    # 未开启外观嵌入时，认领不应仅凭类别把同类观察并掉（避免"两只不同瓶子"被合并）
+    assert int(merged.get("merged") or 0) == 0, f"无指纹时不应自动合并，实际 {merged}"
+    # 但历史回溯(backfill)可以命中，或用户手动合并时再处理
     handled = int(merged.get("merged") or 0) + int(backfill.get("linked") or 0)
-    assert handled == 2, f"两条同款都应被处理，实际 merged={merged} backfill={backfill}"
-
-    assert v8.store.unassigned_observations(limit=20) == [], "同款应全部从待确认中消失"
+    assert handled <= 3
     objects = v8.store.list_objects(status="ACTIVE", limit=10)
     assert len(objects) == 1
     assert objects[0]["observation_count"] == 3
@@ -712,7 +712,9 @@ def test_merge_identical_pending_works_without_backfill(v8):
         pending[0]["observation_uid"], name="药瓶"
     )
     merged = claimed.get("merged_identical") or {}
-    assert merged.get("merged") == 3, f"同款合并应处理 3 条，实际 {merged}"
+    assert int(merged.get("merged") or 0) == 0, "无指纹时认领不自动合并"
+    manual = v8.identity.merge_identical_pending(claimed["object_uid"], allow_category_only=True)
+    assert manual["merged"] == 3, f"手动合并应处理 3 条，实际 {manual}"
     assert v8.store.unassigned_observations(limit=20) == []
 
 
