@@ -181,3 +181,18 @@ def test_voice_endpoints_available(api_client):
         data = res.json()
         assert data["ok"] in (True, False)
         assert "state" in data
+
+
+def test_all_pages_share_complete_navigation():
+    """所有带主导航的页面必须包含同一套 9 个入口，避免某个页面漏掉链接。"""
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    expected = ["/", "/observe", "/items", "/order-cards", "/enroll", "/voice",
+                "/unknown", "/logs", "/settings"]
+    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html"}]
+    assert pages, "没有找到页面文件"
+    for page in pages:
+        html = page.read_text(encoding="utf-8")
+        missing = [href for href in expected if f'href="{href}"' not in html]
+        assert not missing, f"{page.name} 缺少导航入口：{missing}"
