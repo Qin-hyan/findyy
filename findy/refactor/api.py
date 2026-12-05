@@ -533,6 +533,34 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         row["candidates"] = runtime.store.list_candidates(observation_uid, status=None)
         return {"ok": True, "observation": row}
 
+    # ---------------- 语音（本地唤醒 + 提问） ----------------
+    @router.get("/voice/status")
+    def voice_status():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, **runtime.voice.status()}
+
+    @router.post("/voice/start")
+    def voice_start():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        try:
+            return {"ok": True, **runtime.voice.start()}
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.post("/voice/stop")
+    def voice_stop():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, **runtime.voice.stop()}
+
+    @router.get("/voice/last")
+    def voice_last():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, "last": runtime.voice.last(), **runtime.voice.status()}
+
     # ---------------- 手动录入（把物品在镜头前转一圈） ----------------
     @router.post("/enroll/start")
     def enroll_start(payload: dict = Body(default={})):

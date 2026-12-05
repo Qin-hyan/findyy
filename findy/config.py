@@ -161,6 +161,23 @@ class SuperresConfig:
 
 
 @dataclass
+@dataclass
+class VoiceConfig:
+    """语音交互（唤醒 + 提问）。
+
+    * `vosk_model_dir`：Vosk 中文小模型目录（离线识别，约 42MB）；
+    * `input_device`：arecord 设备名（留空用默认；Pi 上是 USB 相机的麦克风）；
+    * `tts`：发音在哪做——`desktop` 表示由桌面端 speechSynthesis 朗读（当前方案）。
+    """
+
+    enabled: bool = False
+    vosk_model_dir: str = "models/vosk-model-small-cn"
+    input_device: str = ""
+    wake_words: str = "芬迪,findy,凡迪"
+    tts: str = "desktop"
+
+
+@dataclass
 class VisionConfig:
     """模型职责：VLM 主识别；OWLv2/DINOv2 可选，不阻塞采集。"""
 
@@ -354,6 +371,7 @@ class Config:
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     superres: SuperresConfig = field(default_factory=SuperresConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
     architecture: ArchitectureConfig = field(default_factory=ArchitectureConfig)
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
