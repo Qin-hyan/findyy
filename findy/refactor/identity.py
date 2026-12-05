@@ -266,6 +266,15 @@ class ObjectIdentityEngine:
                 "margin": margin,
                 "candidates": candidates,
             }
+        auto_created = self._auto_create_object(observation)
+        if auto_created is not None:
+            return {
+                "observation_uid": observation_uid,
+                "status": auto_created["status"],
+                "object_uid": auto_created["object_uid"],
+                "candidates": candidates,
+                "auto_create": True,
+            }
         return {
             "observation_uid": observation_uid,
             "status": "candidate" if candidates else "unresolved",
@@ -273,6 +282,92 @@ class ObjectIdentityEngine:
             "top_score": round(scored[0][0], 4) if scored else 0.0,
             "margin": margin,
         }
+
+    # ---------------- 自动建物品 ----------------
+    _JUNK_CATEGORIES = {"", "未知物品", "未知", "其他", "物品", "桌面", "背景"}
+
+    def _normalized_category(self, observation: dict) -> str:
+        return str(observation.get("category") or "").strip()
+
+    def _auto_create_object(self, observation: dict) -> dict | None:
+        """自动建物品 / 自动关联同类物品（用户 2026-12-05 决定）。
+
+        规则（刻意保守，避免物品表爆炸）：
+        1. 开关关闭、或未识别、或置信度低于阈值 → 不动；
+        2. 类别是"未知/其他/桌面"这类无意义值 → 不动；
+        3. 已有同类 ACTIVE 物品且该物品**没有**在本帧出现过 → 关联到它（位置变化即移动）；
+        4. 否则新建物品，名字用模型给的类别（user_confirmed=False，表示自动建立）。
+        """
+        if not bool(self.cfg.vision.v2_auto_create_enabled):
+            return None
+        if str(observation.get("recognition_status") or "") != "recognized":
+            return None
+        category = self._normalized_category(observation)
+        if category in self._JUNK_CATEGORIES:
+            return None
+        try:
+            confidence = float(observation.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        if confidence < float(self.cfg.vision.v2_auto_create_threshold):
+            return None
+
+        observation_uid = str(observation["observation_uid"])
+        capture_id = int(observation.get("capture_id") or 0)
+
+        same_category: list[dict] = []
+        if bool(self.cfg.vision.v2_auto_link_same_category):
+            for obj in self.store.list_objects(status="ACTIVE", limit=2000):
+                if str(obj.get("category") or "").strip() != category:
+                    continue
+                if any(
+                    int(o.get("capture_id") or 0) == capture_id
+                    for o in self._object_observations(obj["object_uid"])
+                ):
+                    continue  # 同一帧里已有该物品的框，不能把一个框算成它
+                same_category.append(obj)
+
+        if same_category:
+            same_category.sort(
+                key=lambda o: str(o.get("last_observed_at_utc") or ""), reverse=True
+            )
+            target = same_category[0]
+            with self.db.connect() as conn:
+                self.store.assign_observation(
+                    observation_uid, target["object_uid"], identity_status="auto_created", conn=conn
+                )
+                self.store.add_event(
+                    event_type="observation_auto_linked_category",
+                    object_uid=target["object_uid"],
+                    observation_uid=observation_uid,
+                    actor="system",
+                    payload={"category": category, "confidence": round(confidence, 4),
+                             "reason": "same_category"},
+                    conn=conn,
+                )
+                self.store.refresh_object_summary(target["object_uid"], conn=conn)
+            return {"status": "auto_linked", "object_uid": target["object_uid"]}
+
+        obj = self.store.create_object(
+            display_name=category,
+            category=category,
+            description=str(observation.get("description") or "") or None,
+            user_confirmed=False,
+        )
+        with self.db.connect() as conn:
+            self.store.assign_observation(
+                observation_uid, obj["object_uid"], identity_status="auto_created", conn=conn
+            )
+            self.store.add_event(
+                event_type="object_auto_created",
+                object_uid=obj["object_uid"],
+                observation_uid=observation_uid,
+                actor="system",
+                payload={"category": category, "confidence": round(confidence, 4)},
+                conn=conn,
+            )
+            self.store.refresh_object_summary(obj["object_uid"], conn=conn)
+        return {"status": "auto_created", "object_uid": obj["object_uid"]}
 
     # ---------------- object lifecycle ----------------
     def create_object_from_observation(

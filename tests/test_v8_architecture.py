@@ -483,3 +483,64 @@ def test_v8_api_claim_and_timeline(api_config, monkeypatch):
         timeline = client.get(f"/api/v2/objects/{object_uid}/timeline")
         assert timeline.status_code == 200
         assert timeline.json()["observation_count"] == 1
+
+
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# 自动建物品（用户 2026-12-05 决定：不再逐个人工认领）
+# ---------------------------------------------------------------------------
+def _capture_and_process(runtime, iso="2026-12-05T01:00:00Z"):
+    result = _capture(runtime, iso=iso)
+    assert result["ok"] is True
+    processed = runtime.vision.process_capture(result["capture_id"])
+    assert processed["ok"] is True, processed
+    return processed
+
+
+def test_auto_create_disabled_keeps_observation_unresolved(v8):
+    v8.cfg.vision.v2_auto_create_enabled = False
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+    assert v8.store.unassigned_observations(limit=10)[0]["object_uid"] is None
+
+
+def test_auto_create_creates_object_named_by_category(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.cfg.vision.v2_auto_create_threshold = 0.6
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8)
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "应自动建一个物品"
+    assert objects[0]["display_name"] == "耳机盒"
+    assert objects[0]["user_confirmed"] in (False, 0), "自动建立的物品应标记为非人工确认"
+    assert objects[0]["observation_count"] >= 1
+
+
+def test_auto_create_links_same_category_instead_of_duplicating(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-05T01:00:00Z")
+    _capture_and_process(v8, iso="2026-12-05T01:05:00Z")
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "同类物品应自动关联，而不是每帧新建一个"
+    assert objects[0]["observation_count"] == 2
+
+
+def test_auto_create_skips_low_confidence(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.cfg.vision.v2_auto_create_threshold = 0.8
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.5)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+
+
+def test_auto_create_skips_junk_category(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.vision.vision_callable = _fake_vision(category="未知物品", confidence=0.95)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []

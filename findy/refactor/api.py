@@ -533,6 +533,38 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         row["candidates"] = runtime.store.list_candidates(observation_uid, status=None)
         return {"ok": True, "observation": row}
 
+    @router.post("/observations/auto-assign")
+    def auto_assign_observations(limit: int = Query(500, ge=1, le=5000)):
+        """把已存在但未归属的观察按"自动建物品"规则补处理一遍。
+
+        用途：开启 `v2_auto_create_enabled` 之前产生的历史观察（例如 Pi 上
+        110 条未归属）不必人工点，跑一次即可自动建物品/关联同类。
+        """
+        assigned = created = linked = skipped = 0
+        for obs in runtime.store.unassigned_observations(limit=limit):
+            try:
+                result = runtime.identity.evaluate_observation(obs["observation_uid"])
+            except Exception:  # noqa: BLE001 - 单条失败不影响整批
+                skipped += 1
+                continue
+            status = result.get("status")
+            if status == "auto_created":
+                created += 1
+            elif status == "auto_linked":
+                linked += 1
+            elif status in ("linked",):
+                assigned += 1
+            else:
+                skipped += 1
+        return {
+            "ok": True,
+            "created": created,
+            "linked": linked,
+            "assigned": assigned,
+            "skipped": skipped,
+            "objects": len(runtime.store.list_objects(status="ACTIVE", limit=2000)),
+        }
+
     @router.get("/pending")
     def pending(limit: int = Query(100, ge=1, le=500)):
         items = runtime.identity.pending_items(limit=limit)
