@@ -144,7 +144,9 @@ class EnrollmentService:
                     {
                         "category": session.name,
                         "description": f"用户手动录入：{session.name}",
-                        "bbox": [0.02, 0.02, 0.98, 0.98],
+                        # 要求用户把物品放在画面中央：用中心区域裁切，
+                        # 这样颜色/外观指纹取的是"物品本身"而不是整张桌面
+                        "bbox": [0.25, 0.20, 0.75, 0.80],
                         "confidence": 1.0,
                         "identification_status": "identified",
                         "appearance_features": {"source": "enrollment"},

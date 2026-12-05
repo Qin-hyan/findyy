@@ -739,3 +739,11 @@ CREATE TABLE IF NOT EXISTS order_card_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_order_card_items_card ON order_card_items(card_uid);
+-- 外观嵌入（视觉指纹）：用于"翻面/换角度还是同一件"的判断
+CREATE TABLE IF NOT EXISTS observation_embeddings (
+  observation_uid TEXT PRIMARY KEY REFERENCES observations(observation_uid) ON DELETE CASCADE,
+  model_id        TEXT NOT NULL,
+  dim             INTEGER NOT NULL,
+  vector_json     TEXT NOT NULL,
+  created_at_utc  TEXT NOT NULL
+);
