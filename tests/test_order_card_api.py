@@ -165,3 +165,19 @@ def test_enroll_start_returns_session(api_client):
 def test_enroll_unknown_session_404(api_client):
     res = api_client.post("/api/v2/enroll/capture", json={"session_id": "nope"})
     assert res.status_code == 404
+
+
+def test_voice_page_served(api_client):
+    res = api_client.get("/voice")
+    assert res.status_code == 200
+    assert "语音问答" in res.text
+
+
+def test_voice_endpoints_available(api_client):
+    res = api_client.get("/api/v2/voice/status")
+    # 默认配置 voice.enabled=False，但服务对象存在，应返回 200 与状态
+    assert res.status_code in (200, 503)
+    if res.status_code == 200:
+        data = res.json()
+        assert data["ok"] in (True, False)
+        assert "state" in data

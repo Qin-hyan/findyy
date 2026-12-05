@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>语音问答 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261206-voice" />
+  <link rel="stylesheet" href="/static/main.css?v=20261206-voice" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261206-voice" />
+  <style>
+    .vo-wrap { max-width: 820px; margin: 0 auto; padding: 26px 20px 64px; }
+    .vo-card { background: #fffdf9; border: 1px solid #ece2d5; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+    .vo-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .vo-btn { border: 1px solid #d9cbb8; background: #fff; color: #3c332b; border-radius: 10px;
+              padding: 10px 18px; font-size: 14px; cursor: pointer; }
+    .vo-btn.primary { background: #3c332b; color: #fff8ee; border-color: #3c332b; }
+    .vo-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .vo-dot { width: 10px; height: 10px; border-radius: 50%; background: #c9c1b4; display: inline-block; margin-right: 6px; }
+    .vo-dot.on { background: #3aa76d; box-shadow: 0 0 0 4px rgba(58,167,109,.15); }
+    .vo-q { font-size: 15px; color: #3c332b; margin: 6px 0; }
+    .vo-a { font-size: 17px; line-height: 1.75; color: #1f1a15; background: #fff; border: 1px solid #eee2d4;
+            border-radius: 10px; padding: 14px 16px; margin-top: 10px; }
+    .vo-hint { color: #9b8f80; font-size: 12.5px; line-height: 1.7; margin-top: 12px; }
+    .vo-err { background: #fdf3e6; color: #8a5a12; border: 1px solid #f0dcc0; border-radius: 10px;
+              padding: 12px 14px; font-size: 13px; }
+    code { background: #efe8dd; padding: 1px 5px; border-radius: 5px; font-size: 12px; }
+  </style>
+</head>
+<body class="app-main" data-page="voice">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/order-cards" data-nav="order-cards">秩序卡</a>
+        <a href="/enroll" data-nav="enroll">录入物品</a>
+        <a href="/voice" data-nav="voice" class="is-active" aria-current="page">语音问答</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="vo-wrap">
+    <h1 style="font-size:22px;margin:0 0 6px">语音问答</h1>
+    <p class="vo-hint" style="margin:0 0 18px">
+      对着树莓派的麦克风说：<b>「芬迪，我的耳机在哪？」</b>
+      识别在树莓派本地完成，回答会由这台电脑朗读。
+    </p>
+
+    <section class="vo-card">
+      <div class="vo-row">
+        <span><span class="vo-dot" id="vo-dot"></span><b id="vo-state">未开启</b></span>
+        <button class="vo-btn primary" id="vo-start">开启语音</button>
+        <button class="vo-btn" id="vo-stop" disabled>关闭语音</button>
+        <button class="vo-btn" id="vo-test">测试朗读</button>
+      </div>
+      <div class="vo-hint" id="vo-reason"></div>
+    </section>
+
+    <section class="vo-card">
+      <div class="vo-hint" style="margin:0 0 8px">最近一次问答</div>
+      <div class="vo-q" id="vo-question">—</div>
+      <div class="vo-a" id="vo-answer">还没有问答</div>
+    </section>
+
+    <section class="vo-card">
+      <div class="vo-hint">
+        没装语音模型时这里会显示安装提示。安装（在树莓派上）：
+        <br />1. <code>pip install vosk</code>
+        <br />2. 下载中文小模型到 <code>models/vosk-model-small-cn</code>（约 42MB）
+        <br />3. 配置里打开 <code>voice.enabled: true</code> 并重启服务
+        <br />4. 朗读用系统语音（Windows 自带中文音色），不需要在树莓派装 TTS
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let pollTimer = null;
+    let spokenAt = null;
+
+    function speak(text) {
+      if (!text || !("speechSynthesis" in window)) return;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "zh-CN";
+      utter.rate = 1.02;
+      const voices = speechSynthesis.getVoices();
+      const zh = voices.find((v) => (v.lang || "").toLowerCase().startsWith("zh"));
+      if (zh) utter.voice = zh;
+      speechSynthesis.cancel();
+      speechSynthesis.speak(utter);
+    }
+
+    async function api(path, method = "GET") {
+      const res = await fetch(path, { method });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) throw new Error((data && (data.detail || data.error)) || res.status);
+      return data;
+    }
+
+    function setState(status) {
+      const dot = $("vo-dot");
+      const running = !!status.running;
+      dot.className = "vo-dot" + (running ? " on" : "");
+      const stateZh = { LISTENING: "正在听（说「芬迪」唤醒）", AWAKE: "听到了，请说问题",
+                        ANSWERED: "已回答", STOPPED: "未开启", ERROR: "出错" };
+      $("vo-state").textContent = stateZh[status.state] || status.state || "未开启";
+      $("vo-start").disabled = running;
+      $("vo-stop").disabled = !running;
+      if (status.ok === false) {
+        $("vo-reason").innerHTML = '<span class="vo-err">语音不可用：' + (status.reason || "") + "</span>";
+      } else {
+        $("vo-reason").textContent = "累计问答 " + (status.turns || 0) + " 次";
+      }
+    }
+
+    function renderTurn(turn) {
+      if (!turn) return;
+      $("vo-question").textContent = "「" + turn.question + "」";
+      $("vo-answer").textContent = turn.answer || "（空回答）";
+      if (turn.at && turn.at !== spokenAt) {
+        spokenAt = turn.at;
+        speak(turn.answer || "");
+      }
+    }
+
+    async function refresh() {
+      try {
+        const data = await api("/api/v2/voice/last");
+        setState(data);
+        renderTurn(data.last);
+      } catch (err) {
+        $("vo-reason").innerHTML = '<span class="vo-err">' + err.message + "</span>";
+      }
+    }
+
+    function startPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(refresh, 2000);
+    }
+
+    $("vo-start").addEventListener("click", async () => {
+      try {
+        // 浏览器要求先有用户手势才能朗读，这里顺便解锁一次
+        speak("");
+        const data = await api("/api/v2/voice/start", "POST");
+        setState(data);
+        startPolling();
+      } catch (err) {
+        $("vo-reason").innerHTML = '<span class="vo-err">开启失败：' + err.message + "</span>";
+      }
+    });
+
+    $("vo-stop").addEventListener("click", async () => {
+      try {
+        const data = await api("/api/v2/voice/stop", "POST");
+        setState(data);
+      } catch (err) {
+        $("vo-reason").innerHTML = '<span class="vo-err">关闭失败：' + err.message + "</span>";
+      }
+    });
+
+    $("vo-test").addEventListener("click", () => speak("测试一下，我能说话"));
+
+    if ("speechSynthesis" in window) {
+      speechSynthesis.onvoiceschanged = () => {};
+    }
+    refresh();
+    startPolling();
+  </script>
+</body>
+</html>

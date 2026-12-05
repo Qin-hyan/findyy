@@ -6,6 +6,7 @@ from ..config import Config
 from ..db import Database
 from .capture import V8CaptureEngine
 from .enrollment import EnrollmentService
+from ..voice.service import VoiceService
 from .identity import ObjectIdentityEngine
 from .memory import V8MemoryEngine
 from .observations import V8ObservationEngine
@@ -31,10 +32,25 @@ class V8Runtime:
         )
         self.worker = V8VisionWorker(self.vision)
         self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
+        # 语音：只在配置启用时创建（否则不占线程/内存）
+        self.voice = VoiceService(cfg, query_fn=self._voice_query) if getattr(cfg, "voice", None) else None
         # 手动录入：从同一个采集服务取帧，保证与自动链路用同一相机/同样的隐私处理
         self.enrollment = EnrollmentService(
             cfg, db, self.store, self.capture, self.observations, self.service.source
         )
+
+    def _voice_query(self, question: str) -> dict:
+        """语音问题复用同一个查询引擎（需要 catalog/regions）。"""
+        from ..classes import load_catalog
+        from ..query import answer
+        from ..zones import load_regions
+
+        catalog = load_catalog(self.cfg.objects_file)
+        try:
+            regions = load_regions(self.cfg.zones_file)
+        except Exception:  # noqa: BLE001 - 分区缺失不影响查询
+            regions = []
+        return answer(self.db, self.cfg, catalog, regions, question)
 
     def start_worker(self) -> None:
         self.worker.recover()
