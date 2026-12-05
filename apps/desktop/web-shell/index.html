@@ -1,0 +1,24 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Findy</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f7f5f1; }
+    body { display: flex; align-items: center; justify-content: center;
+           font-family: system-ui, "Microsoft YaHei", sans-serif; color: #3c332b; }
+    .box { text-align: center; max-width: 460px; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 10px; }
+    p { color: #6b6157; line-height: 1.7; font-size: 14px; margin: 6px 0; }
+    code { background: #efe8dd; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>正在连接 Findy</h1>
+    <p>如果窗口一直停在这里，说明还没连上树莓派上的 Findy 服务</p>
+    <p>检查：树莓派是否开机、和电脑是否在同一网络</p>
+    <p>地址可用环境变量 <code>FINDY_PI_URL</code> 覆盖，例如 <code>http://192.168.1.20:8765</code></p>
+  </div>
+</body>
+</html>
