@@ -115,29 +115,31 @@ fn probe(base: &str, timeout_ms: u64) -> bool {
     }
 }
 
-/// 本机所有 IPv4 的 /24 网段（用于扫描），排除回环与链路本地。
+/// 本机所在 /24 网段。
+///
+/// **不要用 `ipconfig` 子进程**：桌面端是 windows_subsystem="windows" 的 GUI 程序，
+/// 启动控制台子进程会在用户屏幕上弹黑窗（实测每 6 秒闪一次）。
+/// 这里改用 UDP connect 技巧：connect() 不会真的发包，但路由表会给出本机出口 IP，
+/// 也就是默认路由所在网卡，正好是我们要扫的网段。
 fn local_prefixes() -> Vec<[u8; 3]> {
     let mut out: Vec<[u8; 3]> = Vec::new();
-    let Ok(output) = std::process::Command::new("ipconfig").output() else {
-        return out;
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        let line = line.trim();
-        if !line.contains("IPv4") && !line.contains("IP Address") && !line.contains("IPv4 地址") {
+    for probe_addr in ["8.8.8.8:80", "10.255.255.255:80"] {
+        let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+            continue;
+        };
+        let Ok(target) = probe_addr.parse::<SocketAddr>() else {
+            continue;
+        };
+        if sock.connect(target).is_err() {
             continue;
         }
-        let Some(idx) = line.find(':') else { continue };
-        let candidate = line[idx + 1..].trim();
-        let Ok(ip) = candidate.parse::<IpAddr>() else { continue };
-        if let IpAddr::V4(v4) = ip {
-            let o = v4.octets();
-            if o[0] == 127 || (o[0] == 169 && o[1] == 254) {
-                continue;
-            }
-            let prefix = [o[0], o[1], o[2]];
-            if !out.contains(&prefix) {
-                out.push(prefix);
+        if let Ok(local) = sock.local_addr() {
+            if let IpAddr::V4(v4) = local.ip() {
+                let o = v4.octets();
+                let prefix = [o[0], o[1], o[2]];
+                if o[0] != 127 && !(o[0] == 169 && o[1] == 254) && !out.contains(&prefix) {
+                    out.push(prefix);
+                }
             }
         }
     }
@@ -214,6 +216,26 @@ fn resolve_url(extra: Option<String>, fast_only: bool) -> Option<String> {
         return None;
     }
     scan_network(260)
+}
+
+/// 用系统默认浏览器打开链接，且**不弹黑窗**。
+///
+/// `cmd /C start` 在 GUI 程序里会创建控制台窗口；这里加 CREATE_NO_WINDOW
+/// （0x08000000）抑制，避免用户看到命令行闪一下。
+fn open_in_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }
 
 fn navigate(window: &tauri::WebviewWindow, url: &str) -> bool {
@@ -335,9 +357,7 @@ fn main() {
                             .and_then(|v| v.clone())
                             .or_else(|| load_config(&state.config_path).last_url);
                         if let Some(url) = url {
-                            let _ = std::process::Command::new("cmd")
-                                .args(["/C", "start", "", &format!("{url}/")])
-                                .spawn();
+                            open_in_browser(&format!("{url}/"));
                         }
                     }
                     "rediscover" => {
@@ -428,6 +448,15 @@ mod tests {
             listener.local_addr().unwrap().port()
         };
         assert!(!probe(&format!("http://127.0.0.1:{port}"), 400));
+    }
+
+    #[test]
+    fn local_prefixes_excludes_loopback_and_link_local() {
+        // 不依赖子进程（旧实现用 ipconfig，会在 GUI 上弹黑窗）
+        for prefix in local_prefixes() {
+            assert_ne!(prefix[0], 127, "不应包含回环网段");
+            assert!(!(prefix[0] == 169 && prefix[1] == 254), "不应包含链路本地网段");
+        }
     }
 
     #[test]
