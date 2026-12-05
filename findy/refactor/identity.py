@@ -552,6 +552,57 @@ class ObjectIdentityEngine:
             "skipped_embedding": skipped_embedding,
         }
 
+    def group_identical_pending(
+        self, *, min_group: int = 2, limit: int = 2000, dry_run: bool = False
+    ) -> dict:
+        """把待确认里"同类多条"的观察自动收敛成一件物品（用户 2026-12-06 要求）。
+
+        为什么需要：同一件物品在不同帧里被反复检测（像素风装饰品 22 条），
+        用户不可能逐个认领。这里按类别分组，每组取第一条建物品、其余并入。
+        `dry_run=True` 只返回将会处理的分组，不写库。
+        """
+        groups: dict[str, list[dict]] = {}
+        for obs in self.store.unassigned_observations(limit=limit):
+            category = str(obs.get("category") or "").strip()
+            if category in self._JUNK_CATEGORIES:
+                continue
+            groups.setdefault(category, []).append(obs)
+
+        plan = [
+            {"category": cat, "count": len(items)}
+            for cat, items in sorted(groups.items(), key=lambda kv: len(kv[1]), reverse=True)
+            if len(items) >= max(1, int(min_group))
+        ]
+        if dry_run:
+            return {"ok": True, "dry_run": True, "groups": plan, "objects_created": 0}
+
+        created = 0
+        merged_total = 0
+        for category, items in groups.items():
+            if len(items) < max(1, int(min_group)):
+                continue
+            items.sort(key=lambda o: str(o.get("observed_at_utc") or ""))
+            first = items[0]
+            try:
+                claimed = self.create_object_from_observation(
+                    str(first["observation_uid"]),
+                    name=category,
+                    category=category,
+                    actor="system",
+                )
+            except Exception:  # noqa: BLE001 - 单组失败不影响其它组
+                log.warning("自动归并 %s 失败", category, exc_info=True)
+                continue
+            created += 1
+            merged_total += int((claimed.get("merged_identical") or {}).get("merged") or 0)
+        return {
+            "ok": True,
+            "groups": plan,
+            "objects_created": created,
+            "observations_merged": merged_total,
+            "pending_left": len(self.store.unassigned_observations(limit=limit)),
+        }
+
     def claim_existing(
         self,
         observation_uid: str,
