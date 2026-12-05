@@ -1,24 +1,144 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <title>Findy</title>
   <style>
     html, body { margin: 0; height: 100%; background: #f7f5f1; }
-    body { display: flex; align-items: center; justify-content: center;
-           font-family: system-ui, "Microsoft YaHei", sans-serif; color: #3c332b; }
-    .box { text-align: center; max-width: 460px; padding: 24px; }
-    h1 { font-size: 20px; margin: 0 0 10px; }
-    p { color: #6b6157; line-height: 1.7; font-size: 14px; margin: 6px 0; }
-    code { background: #efe8dd; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+    body { display: flex; align-items: center; justify-content: center; color: #3c332b;
+           font-family: system-ui, "Microsoft YaHei", sans-serif; }
+    .box { width: min(560px, 88vw); text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 8px; font-weight: 650; }
+    p { color: #6b6157; font-size: 13.5px; line-height: 1.7; margin: 6px 0; }
+    .spin { width: 34px; height: 34px; margin: 18px auto 6px; border-radius: 50%;
+            border: 3px solid #e3d6c5; border-top-color: #8a7d6d; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .row { display: flex; gap: 8px; margin-top: 16px; }
+    input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #d9cbb8;
+            border-radius: 10px; background: #fff; font-size: 13.5px; color: #3c332b; }
+    input:focus { outline: 2px solid #c9a97e; outline-offset: 1px; }
+    button { padding: 10px 16px; border-radius: 10px; border: 1px solid #3c332b;
+             background: #3c332b; color: #fff8ee; font-size: 13.5px; cursor: pointer; }
+    button.ghost { background: #fff; color: #3c332b; border-color: #d9cbb8; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .msg { min-height: 22px; margin-top: 12px; font-size: 12.5px; color: #8a5a12; }
+    .msg.ok { color: #2f6b3a; }
+    .hint { font-size: 12px; color: #9b8f80; margin-top: 14px; line-height: 1.6; }
+    code { background: #efe8dd; padding: 1px 5px; border-radius: 5px; font-size: 12px; }
   </style>
 </head>
 <body>
   <div class="box">
-    <h1>正在连接 Findy</h1>
-    <p>如果窗口一直停在这里，说明还没连上树莓派上的 Findy 服务</p>
-    <p>检查：树莓派是否开机、和电脑是否在同一网络</p>
-    <p>地址可用环境变量 <code>FINDY_PI_URL</code> 覆盖，例如 <code>http://192.168.1.20:8765</code></p>
+    <h1 id="title">正在寻找 Findy</h1>
+    <p id="sub">自动扫描同一网络里的树莓派，通常几秒内完成</p>
+    <div class="spin" id="spin"></div>
+
+    <div id="manual" hidden>
+      <p>没找到？把树莓派地址填进来（只需一次，之后会自动记住）</p>
+      <div class="row">
+        <input id="url" type="text" placeholder="例如 10.0.0.244:8765" autocomplete="off" spellcheck="false" />
+        <button id="go">连接</button>
+      </div>
+      <div class="row">
+        <button class="ghost" id="rescan" style="flex:1">重新扫描</button>
+      </div>
+    </div>
+
+    <div class="msg" id="msg"></div>
+    <p class="hint">找不到时先确认：树莓派开机、和这台电脑连同一个 Wi-Fi
+      <br />也可以用环境变量 <code>FINDY_PI_URL</code> 指定地址</p>
   </div>
+
+  <script>
+    const invoke = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) || null;
+    const $ = (id) => document.getElementById(id);
+    let busy = false;
+    let timer = null;
+
+    function setBusy(on) {
+      busy = on;
+      $("go").disabled = on;
+      $("rescan").disabled = on;
+    }
+
+    function showManual(text) {
+      $("spin").style.display = "none";
+      $("title").textContent = "还没连上 Findy";
+      $("sub").textContent = text || "树莓派可能没开机，或不在同一网络";
+      $("manual").hidden = false;
+      setBusy(false);
+    }
+
+    function showScanning() {
+      $("spin").style.display = "block";
+      $("manual").hidden = true;
+      $("title").textContent = "正在寻找 Findy";
+      $("sub").textContent = "自动扫描同一网络里的树莓派，通常几秒内完成";
+      $("msg").textContent = "";
+      $("msg").className = "msg";
+    }
+
+    async function tryDiscover(auto) {
+      if (!invoke || busy) return;
+      setBusy(true);
+      if (!auto) showScanning();
+      try {
+        const saved = await invoke("saved_url");
+        if (saved) {
+          $("url").value = saved.replace(/^https?:\/\//, "");
+        }
+        const found = await invoke("discover");
+        if (found) {
+          $("msg").textContent = "已找到：" + found + "，正在打开…";
+          $("msg").className = "msg ok";
+          const ok = await invoke("connect", { url: found });
+          if (ok) return; // 页面将被导航走
+          $("msg").textContent = "找到了但打不开，请手动确认地址";
+          $("msg").className = "msg";
+        }
+        showManual(auto ? "这次没找到，稍后会自动再试" : "没有扫描到 Findy 服务");
+      } catch (err) {
+        showManual("扫描出错：" + (err && err.message ? err.message : String(err)));
+      } finally {
+        setBusy(false);
+        scheduleRetry();
+      }
+    }
+
+    function scheduleRetry() {
+      if (timer) clearTimeout(timer);
+      // 每 6 秒自动重试一次，用户不用守着
+      timer = setTimeout(() => {
+        if (!document.hidden) tryDiscover(true);
+      }, 6000);
+    }
+
+    async function manualConnect() {
+      const raw = $("url").value.trim();
+      if (!raw) { $("msg").textContent = "请先填地址"; return; }
+      if (!invoke) { $("msg").textContent = "当前页面不在桌面应用里，无法连接"; return; }
+      setBusy(true);
+      $("msg").textContent = "正在连接 " + raw + " …";
+      $("msg").className = "msg";
+      try {
+        const ok = await invoke("connect", { url: raw });
+        if (!ok) {
+          $("msg").textContent = "连不上：" + raw + "（地址或端口不对？）";
+          setBusy(false);
+          return;
+        }
+      } catch (err) {
+        $("msg").textContent = "连接失败：" + (err && err.message ? err.message : String(err));
+        setBusy(false);
+      }
+    }
+
+    $("go").addEventListener("click", manualConnect);
+    $("rescan").addEventListener("click", () => tryDiscover(false));
+    $("url").addEventListener("keydown", (e) => { if (e.key === "Enter") manualConnect(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tryDiscover(true); });
+
+    tryDiscover(false);
+  </script>
 </body>
 </html>
