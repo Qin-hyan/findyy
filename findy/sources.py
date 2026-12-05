@@ -259,13 +259,16 @@ class WebcamSource:
 
     name = "webcam"
 
-    def __init__(self, cfg: WebcamConfig, tz: ZoneInfo):
+    def __init__(self, cfg: WebcamConfig, tz: ZoneInfo | str):
         self.device_index = int(cfg.device_index)
         self.width = int(cfg.width)
         self.height = int(cfg.height)
         self.warmup_frames = max(1, int(cfg.warmup_frames))
         self.jpeg_quality = max(50, min(int(cfg.jpeg_quality), 98))
-        self.tz = tz
+        # 配置里的 tz 是字符串（"Asia/Shanghai"），调用方也可能直接传 ZoneInfo。
+        # 之前只按 ZoneInfo 处理，字符串会导致 astimezone(str) 抛 TypeError，
+        # 采集线程直接死掉（Pi 上实测：服务在、但永远没有新帧）。
+        self.tz = ZoneInfo(tz) if isinstance(tz, str) else tz
 
     def capture(self) -> Frame:
         try:
