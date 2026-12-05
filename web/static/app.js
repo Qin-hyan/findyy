@@ -5316,3 +5316,18 @@ async function initPage() {
 }
 
 document.addEventListener("DOMContentLoaded", initPage);
+
+/* ---------------------------------------------------------------
+ * 应用端（PWA）：注册 Service Worker，让页面可以被"安装为应用"。
+ * 只在 http(s) 同源下注册；本地回环（127.0.0.1/localhost）同样满足安全上下文。
+ * 注册失败不影响任何原有功能，因此静默处理。
+ * ------------------------------------------------------------- */
+(function registerFindyServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+      /* 忽略：部分浏览器/隐私模式下会拒绝注册 */
+    });
+  });
+})();

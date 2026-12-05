@@ -125,3 +125,19 @@ def test_profile_endpoint_via_api(api_client):
 def test_profile_404_for_unknown_object(api_client):
     res = api_client.get("/api/v2/objects/obj-nope/profile")
     assert res.status_code == 404
+
+def test_service_worker_route(api_client):
+    res = api_client.get("/sw.js")
+    assert res.status_code == 200
+    assert "Service-Worker-Allowed" in res.headers
+    assert "findy-shell" in res.text
+    assert "javascript" in res.headers.get("content-type", "")
+
+
+def test_manifest_is_installable(api_client):
+    res = api_client.get("/manifest.webmanifest")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["display"] == "standalone"
+    assert data["start_url"] == "/"
+    assert data["icons"], "PWA 安装需要图标"
