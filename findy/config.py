@@ -173,6 +173,7 @@ class EmbeddingConfig:
     enabled: bool = False
     model_path: str = "models/mobilenet_v2.onnx"
     link_threshold: float = 0.82
+    merge_threshold: float = 0.60
     score_weight: float = 0.20
 
 

@@ -672,3 +672,59 @@ def test_embedding_links_same_item_with_new_category(v8, monkeypatch):
     objects = v8.store.list_objects(status="ACTIVE", limit=10)
     assert len(objects) == 1, "外观指纹相同应归为同一件，而不是新建"
     assert objects[0]["observation_count"] == 2
+
+def test_claim_merges_identical_pending(v8):
+    """认领一条后，同款的待确认观察应被并入，不再留在待确认页。"""
+    v8.vision.vision_callable = _fake_vision(category="像素风装饰品", confidence=0.9)
+    for i in range(3):
+        _capture_and_process(v8, iso=f"2026-12-06T02:0{i}:00Z")
+
+    pending = v8.store.unassigned_observations(limit=20)
+    assert len(pending) == 3, f"应先有 3 条待确认，实际 {len(pending)}"
+
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="像素风装饰品"
+    )
+    assert claimed["ok"] is True
+    merged = claimed.get("merged_identical") or {}
+    backfill = claimed.get("backfill") or {}
+    # 两条同款可能被"历史回溯(backfill)"或"同款合并"处理，任一路径都算通过
+    handled = int(merged.get("merged") or 0) + int(backfill.get("linked") or 0)
+    assert handled == 2, f"两条同款都应被处理，实际 merged={merged} backfill={backfill}"
+
+    assert v8.store.unassigned_observations(limit=20) == [], "同款应全部从待确认中消失"
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1
+    assert objects[0]["observation_count"] == 3
+
+
+def test_merge_identical_pending_works_without_backfill(v8):
+    """关掉历史自动关联，只靠"同款合并"也要把重复条目清掉。"""
+    v8.cfg.vision.v2_auto_link_existing = False
+    v8.vision.vision_callable = _fake_vision(category="药瓶", confidence=0.9)
+    for i in range(4):
+        _capture_and_process(v8, iso=f"2026-12-06T03:0{i}:00Z")
+
+    pending = v8.store.unassigned_observations(limit=20)
+    assert len(pending) == 4
+
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="药瓶"
+    )
+    merged = claimed.get("merged_identical") or {}
+    assert merged.get("merged") == 3, f"同款合并应处理 3 条，实际 {merged}"
+    assert v8.store.unassigned_observations(limit=20) == []
+
+
+def test_merge_identical_endpoint(v8):
+    uid = None
+    v8.vision.vision_callable = _fake_vision(category="钥匙", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T04:00:00Z")
+    pending = v8.store.unassigned_observations(limit=5)
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="钥匙"
+    )
+    uid = claimed["object_uid"]
+    result = v8.identity.merge_identical_pending(uid)
+    assert result["ok"] is True
+    assert result["category"] == "钥匙"
