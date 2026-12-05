@@ -128,3 +128,13 @@ def test_status_shape():
     for key in ("ok", "reason", "state", "running", "turns", "last"):
         assert key in status
     assert status["state"] == "STOPPED"
+
+def test_homophone_wake_word_is_accepted():
+    """小模型会把"芬迪"识别成"风笛"，两者都要能唤醒。"""
+    assert VoiceService._extract_question("风笛 我的耳机在哪里") == "我的耳机在哪里"
+
+
+def test_wake_word_without_question_is_ignored():
+    """只有唤醒词、或后接的非问句，不触发回答，降低误触发。"""
+    assert VoiceService._extract_question("风笛") is None
+    assert VoiceService._extract_question("风笛 今天天气不错") is None

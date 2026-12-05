@@ -208,7 +208,8 @@ class VoiceConfig:
     enabled: bool = False
     vosk_model_dir: str = "models/vosk-model-small-cn"
     input_device: str = ""
-    wake_words: str = "芬迪,findy,凡迪"
+    wake_words: str = "芬迪,风笛,findy"
+    use_grammar: bool = False  # 小模型词表不含"芬迪"，限语法会失效；默认自由识别
     tts: str = "desktop"
 
 
@@ -596,6 +597,10 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         superres=_from_dict(SuperresConfig, merged.get("superres", {})),
         vision=_from_dict(VisionConfig, merged.get("vision", {})),
         architecture=_from_dict(ArchitectureConfig, merged.get("architecture", {})),
+        embedding=_from_dict(EmbeddingConfig, merged.get("embedding", {})),
+        voice=_from_dict(VoiceConfig, merged.get("voice", {})),
+        retention=_from_dict(RetentionConfig, merged.get("retention", {})),
+        backup=_from_dict(BackupConfig, merged.get("backup", {})),
         processing=_from_dict(ProcessingConfig, merged.get("processing", {})),
         detector=_from_dict(DetectorConfig, merged.get("detector", {})),
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),

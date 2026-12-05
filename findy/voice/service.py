@@ -34,7 +34,10 @@ from typing import Any, Callable
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
-WAKE_TOKENS = ("芬迪", "findy", "凡迪", "分迪")
+# 小模型词表里没有"芬迪"，实测说"芬迪"会被识别成"风笛"；把常见同音/近音结果都算唤醒，
+# 再靠"是否像问句"二次校验，避免误触发。
+WAKE_TOKENS = ("芬迪", "风笛", "芬第", "分迪", "凡迪", "疯迪", "findy")
+QUESTION_HINTS = ("在哪", "哪里", "哪儿", "放哪", "呢", "找")
 # 语法限定：只识别这些说法，显著降低误触发与 CPU
 GRAMMAR_PHRASES = [
     "芬迪",
@@ -152,8 +155,10 @@ class VoiceService:
 
         model_dir = str(getattr(self.cfg.voice, "vosk_model_dir", ""))
         model = vosk.Model(model_dir)
-        grammar = json.dumps(GRAMMAR_PHRASES, ensure_ascii=False)
-        return vosk.KaldiRecognizer(model, SAMPLE_RATE, grammar)
+        if bool(getattr(self.cfg.voice, "use_grammar", False)):
+            grammar = json.dumps(GRAMMAR_PHRASES, ensure_ascii=False)
+            return vosk.KaldiRecognizer(model, SAMPLE_RATE, grammar)
+        return vosk.KaldiRecognizer(model, SAMPLE_RATE)
 
     def _make_reader(self) -> Callable[[], bytes]:
         if self._audio_reader is not None:
@@ -162,13 +167,21 @@ class VoiceService:
         cmd = ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1"]
         if device:
             cmd += ["-D", device]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         buf = bytearray()
 
         def read() -> bytes:
             chunk = proc.stdout.read(4000) if proc.stdout else b""
             if not chunk:
-                raise RuntimeError("麦克风读取失败（arecord 退出？）")
+                detail = ""
+                try:
+                    if proc.stderr is not None:
+                        detail = proc.stderr.read().decode("utf-8", "replace").strip()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                raise RuntimeError(
+                    "麦克风读取失败（arecord 退出）" + (f"：{detail}" if detail else "")
+                )
             buf.extend(chunk)
             return chunk
 
@@ -180,12 +193,18 @@ class VoiceService:
         clean = (text or "").replace(" ", "").strip()
         if not clean:
             return None
-        hit = next((tok for tok in WAKE_TOKENS if tok in clean), None)
+        lower = clean.casefold()
+        hit = next((tok for tok in WAKE_TOKENS if tok.casefold() in lower), None)
         if hit is None:
             return None
-        question = clean.split(hit, 1)[1]
-        question = question.lstrip("，,。. 、")
-        return question or None
+        idx = lower.index(hit.casefold())
+        question = clean[idx + len(hit):].lstrip("，,。. 、")
+        if not question:
+            return None
+        # 二次校验：必须像在问东西，降低"风笛"等日常词误触发
+        if not any(hint in question for hint in QUESTION_HINTS):
+            return None
+        return question
 
     def _handle_text(self, text: str) -> None:
         question = self._extract_question(text)
@@ -212,6 +231,7 @@ class VoiceService:
 
     def _loop(self) -> None:
         reader = None
+        recognizer = None
         try:
             recognizer = self._make_recognizer()
             reader = self._make_reader()
@@ -231,6 +251,14 @@ class VoiceService:
             self.state = "ERROR"
             log.warning("语音监听退出：%s", exc)
         finally:
+            # 停止前把最后一句识别完整，避免"话说完就停"时丢最后一句
+            try:
+                if recognizer is not None:
+                    tail = json.loads(recognizer.FinalResult() or "{}")
+                    if tail.get("text"):
+                        self._handle_text(tail["text"])
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 if reader is not None and getattr(reader, "__self__", None) is None:
                     pass
