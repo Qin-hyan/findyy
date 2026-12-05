@@ -170,3 +170,15 @@ def test_ingest_keeps_before_capture_separate(env, tmp_path):
         # 两张关键帧各一条 capture，但只有 after 生成 observation
         assert total == 2
         assert conn.execute("SELECT COUNT(*) c FROM observations").fetchone()["c"] == 1
+def test_ingest_assigns_zone_when_zones_given(env, tmp_path):
+    """给了分区配置时，observation 应带 region_name，而不是"未分区"。"""
+    db, cfg, store, event, _ = env
+    from pathlib import Path as _P
+    zones = _P(r"<repo>\config\zones.yaml")
+    ingestor = EventIngestor(db, cfg, store, data_dir=tmp_path, zones_file=zones)
+    report = ingestor.ingest(event, VISION_OK)
+    assert report.ok, report.error
+    with db.connect() as conn:
+        row = conn.execute("SELECT region_name FROM observations").fetchone()
+    assert row["region_name"], "应被分配到某个分区"
+    assert row["region_name"] != "未分区"
