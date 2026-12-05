@@ -629,3 +629,46 @@ def test_detail_pass_creates_extra_observation(v8, monkeypatch):
     objects = v8.store.list_objects(status="ACTIVE", limit=10)
     names = {o["display_name"] for o in objects}
     assert "耳机盒" in names, f"裁剪识别应补出耳机盒，实际: {names}"
+
+# ---------------------------------------------------------------------------
+# 外观嵌入：翻面/改名后仍认作同一件（不依赖真实 ONNX，注入假嵌入）
+# ---------------------------------------------------------------------------
+class _FakeEmbedding:
+    """按图片主色给出确定性向量：同色→同向，不同色→近似正交。"""
+
+    def __init__(self, cfg, mapping):
+        self.cfg = cfg
+        self.mapping = mapping  # color tuple -> vector
+
+    def embed(self, image):
+        from findy.refactor.appearance_embed import EmbeddingResult
+
+        color = image.convert("RGB").resize((1, 1)).getpixel((0, 0))
+        vec = self.mapping.get(color, [0.0, 0.0, 1.0])
+        return EmbeddingResult(vector=list(vec), dim=len(vec), model_id="fake")
+
+
+def _install_fake_embedding(v8, monkeypatch, mapping):
+    v8.cfg.embedding.enabled = True
+    v8.cfg.embedding.link_threshold = 0.9
+    v8.cfg.embedding.score_weight = 0.2
+    v8.cfg.vision.v2_auto_create_enabled = True
+    fake = _FakeEmbedding(v8.cfg, mapping)
+    monkeypatch.setattr(type(v8.observations), "embedder", property(lambda self: fake), raising=False)
+
+
+def test_embedding_links_same_item_with_new_category(v8, monkeypatch):
+    """第一次叫「耳机盒」，翻面后叫「白色充电盒」——应归到同一件。"""
+    same = [1.0, 0.0, 0.0]
+    _install_fake_embedding(v8, monkeypatch, {(200, 200, 200): same, (90, 90, 90): same})
+
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T01:00:00Z")
+    assert len(v8.store.list_objects(status="ACTIVE", limit=10)) == 1
+
+    v8.vision.vision_callable = _fake_vision(category="白色充电盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T01:05:00Z")
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "外观指纹相同应归为同一件，而不是新建"
+    assert objects[0]["observation_count"] == 2

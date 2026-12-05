@@ -162,6 +162,21 @@ class SuperresConfig:
 
 @dataclass
 @dataclass
+class EmbeddingConfig:
+    """轻量外观嵌入（MobileNetV2 ONNX，约 13MB；不使用 DINOv2/OWLv2）。
+
+    * `enabled`：开启后为每条观察保存视觉指纹；
+    * `link_threshold`：跨类别也判为"同一物品"的余弦阈值；
+    * `score_weight`：身份评分里外观占比。
+    """
+
+    enabled: bool = False
+    model_path: str = "models/mobilenet_v2.onnx"
+    link_threshold: float = 0.82
+    score_weight: float = 0.20
+
+
+@dataclass
 class VoiceConfig:
     """语音交互（唤醒 + 提问）。
 
@@ -372,6 +387,7 @@ class Config:
     superres: SuperresConfig = field(default_factory=SuperresConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
+    embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     architecture: ArchitectureConfig = field(default_factory=ArchitectureConfig)
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)

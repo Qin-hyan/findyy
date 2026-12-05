@@ -19,6 +19,7 @@ from ..db import Database
 from ..imaging import color_features, crop_with_margin
 from ..util import fmt_bbox, utc_now_iso
 from ..zones import Region, assign_region
+from .appearance_embed import AppearanceEmbedder
 from .store import V8Store, new_uid
 from .vision import VISION_PROMPT_VERSION
 
@@ -61,6 +62,9 @@ class V8ObservationEngine:
             if crop is None:
                 continue
             color_hex, color_name, color_hist = color_features(crop)
+            embedding = None
+            if bool(getattr(getattr(self.cfg, "embedding", None), "enabled", False)):
+                embedding = self.embedder.embed(crop)
             region = assign_region(px, width, height, regions)
             region_id = self.region_ids.get(region.name) if region else None
             region_name = region.name if region else None
@@ -118,6 +122,14 @@ class V8ObservationEngine:
             if row:
                 item = dict(row)
                 item["appearance"] = appearance
+                if embedding is not None:
+                    try:
+                        self.store.save_embedding(
+                            observation_uid, embedding.vector, model_id=embedding.model_id
+                        )
+                        item["embedding_dim"] = embedding.dim
+                    except Exception:  # noqa: BLE001 - 嵌入失败不影响观察
+                        log.warning("保存外观嵌入失败", exc_info=True)
                 created.append(item)
         if created:
             with self.db.connect() as conn:

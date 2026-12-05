@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import Config
 from ..db import Database
+from .appearance_embed import AppearanceEmbedder, cosine
 from ..util import utc_now_iso
 from .store import V8Store, new_uid
 
@@ -123,10 +124,16 @@ class ObjectIdentityEngine:
             ]
         )
         in_color = _color_hist(observation)
+        in_embedding = None
+        if bool(getattr(getattr(self.cfg, "embedding", None), "enabled", False)):
+            saved = self.store.get_embedding(str(observation.get("observation_uid") or ""))
+            if saved:
+                in_embedding = saved.get("vector")
         in_bbox = _parse_bbox(observation.get("bbox_norm"))
         best_text = best_color = best_iou = best_time = 0.0
         best_region = 0.0
         best_same_camera = 0.0
+        best_embedding = 0.0
         for target in target_observations:
             target_text = " ".join(
                 [
@@ -149,19 +156,31 @@ class ObjectIdentityEngine:
                 best_region = max(best_region, 0.5)
             if observation.get("camera_id") is not None and observation.get("camera_id") == target.get("camera_id"):
                 best_same_camera = 1.0
+            if in_embedding:
+                target_emb = self.store.get_embedding(str(target.get("observation_uid") or ""))
+                if target_emb and target_emb.get("vector"):
+                    # 多角度录入时逐个视角比，取最像的那个（翻面也能命中另一面）
+                    best_embedding = max(best_embedding, cosine(in_embedding, target_emb["vector"]))
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        emb_weight = 0.0
+        if emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False)):
+            emb_weight = max(0.0, min(0.5, float(getattr(emb_cfg, "score_weight", 0.0) or 0.0)))
+        scale = 1.0 - emb_weight
         score = (
-            0.35 * best_text
-            + 0.25 * best_color
-            + 0.15 * best_region
-            + 0.10 * best_same_camera
-            + 0.10 * best_iou
-            + 0.05 * best_time
+            scale * 0.35 * best_text
+            + scale * 0.25 * best_color
+            + scale * 0.15 * best_region
+            + scale * 0.10 * best_same_camera
+            + scale * 0.10 * best_iou
+            + scale * 0.05 * best_time
+            + emb_weight * best_embedding
         )
         return float(score), {
             "text": round(best_text, 4),
             "color": round(best_color, 4),
             "region": round(best_region, 4),
             "same_camera": round(best_same_camera, 4),
+            "embedding": round(best_embedding, 4),
             "bbox_iou": round(best_iou, 4),
             "time": round(best_time, 4),
         }
@@ -314,6 +333,43 @@ class ObjectIdentityEngine:
 
         observation_uid = str(observation["observation_uid"])
         capture_id = int(observation.get("capture_id") or 0)
+
+        # 先用外观指纹跨类别找：翻面后模型可能改名（"耳机盒"→"白色充电盒"），
+        # 但视觉指纹仍接近同一件物品。命中就直接关联，不再新建。
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        if emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False)):
+            in_emb = self.store.get_embedding(observation_uid)
+            if in_emb and in_emb.get("vector"):
+                threshold = float(getattr(emb_cfg, "link_threshold", 0.82))
+                best_obj, best_score = None, 0.0
+                for obj in self.store.list_objects(status="ACTIVE", limit=2000):
+                    if any(
+                        int(o.get("capture_id") or 0) == capture_id
+                        for o in self._object_observations(obj["object_uid"])
+                    ):
+                        continue
+                    for emb in self.store.embeddings_for_object(obj["object_uid"]):
+                        score = cosine(in_emb["vector"], emb.get("vector") or [])
+                        if score > best_score:
+                            best_obj, best_score = obj, score
+                if best_obj is not None and best_score >= threshold:
+                    with self.db.connect() as conn:
+                        self.store.assign_observation(
+                            observation_uid, best_obj["object_uid"],
+                            identity_status="embedding_linked", conn=conn,
+                        )
+                        self.store.add_event(
+                            event_type="observation_embedding_linked",
+                            object_uid=best_obj["object_uid"],
+                            observation_uid=observation_uid,
+                            actor="system",
+                            payload={"cosine": round(best_score, 4),
+                                     "category_seen": category,
+                                     "category_known": best_obj.get("category")},
+                            conn=conn,
+                        )
+                        self.store.refresh_object_summary(best_obj["object_uid"], conn=conn)
+                    return {"status": "embedding_linked", "object_uid": best_obj["object_uid"]}
 
         same_category: list[dict] = []
         if bool(self.cfg.vision.v2_auto_link_same_category):
