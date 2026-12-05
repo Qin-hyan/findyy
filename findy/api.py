@@ -522,6 +522,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def items_page():
         return _static_page("items.html", "我的物品")
 
+    @app.get("/order-cards")
+    def order_cards_page():
+        return _static_page("order_cards.html", "秩序卡")
+
     @app.get("/unknown")
     def unknown_page():
         return _static_page("unknown.html", "待认物品")

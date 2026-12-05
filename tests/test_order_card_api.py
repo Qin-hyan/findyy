@@ -1,0 +1,82 @@
+"""秩序卡的 HTTP 接口与页面路由。"""
+from __future__ import annotations
+
+import io
+
+from PIL import Image, ImageDraw
+
+
+def _jpeg(color=(150, 80, 60)) -> bytes:
+    image = Image.new("RGB", (320, 240), (120, 120, 124))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((20, 100, 100, 190), fill=color)
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def _upload(client, color=(150, 80, 60), iso="2026-12-05T01:00:00Z"):
+    return client.post(
+        "/api/v2/captures/upload",
+        files={"file": ("x.jpg", _jpeg(color), "image/jpeg")},
+        data={
+            "captured_at_utc": iso,
+            "source_type": "upload",
+            "authorize_cloud": "true",
+            "process": "true",
+        },
+    )
+
+
+def test_order_card_page_served(api_client):
+    res = api_client.get("/order-cards")
+    assert res.status_code == 200
+    assert "秩序卡" in res.text
+
+
+def test_order_card_endpoints_work(api_client, monkeypatch):
+    app = api_client.app
+
+    def fake_vision(*a, **k):
+        return {
+            "ok": True, "schema_valid": True, "provider": "fake", "model_id": "fake",
+            "prompt_version": "v2", "latency_ms": 1,
+            "background": {"description": "桌面", "color": "灰", "material": "木"},
+            "detections": [{
+                "observation_candidate_id": "d1", "category": "耳机盒",
+                "description": "白色耳机盒", "appearance_features": {"color": "白色"},
+                "bbox": [0.1, 0.2, 0.3, 0.4], "confidence": 0.9,
+                "identification_status": "identified", "uncertainty_reason": "",
+            }],
+            "uncertainty": "low", "evidence_level": "direct_visual", "error": None,
+        }
+
+    app.state.v8.vision.vision_callable = fake_vision
+
+    up = _upload(api_client)
+    assert up.status_code == 200, up.text
+
+    pending = api_client.get("/api/v2/pending").json()["items"]
+    obs = pending[0]["observation_uid"]
+    claim = api_client.post(f"/api/v2/observations/{obs}/claim", json={"name": "耳机盒"})
+    assert claim.status_code == 200, claim.text
+
+    created = api_client.post("/api/v2/order-cards", json={"name": "整理后"})
+    assert created.status_code == 200, created.text
+    card = created.json()["card"]
+    assert card["item_count"] >= 1
+
+    listed = api_client.get("/api/v2/order-cards").json()
+    assert any(c["card_uid"] == card["card_uid"] for c in listed["cards"])
+
+    diff = api_client.get(f"/api/v2/order-cards/{card['card_uid']}/diff")
+    assert diff.status_code == 200, diff.text
+    payload = diff.json()
+    assert payload["orderly"] is True
+    assert payload["ok_count"] >= 1
+    assert "原位" in payload["summary"]
+
+
+def test_order_card_diff_404_for_unknown_card(api_client):
+    res = api_client.get("/api/v2/order-cards/card-nope/diff")
+    assert res.status_code == 404
