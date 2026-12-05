@@ -141,3 +141,27 @@ def test_manifest_is_installable(api_client):
     assert data["display"] == "standalone"
     assert data["start_url"] == "/"
     assert data["icons"], "PWA 安装需要图标"
+
+def test_enroll_page_served(api_client):
+    res = api_client.get("/enroll")
+    assert res.status_code == 200
+    assert "录入物品" in res.text
+
+
+def test_enroll_start_requires_name(api_client):
+    res = api_client.post("/api/v2/enroll/start", json={"name": "  "})
+    assert res.status_code == 400
+
+
+def test_enroll_start_returns_session(api_client):
+    res = api_client.post("/api/v2/enroll/start", json={"name": "耳机盒"})
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["session_id"]
+    assert data["name"] == "耳机盒"
+    assert data["frame_count"] == 0
+
+
+def test_enroll_unknown_session_404(api_client):
+    res = api_client.post("/api/v2/enroll/capture", json={"session_id": "nope"})
+    assert res.status_code == 404
