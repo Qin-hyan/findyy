@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import threading
 import time
 import uuid
@@ -31,6 +32,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..util import utc_now_iso
+
+log = logging.getLogger(__name__)
 
 SESSION_TTL_S = 600.0
 MAX_FRAMES = 24
@@ -52,6 +55,8 @@ class EnrollmentSession:
     created_at: float = field(default_factory=time.time)
     frames: list[EnrollmentFrame] = field(default_factory=list)
     finished: bool = False
+    # 录入开始时的"空桌面"参考帧：用来求物品的真实外接框（框太大会把桌面算进外观）
+    reference: Any | None = None
 
     def expired(self, now: float | None = None) -> bool:
         return ((now or time.time()) - self.created_at) > SESSION_TTL_S
@@ -108,6 +113,16 @@ class EnrollmentService:
             session = EnrollmentSession(
                 session_id=session_id, name=clean, category=(category or "").strip() or None
             )
+            # 先抓一张参考帧（此时用户还没把物品举到镜头前）
+            try:
+                from io import BytesIO
+
+                from PIL import Image
+
+                frame = self.source_getter().capture()
+                session.reference = Image.open(BytesIO(frame.jpeg)).convert("RGB")
+            except Exception:  # noqa: BLE001 - 参考帧失败就退化为固定中心框
+                log.warning("录入参考帧获取失败，将使用固定中心框", exc_info=True)
             self._sessions[session_id] = session
         return session.to_dict()
 
@@ -136,6 +151,8 @@ class EnrollmentService:
             raise RuntimeError(result.get("error") or "抓拍失败")
         capture = result["capture"]
         capture_id = int(capture["id"])
+        frame_image = _load_image(capture.get("file_path"))
+        bbox = _enrollment_bbox(session, frame_image)
 
         # 用户已声明类别：用整幅 bbox 生成一条观察，置信度记为 1.0
         created = self.observations.create_many(
@@ -145,9 +162,8 @@ class EnrollmentService:
                     {
                         "category": session.name,
                         "description": f"用户手动录入：{session.name}",
-                        # 要求用户把物品放在画面中央：用中心区域裁切，
-                        # 这样颜色/外观指纹取的是"物品本身"而不是整张桌面
-                        "bbox": [0.25, 0.20, 0.75, 0.80],
+                        # 优先用"背景差值"求物品的真实外接框；求不到才回退中心框
+                        "bbox": bbox,
                         "confidence": 1.0,
                         "identification_status": "identified",
                         "appearance_features": {"source": "enrollment"},
@@ -247,6 +263,7 @@ class EnrollmentService:
             if not result.get("ok"):
                 continue
             capture = result["capture"]
+            frame_image = _load_image(capture.get("file_path"))
             created = self.observations.create_many(
                 capture=capture,
                 vision={
@@ -254,7 +271,7 @@ class EnrollmentService:
                         {
                             "category": session.name,
                             "description": f"手动录入（视频模式）：{session.name}",
-                            "bbox": [0.25, 0.20, 0.75, 0.80],
+                            "bbox": _enrollment_bbox(session, frame_image),
                             "confidence": 1.0,
                             "identification_status": "identified",
                             "appearance_features": {"source": "enrollment_sequence"},
@@ -377,3 +394,15 @@ def _load_image(path: str | None):
     if not candidate.is_file():
         raise RuntimeError(f"图片不存在：{candidate}")
     return Image.open(candidate).convert("RGB")
+
+def _enrollment_bbox(session: EnrollmentSession, frame_image) -> list[float]:
+    """物品外接框：优先背景差值求紧框，失败回退中心框（并记录到会话）。"""
+    from .framing import DEFAULT_CENTER_BOX, tight_box
+
+    reference = getattr(session, "reference", None)
+    if reference is not None:
+        box = tight_box(reference, frame_image)
+        if box is not None:
+            return box
+    log.info("录入帧使用回退中心框：%s", session.name)
+    return list(DEFAULT_CENTER_BOX)
