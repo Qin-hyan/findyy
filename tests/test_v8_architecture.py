@@ -544,3 +544,33 @@ def test_auto_create_skips_junk_category(v8):
     v8.vision.vision_callable = _fake_vision(category="未知物品", confidence=0.95)
     _capture_and_process(v8)
     assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+
+# ---------------------------------------------------------------------------
+# 云端识别限流（v8 链路此前没有间隔门槛，Pi 上实测每 47 秒一次真实调用）
+# ---------------------------------------------------------------------------
+def test_vision_interval_gate_skips_second_capture(v8):
+    v8.cfg.vision.vlm_min_interval_seconds = 600
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    first = _capture(v8, iso="2026-12-05T01:00:00Z")
+    assert v8.vision.process_capture(first["capture_id"])["ok"] is True
+
+    second = _capture(v8, iso="2026-12-05T01:01:00Z")
+    result = v8.vision.process_capture(second["capture_id"])
+    assert result.get("skipped") == "vlm_interval_gate"
+
+    with v8.db.connect() as conn:
+        rows = conn.execute("SELECT status FROM vision_results").fetchall()
+    assert len(rows) == 1, "第二次不应产生真实的视觉调用记录"
+    # 抓拍本身仍然入库，只是不做识别
+    assert v8.db.get_capture(second["capture_id"])["processing_status"] == "skipped"
+
+
+def test_vision_interval_gate_allows_when_disabled(v8):
+    v8.cfg.vision.vlm_min_interval_seconds = 0
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    first = _capture(v8, iso="2026-12-05T01:00:00Z")
+    second = _capture(v8, iso="2026-12-05T01:01:00Z")
+    assert v8.vision.process_capture(first["capture_id"])["ok"] is True
+    assert v8.vision.process_capture(second["capture_id"])["ok"] is True
+    with v8.db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM vision_results").fetchone()["c"] == 2
