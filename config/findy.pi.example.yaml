@@ -74,6 +74,10 @@ vision:
   primary: vlm
   # 默认不自动产生云端费用；需要时在设置页/环境显式开启
   auto_vlm_enabled: false
+  # 自动识别的最大频率（秒）：同一台相机两次云端识别的最小间隔。
+  # 实测 Pi：每次识别约 7–13 秒、单帧可产出 10–15 个物体观察，
+  # 间隔太小会既烧钱又把"待认领"堆爆。默认 600 秒（10 分钟）。
+  vlm_min_interval_seconds: 600
   vlm_timeout_seconds: 120
   # 未明确授权前不上传任何图像
   v2_cloud_upload_authorized: false
