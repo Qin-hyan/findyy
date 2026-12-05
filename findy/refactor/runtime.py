@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..config import Config
 from ..db import Database
 from .capture import V8CaptureEngine
+from .enrollment import EnrollmentService
 from .identity import ObjectIdentityEngine
 from .memory import V8MemoryEngine
 from .observations import V8ObservationEngine
@@ -30,6 +31,10 @@ class V8Runtime:
         )
         self.worker = V8VisionWorker(self.vision)
         self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
+        # 手动录入：从同一个采集服务取帧，保证与自动链路用同一相机/同样的隐私处理
+        self.enrollment = EnrollmentService(
+            cfg, db, self.store, self.capture, self.observations, self.service.source
+        )
 
     def start_worker(self) -> None:
         self.worker.recover()

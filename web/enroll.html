@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico" sizes="any" />
+  <title>录入物品 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261206-enroll" />
+  <link rel="stylesheet" href="/static/main.css?v=20261206-enroll" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261206-enroll" />
+  <style>
+    .en-wrap { max-width: 960px; margin: 0 auto; padding: 24px 20px 64px; }
+    .en-lead { color: #6b6157; line-height: 1.75; margin: 0 0 18px; }
+    .en-card { background: #fffdf9; border: 1px solid #ece2d5; border-radius: 14px;
+               padding: 18px 20px; margin-bottom: 16px; }
+    .en-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .en-btn { border: 1px solid #d9cbb8; background: #fff; color: #3c332b; border-radius: 10px;
+              padding: 9px 16px; font-size: 14px; cursor: pointer; }
+    .en-btn.primary { background: #3c332b; color: #fff8ee; border-color: #3c332b; }
+    .en-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .en-input { flex: 1; min-width: 200px; padding: 9px 12px; border: 1px solid #d9cbb8;
+                border-radius: 10px; font-size: 14px; }
+    .en-frames { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; min-height: 76px; }
+    .en-frame { width: 96px; border: 1px solid #e8ddcc; border-radius: 8px; overflow: hidden;
+                background: #f4efe6; }
+    .en-frame img { display: block; width: 100%; height: 72px; object-fit: cover; }
+    .en-frame span { display: block; font-size: 10px; color: #8a7d6d; text-align: center; padding: 2px 0; }
+    .en-status { font-size: 13px; padding: 10px 12px; border-radius: 10px; margin-top: 12px; }
+    .en-status.ok { background: #eef7ef; color: #2f6b3a; border: 1px solid #cfe6d4; }
+    .en-status.warn { background: #fdf3e6; color: #8a5a12; border: 1px solid #f0dcc0; }
+    .en-hint { font-size: 12.5px; color: #9b8f80; margin-top: 14px; line-height: 1.7; }
+    .en-step { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center;
+               border-radius: 50%; background: #efe6d8; color: #6b6157; font-size: 12px; margin-right: 6px; }
+  </style>
+</head>
+<body class="app-main" data-page="enroll">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/order-cards" data-nav="order-cards">秩序卡</a>
+        <a href="/enroll" data-nav="enroll" class="is-active" aria-current="page">录入物品</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="en-wrap">
+    <h1 style="font-size:22px;margin:0 0 6px">录入物品</h1>
+    <p class="en-lead">
+      把物品拿在镜头前，<b>每转一个角度点一次「拍一帧」</b>，建议 6–12 张（正、反、侧、顶、底）。
+      录完点「完成录入」，以后问它就能答出位置。
+    </p>
+
+    <section class="en-card">
+      <div class="en-row">
+        <span class="en-step">1</span>
+        <input id="en-name" class="en-input" type="text" placeholder="物品名字，例如：白色耳机盒" maxlength="40" autocomplete="off" />
+        <button class="en-btn primary" id="en-start">开始录入</button>
+      </div>
+      <div class="en-hint">名字就是以后提问时用的词，尽量用你日常会说的叫法。</div>
+    </section>
+
+    <section class="en-card">
+      <div class="en-row">
+        <span class="en-step">2</span>
+        <button class="en-btn" id="en-capture" disabled>拍一帧（转一点角度）</button>
+        <button class="en-btn primary" id="en-finish" disabled>完成录入</button>
+        <button class="en-btn" id="en-cancel" disabled>取消</button>
+        <span id="en-count" style="font-size:13px;color:#6b6157">0 帧</span>
+      </div>
+      <div class="en-frames" id="en-frames"></div>
+      <div class="en-status" id="en-status" hidden></div>
+      <div class="en-hint">
+        提示：拍的时候尽量让物品占画面中央 1/3 以上；背景保持同一块桌面，识别会更稳。
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let sessionId = null;
+
+    async function api(path, body, method = "POST") {
+      const res = await fetch(path, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) throw new Error((data && (data.detail || data.error)) || res.status);
+      return data;
+    }
+
+    function setStatus(text, kind) {
+      const box = $("en-status");
+      box.hidden = false;
+      box.className = "en-status " + (kind || "warn");
+      box.textContent = text;
+    }
+
+    function renderFrames(frames) {
+      const box = $("en-frames");
+      box.innerHTML = "";
+      frames.forEach((f, i) => {
+        const div = document.createElement("div");
+        div.className = "en-frame";
+        div.innerHTML = `<img src="/api/v2/captures/${f.capture_id}/image" alt="第 ${i + 1} 帧" loading="lazy" />
+                         <span>#${i + 1}</span>`;
+        box.appendChild(div);
+      });
+      $("en-count").textContent = frames.length + " 帧";
+    }
+
+    function setRunning(running) {
+      $("en-capture").disabled = !running;
+      $("en-finish").disabled = !running || (currentFrames === 0);
+      $("en-cancel").disabled = !running;
+      $("en-start").disabled = running;
+      $("en-name").disabled = running;
+    }
+
+    let currentFrames = [];
+    let currentName = "";
+
+    $("en-start").addEventListener("click", async () => {
+      const name = $("en-name").value.trim();
+      if (!name) { setStatus("请先填物品名字", "warn"); return; }
+      try {
+        const data = await api("/api/v2/enroll/start", { name });
+        sessionId = data.session_id;
+        currentName = name;
+        currentFrames = [];
+        renderFrames(currentFrames);
+        setRunning(true);
+        setStatus("已开始录入「" + name + "」，把物品放好，点「拍一帧」", "ok");
+      } catch (err) {
+        setStatus("开始失败：" + err.message, "warn");
+      }
+    });
+
+    $("en-capture").addEventListener("click", async () => {
+      if (!sessionId) return;
+      const btn = $("en-capture");
+      btn.disabled = true;
+      try {
+        const data = await api("/api/v2/enroll/capture", { session_id: sessionId });
+        currentFrames.push({ capture_id: data.capture_id });
+        renderFrames(currentFrames);
+        setStatus("第 " + currentFrames.length + " 帧已记录，转个角度继续", "ok");
+      } catch (err) {
+        setStatus("抓拍失败：" + err.message, "warn");
+      } finally {
+        setRunning(true);
+      }
+    });
+
+    $("en-finish").addEventListener("click", async () => {
+      if (!sessionId) return;
+      if (currentFrames.length < 3 && !confirm("只有 " + currentFrames.length + " 帧，确定完成吗？（建议至少 6 帧）")) return;
+      try {
+        const data = await api("/api/v2/enroll/finish", { session_id: sessionId });
+        setStatus("录入完成：「" + data.name + "」，共 " + data.observation_count + " 个角度。现在可以问「" + data.name + "在哪」了", "ok");
+        sessionId = null;
+        setRunning(false);
+        $("en-name").value = "";
+      } catch (err) {
+        setStatus("完成失败：" + err.message, "warn");
+      }
+    });
+
+    $("en-cancel").addEventListener("click", () => {
+      sessionId = null;
+      currentFrames = [];
+      renderFrames(currentFrames);
+      setRunning(false);
+      setStatus("已取消（未保存的物品不会建立）", "warn");
+    });
+
+    setRunning(false);
+  </script>
+</body>
+</html>

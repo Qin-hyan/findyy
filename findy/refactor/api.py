@@ -533,6 +533,46 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         row["candidates"] = runtime.store.list_candidates(observation_uid, status=None)
         return {"ok": True, "observation": row}
 
+    # ---------------- 手动录入（把物品在镜头前转一圈） ----------------
+    @router.post("/enroll/start")
+    def enroll_start(payload: dict = Body(default={})):
+        try:
+            session = runtime.enrollment.start(
+                name=str(payload.get("name") or ""),
+                category=payload.get("category"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **session}
+
+    @router.post("/enroll/capture")
+    def enroll_capture(payload: dict = Body(default={})):
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {"ok": True, **runtime.enrollment.capture_frame(session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/enroll/finish")
+    def enroll_finish(payload: dict = Body(default={})):
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {"ok": True, **runtime.enrollment.finish(session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/enroll/{session_id}")
+    def enroll_status(session_id: str):
+        try:
+            session = runtime.enrollment.get(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"ok": True, **session.to_dict()}
+
     @router.post("/observations/auto-assign")
     def auto_assign_observations(limit: int = Query(500, ge=1, le=5000)):
         """把已存在但未归属的观察按"自动建物品"规则补处理一遍。
