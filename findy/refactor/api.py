@@ -660,6 +660,26 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @router.get("/objects/{object_uid}/profile")
+    def object_profile(object_uid: str):
+        """物品档案：首次出现位置/时间、移动次数、最近三次回忆帧。"""
+        summary = runtime.memory.summary(object_uid)
+        if summary is None:
+            raise HTTPException(status_code=404, detail="Object 不存在")
+        return {
+            "ok": True,
+            "object_uid": object_uid,
+            "name": (summary.get("object") or {}).get("display_name"),
+            "first_seen_at_utc": summary.get("first_seen_at_utc"),
+            "first_seen_region": summary.get("first_seen_region"),
+            "first_seen_evidence": summary.get("first_seen_evidence"),
+            "last_seen_at_utc": summary.get("last_seen_at_utc"),
+            "last_seen_region": summary.get("last_seen_region"),
+            "observation_count": summary.get("observation_count"),
+            "move_count": summary.get("move_count"),
+            "recent_frames": summary.get("recent_frames") or [],
+        }
+
     @router.get("/objects/{object_uid}/last-seen")
     def last_seen(object_uid: str):
         summary = runtime.memory.summary(object_uid)

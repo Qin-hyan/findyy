@@ -80,3 +80,48 @@ def test_order_card_endpoints_work(api_client, monkeypatch):
 def test_order_card_diff_404_for_unknown_card(api_client):
     res = api_client.get("/api/v2/order-cards/card-nope/diff")
     assert res.status_code == 404
+
+
+def test_profile_endpoint_via_api(api_client):
+    """HTTP 层：/api/v2/objects/{uid}/profile 返回档案字段。"""
+    def fake_vision(*a, **k):
+        return {
+            "ok": True, "schema_valid": True, "provider": "fake", "model_id": "fake",
+            "prompt_version": "v2", "latency_ms": 1,
+            "background": {"description": "桌面", "color": "灰", "material": "木"},
+            "detections": [{
+                "observation_candidate_id": "d1", "category": "耳机盒",
+                "description": "白色耳机盒", "appearance_features": {"color": "白色"},
+                "bbox": [0.1, 0.2, 0.3, 0.4], "confidence": 0.9,
+                "identification_status": "identified", "uncertainty_reason": "",
+            }],
+            "uncertainty": "low", "evidence_level": "direct_visual", "error": None,
+        }
+
+    api_client.app.state.v8.vision.vision_callable = fake_vision
+    up = api_client.post(
+        "/api/v2/captures/upload",
+        files={"file": ("x.jpg", _jpeg(), "image/jpeg")},
+        data={"captured_at_utc": "2026-12-05T02:00:00Z", "source_type": "upload",
+              "authorize_cloud": "true", "process": "true"},
+    )
+    assert up.status_code == 200, up.text
+    pending = api_client.get("/api/v2/pending").json()["items"]
+    obs = pending[0]["observation_uid"]
+    claim = api_client.post(f"/api/v2/observations/{obs}/claim", json={"name": "耳机盒"})
+    uid = claim.json()["object_uid"]
+
+    res = api_client.get(f"/api/v2/objects/{uid}/profile")
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["name"] == "耳机盒"
+    assert data["observation_count"] >= 1
+    assert data["move_count"] >= 0
+    assert len(data["recent_frames"]) >= 1
+    assert data["recent_frames"][0]["capture_id"]
+    assert "first_seen_region" in data
+
+
+def test_profile_404_for_unknown_object(api_client):
+    res = api_client.get("/api/v2/objects/obj-nope/profile")
+    assert res.status_code == 404
