@@ -482,6 +482,21 @@ def create_app(config_path: str | None = None) -> FastAPI:
             headers=no_cache_headers,
         )
 
+    @app.get("/sw.js")
+    def service_worker():
+        # Service Worker 必须从根路径提供，作用域才会覆盖所有页面
+        path = PUBLIC_DIR / "sw.js"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="sw.js 不存在")
+        return FileResponse(
+            path,
+            media_type="application/javascript",
+            headers={
+                **no_cache_headers,
+                "Service-Worker-Allowed": "/",
+            },
+        )
+
     @app.get("/manifest.webmanifest")
     def manifest():
         path = PUBLIC_DIR / "manifest.webmanifest"
