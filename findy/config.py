@@ -243,6 +243,7 @@ class VisionConfig:
     vlm_detail_enabled: bool = False
     vlm_detail_max_regions: int = 3
     vlm_detail_min_crop_px: int = 320
+    vlm_detail_margin: float = 0.08  # 裁剪外扩比例：越小框越贴合
     v2_auto_create_enabled: bool = False
     v2_auto_create_threshold: float = 0.60
     v2_auto_link_same_category: bool = True
