@@ -126,3 +126,16 @@ def test_max_frames_guard(env):
         service.capture_frame(session["session_id"])
     with pytest.raises(ValueError):
         service.capture_frame(session["session_id"])
+
+def test_sequence_capture_picks_frames(env):
+    """视频模式：连续录 2 秒，应保存若干净帧且都是独立观察。"""
+    service, store, _src = env
+    session = service.start(name="耳机盒")
+    result = service.capture_sequence(session["session_id"], seconds=2.0, max_frames=3, interval_s=0.2)
+    assert result["frames_saved"] >= 1
+    assert result["frame_count"] == result["frames_saved"]
+
+    finished = service.finish(session["session_id"])
+    objects = store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1
+    assert objects[0]["observation_count"] == finished["observation_count"]

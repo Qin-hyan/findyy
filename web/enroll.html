@@ -73,7 +73,8 @@
     <section class="en-card">
       <div class="en-row">
         <span class="en-step">2</span>
-        <button class="en-btn" id="en-capture" disabled>拍一帧（转一点角度）</button>
+        <button class="en-btn primary" id="en-sequence" disabled>▶ 连续录制（推荐）</button>
+        <button class="en-btn" id="en-capture" disabled>拍一帧（手动）</button>
         <button class="en-btn primary" id="en-finish" disabled>完成录入</button>
         <button class="en-btn" id="en-cancel" disabled>取消</button>
         <span id="en-count" style="font-size:13px;color:#6b6157">0 帧</span>
@@ -125,6 +126,7 @@
 
     function setRunning(running) {
       $("en-capture").disabled = !running;
+      $("en-sequence").disabled = !running;
       $("en-finish").disabled = !running || (currentFrames === 0);
       $("en-cancel").disabled = !running;
       $("en-start").disabled = running;
@@ -149,6 +151,37 @@
         setStatus("开始失败：" + err.message, "warn");
       }
     });
+
+    $("en-sequence").addEventListener("click", async () => {
+      if (!sessionId) return;
+      const btn = $("en-sequence");
+      const cap = $("en-capture");
+      btn.disabled = true; cap.disabled = true;
+      setStatus("连续录制中：请拿着物品慢慢转一圈（约 5 秒）…", "warn");
+      try {
+        const data = await api("/api/v2/enroll/capture_sequence", {
+          session_id: sessionId, seconds: 5, max_frames: 8,
+        });
+        currentFrames = currentFrames.concat(
+          Array.from({ length: data.frames_saved }, (_, i) => ({ capture_id: data.capture_id || null }))
+        );
+        // 用服务端返回的帧数刷新；缩略图下一轮 refresh 时补齐
+        setStatus("连续录制完成：新增 " + data.frames_saved + " 帧（共 " + data.frame_count + " 帧）", "ok");
+        await refreshFrames();
+      } catch (err) {
+        setStatus("连续录制失败：" + err.message, "warn");
+      } finally {
+        setRunning(true);
+      }
+    });
+
+    async function refreshFrames() {
+      try {
+        const status = await api("/api/v2/enroll/" + sessionId, null, "GET");
+        currentFrames = (status.frames || []).map((f) => ({ capture_id: f.capture_id }));
+        renderFrames(currentFrames);
+      } catch (err) { /* 忽略刷新失败 */ }
+    }
 
     $("en-capture").addEventListener("click", async () => {
       if (!sessionId) return;
