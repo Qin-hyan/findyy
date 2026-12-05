@@ -158,7 +158,7 @@ def replay_clip(clip: Path, cfg: Config, db: Database, store: EventStore, *, fps
         return {"ok": False, "stage": "vision", "error": vision.get("error"),
                 "detected": len(events)}
 
-    ingestor = EventIngestor(db, cfg, store, data_dir=data_dir)
+    ingestor = EventIngestor(db, cfg, store, data_dir=data_dir, zones_file=ZONES_PATH)
     report = ingestor.ingest(event, vision)
     if not report.ok:
         return {"ok": False, "stage": "ingest", "error": report.error}

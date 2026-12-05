@@ -98,12 +98,29 @@ class EventIngestor:
         data_dir: str | Path = "data",
         regions: list | None = None,
         engine: V8ObservationEngine | None = None,
+        zones_file: str | Path | None = None,
     ) -> None:
         self.db = db
         self.cfg = cfg
         self.store = store
         self.data_dir = Path(data_dir)
-        self.engine = engine or V8ObservationEngine(cfg, db, regions or [])
+        # 分区（左侧/中央/右侧）：不给的话回答里永远是"未分区"。
+        # 优先用显式传入的 regions；其次按 zones_file 加载；都没有就空（不猜）。
+        if regions is None:
+            regions = self._load_zones(zones_file)
+        self.engine = engine or V8ObservationEngine(cfg, db, regions)
+
+    @staticmethod
+    def _load_zones(zones_file: str | Path | None) -> list:
+        if zones_file is None:
+            return []
+        try:
+            from ..zones import load_regions
+
+            return load_regions(zones_file)
+        except Exception:  # noqa: BLE001 - 分区缺失不应阻断入库
+            log.warning("加载分区配置失败：%s", zones_file, exc_info=True)
+            return []
 
     # ------------------------------------------------------------------
     def _resolve(self, rel: str | None) -> Path | None:

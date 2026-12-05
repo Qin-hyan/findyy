@@ -105,6 +105,7 @@ class UploadWorker:
         pair_callable: Callable[..., dict] | None = None,
         clock: Callable[[], float] = time.time,
         ingestor: Any | None = None,
+        zones_file: str | Path | None = None,
     ) -> None:
         self.store = store
         self.scheduler = scheduler
@@ -116,6 +117,16 @@ class UploadWorker:
         self._clock = clock
         # 可选：把识别结果落成 observations（R3 接线）。为 None 时只写旁车 JSON。
         self.ingestor = ingestor
+        if self.ingestor is None and zones_file is not None:
+            # 默认把分区配置带进入库引擎，避免回答里永远是"未分区"
+            try:
+                from .event_ingest import EventIngestor
+
+                self.ingestor = EventIngestor(
+                    store.db, cfg, store, data_dir=data_dir, zones_file=zones_file
+                )
+            except Exception:  # noqa: BLE001
+                self.ingestor = None
 
     # ------------------------------------------------------------------
     def _load_image(self, rel_path: str | None) -> bytes | None:
