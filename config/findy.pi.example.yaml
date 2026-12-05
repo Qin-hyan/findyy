@@ -112,3 +112,10 @@ processing:
 memory:
   default_storage_bytes: 268435456
   eviction_policy: FIFO
+# 外观嵌入（视觉指纹）：解决"翻面/改名后认成新物品"
+# 模型 MobileNetV2 ONNX（约 13MB，onnxruntime CPU；不使用 DINOv2/OWLv2）
+embedding:
+  enabled: true
+  model_path: models/mobilenet_v2.onnx
+  link_threshold: 0.82      # 跨类别也判为同一物品的余弦阈值
+  score_weight: 0.20        # 身份评分里外观占比（其余项按比例缩放）
