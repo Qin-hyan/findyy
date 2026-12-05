@@ -16,7 +16,9 @@ app:
   images_dir: data/images
   crops_dir: data/crops
   tz: Asia/Shanghai
-  host: 127.0.0.1
+  # 监听所有网卡：Windows 桌面端在另一台机器上要能访问（同一 Wi-Fi / 热点内）。
+  # 安全边界：仅用于可信局域网，API 未做鉴权，不要把 Pi 暴露到公网。
+  host: 0.0.0.0
   port: 8765
 
 capture:
