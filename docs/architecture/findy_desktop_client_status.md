@@ -55,3 +55,54 @@ Web 端本来就带了 `manifest.webmanifest`（`display: standalone`），但�
 | 断网时外壳回退是否正常 | `NOT VERIFIED`（需实际断网） |
 | 在 Pi 上通过局域网安装 | `NOT VERIFIED`（Pi 当前不在同一网络） |
 | Tauri 打包 | `NOT VERIFIED`（无 Rust） |
+---
+
+## 6. Tauri 实现进展（2026-12-05 晚）
+
+### 6.1 工具链（已装好，可复现）
+
+| 组件 | 版本/位置 | 说明 |
+|---|---|---|
+| Rust | 1.100.1，`stable-x86_64-pc-windows-gnu` | rustup per-user 安装，**无需管理员** |
+| MinGW-w64 | WinLibs 16.2.0（UCRT, POSIX） | 提供 `dlltool.exe`（GNU 工具链链接必需） |
+| Node / npm | v24 / 11 | 用 npmmirror 安装 `@tauri-apps/cli` 2.13 |
+| NSIS | 3.13 | 官方下载走 GitHub 超时；已改用镜像预置到 `%LOCALAPPDATA%\tauri\NSIS` |
+
+> 没有装 Visual Studio Build Tools（约 2–4 GB、需管理员）。GNU 工具链可用，
+> 唯一副作用是链接时告警 `.rsrc merge failure: multiple non-default manifests`
+> （Tauri 清单与资源清单合并冲突，暂未影响产物）。
+
+### 6.2 产出（可核验）
+
+| 产物 | 路径 | 大小 |
+|---|---|---|
+| 可执行文件（release） | `apps/desktop/src-tauri/target/release/findy-desktop.exe` | 约 12 MB |
+| **安装包（NSIS，当前用户）** | `apps/desktop/src-tauri/target/release/bundle/nsis/Findy_0.1.0_x64-setup.exe` | **1.25 MB** |
+
+### 6.3 已验证 / 未验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo build`（debug） | ✅ 通过 |
+| `tauri build`（release + NSIS 打包） | ✅ 通过（`exit=0`，产出安装包） |
+| 程序启动 | ⚠️ **本执行环境无法验证**：WebView2 需要命名管道，而 agent 沙箱禁用命名管道，启动即 `os error 5 拒绝访问`。这不是代码问题（去掉全部插件后同样失败） |
+| 双击安装/运行 | `NOT VERIFIED`（需用户在桌面会话说一次） |
+| 托盘 / 单实例 / 缩托盘 | `NOT VERIFIED`（同上） |
+| 连接真实 Pi | `NOT VERIFIED` |
+
+### 6.4 用户验收步骤
+
+1. 运行 `Findy_0.1.0_x64-setup.exe`（安装到当前用户，无需管理员）；
+2. 若树莓派地址不是 `127.0.0.1:8765`，先设环境变量：
+   `setx FINDY_PI_URL "http://10.0.0.244:8765"`，再启动 Findy；
+3. 检查：窗口打开、无地址栏、关闭后托盘图标仍在、右键托盘有「打开/浏览器打开/重新连接/退出」；
+4. 再次启动安装的 Findy，应只聚焦已有窗口（单实例）。
+
+### 6.5 已知限制
+
+| 限制 | 说明 |
+|---|---|
+| 没有自动更新 | 需手动换安装包 |
+| 没有系统通知 | 变化事件的通知还没接（Pi 端也还没有推送通道） |
+| 没有地址输入界面 | 改地址目前靠环境变量；后续可加设置页 |
+| 图标为品牌图标缩放 | 未做多尺寸精细适配 |
