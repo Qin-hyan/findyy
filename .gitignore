@@ -169,3 +169,5 @@ findy-acceptance-run-*.json
 /apps/desktop/src-tauri/target/
 /apps/desktop/node_modules/
 /apps/desktop/src-tauri/gen/
+# 本地打包产物（安装包/便携版）
+/dist/
