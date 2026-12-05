@@ -483,12 +483,16 @@ class ObjectIdentityEngine:
             result["backfill"] = self.backfill(object_uid, actor=actor)
         # 认领后把"同款"待确认条目一并并入，避免同一物品在待确认页重复堆积
         try:
-            result["merged_identical"] = self.merge_identical_pending(object_uid)
+            result["merged_identical"] = self.merge_identical_pending(
+                object_uid, allow_category_only=False
+            )
         except Exception:  # noqa: BLE001 - 合并失败不影响认领结果
             log.warning("合并同款失败", exc_info=True)
         return result
 
-    def merge_identical_pending(self, object_uid: str, *, limit: int = 2000) -> dict:
+    def merge_identical_pending(
+        self, object_uid: str, *, limit: int = 2000, allow_category_only: bool = False
+    ) -> dict:
         """把"同款"的待确认观察一次性并入该物品（用户 2026-12-06 要求）。
 
         场景：同一个物品在不同帧里被重复检测，认领其中一条后，剩下的"一模一样"
@@ -507,6 +511,12 @@ class ObjectIdentityEngine:
         emb_cfg = getattr(self.cfg, "embedding", None)
         emb_on = emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False))
         merge_threshold = float(getattr(emb_cfg, "merge_threshold", 0.60)) if emb_cfg else 0.60
+        # 没有外观指纹时，仅凭"类别相同"合并会把同类不同物并成一件
+        # （例如两只不同的瓶子）。认领路径要求必须有指纹证据；
+        # 用户手动触发（allow_category_only=True）才允许按类别合并。
+        if not emb_on and not allow_category_only:
+            return {"ok": True, "merged": 0, "category": category,
+                    "skipped": "未开启外观嵌入，需手动合并"}
 
         target_observations = self._object_observations(object_uid)
         target_captures = {int(o["capture_id"]) for o in target_observations}
@@ -594,7 +604,11 @@ class ObjectIdentityEngine:
                 log.warning("自动归并 %s 失败", category, exc_info=True)
                 continue
             created += 1
-            merged_total += int((claimed.get("merged_identical") or {}).get("merged") or 0)
+            # 这是显式的"归类"动作（用户点击/系统清理），允许按类别合并
+            extra = self.merge_identical_pending(
+                claimed["object_uid"], allow_category_only=True
+            )
+            merged_total += int(extra.get("merged") or 0)
         return {
             "ok": True,
             "groups": plan,
