@@ -2078,9 +2078,10 @@ async function openItemDetail(trackId, origin) {
   const close = dialog.querySelector(".item-dialog-close");
   close?.focus({ preventScroll: true });
   try {
-    const [detail, lastSeenRaw] = await Promise.all([
+    const [detail, lastSeenRaw, profileRaw] = await Promise.all([
       api(`/api/v2/objects/${encodeURIComponent(trackId)}`),
       api(`/api/v2/objects/${encodeURIComponent(trackId)}/last-seen`).catch(() => ({ ok: false })),
+      api(`/api/v2/objects/${encodeURIComponent(trackId)}/profile`).catch(() => ({ ok: false })),
     ]);
     if (state.itemDetailTrackId !== trackId) return;
     if (!detail.ok) throw new Error(detail.error || "读取失败");
