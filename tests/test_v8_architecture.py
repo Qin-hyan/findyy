@@ -777,3 +777,27 @@ def test_embedding_saved_when_enabled(v8):
         rows = conn.execute("SELECT observation_uid, dim FROM observation_embeddings").fetchall()
     assert len(rows) == 1, "应保存一条外观指纹"
     assert rows[0]["dim"] == 1001
+
+
+def test_local_fallback_used_when_cloud_fails(v8, monkeypatch):
+    """云端失败时，开启兜底应改用本地识别，而不是直接记失败。"""
+    from pathlib import Path
+
+    if not Path("models/mobilenet_v2.onnx").is_file():
+        import pytest as _pytest
+
+        _pytest.skip("本地没有 ONNX 模型")
+
+    v8.cfg.vision.local_fallback_enabled = True
+    v8.cfg.vision.local_min_confidence = 0.0  # 测试里只要出结果即可
+
+    def broken_cloud(*a, **k):
+        return {"ok": False, "stage": "provider", "error": "网络错误: 连接超时"}
+
+    v8.vision.vision_callable = broken_cloud
+    _capture_and_process(v8)
+
+    with v8.db.connect() as conn:
+        row = conn.execute("SELECT provider FROM vision_results ORDER BY id DESC LIMIT 1").fetchone()
+    assert row is not None
+    assert row["provider"] == "local-mobilenet", "应记录为本地识别"
