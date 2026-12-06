@@ -122,6 +122,11 @@ matching:
 vision:
   # 测试里会连续上传多帧，关掉云端识别限流闸门（闸门本身有专门用例覆盖）
   vlm_min_interval_seconds: 0
+retention:
+  # 单测抓拍用的是历史时间戳，开清理会把用例数据删掉
+  enabled: false
+backup:
+  enabled: false
 architecture:
   enabled: true
   legacy_api_enabled: true

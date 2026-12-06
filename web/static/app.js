@@ -2024,8 +2024,8 @@ function buildLastSeenBlock(lastSeen, label) {
 }
 
 function bboxOverlay(bbox) {
-  // bbox = [x1,y1,x2,y2]（0-1 归一化）。返回一个绝对定位的高亮框，
-  // 用超大 box-shadow 把框外区域压暗，让物品一眼可见。
+  // bbox = [x1,y1,x2,y2]（0-1 归一化）返回一个绝对定位的高亮框，
+  // 用超大 box-shadow 把框外区域压暗，让物品一眼可见
   if (!Array.isArray(bbox) || bbox.length !== 4) return "";
   const [x1, y1, x2, y2] = bbox.map(Number);
   if (![x1, y1, x2, y2].every((v) => Number.isFinite(v))) return "";
@@ -2148,7 +2148,7 @@ async function openItemDetail(trackId, origin) {
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
     // 详情大图用整帧（能看见物品在桌面的位置），再叠加检测框；
-    // 裁剪图仍用于历史列表的小缩略图。
+    // 裁剪图仍用于历史列表的小缩略图
     const image = latest.image_url || latest.crop_url || track.cover_url || "";
     const detailBox = bboxOverlay(latest.bbox_norm);
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
@@ -2880,7 +2880,7 @@ function normalizeQueryCandidate(result) {
     base = { ...result.events[0], track_id: result.track_id, label: result.label || result.events[0].label };
   }
   // v8 的 id 是字符串（obj-xxxx），旧链路是数字 track_id；
-  // 之前只接受数字，导致 v8 物品搜索结果全被过滤成空列表。
+  // 之前只接受数字，导致 v8 物品搜索结果全被过滤成空列表
   const rawId = base.track_id ?? base.object_uid ?? base.object_id;
   if (rawId === undefined || rawId === null || String(rawId).trim() === "") return null;
   const parsed = Number.parseInt(rawId, 10);

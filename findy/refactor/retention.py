@@ -187,7 +187,9 @@ class RetentionService:
         self._stop.clear()
 
         def loop() -> None:
-            # 启动后先跑一次：服务频繁重启时，纯"等一个周期"会永远等不到执行
+            # 首次执行延后 60 秒：清理是破坏性操作，等服务稳定、也避免误删刚写入的数据
+            if self._stop.wait(min(60.0, interval_s)):
+                return
             try:
                 self.run()
             except Exception:  # noqa: BLE001 - 清理失败不影响主链路
