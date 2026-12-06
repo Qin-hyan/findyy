@@ -786,8 +786,18 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         status: str = "ACTIVE",
         limit: int = Query(200, ge=1, le=2000),
         include_legacy: bool = False,
+        q: str = Query("", description="按名称/类别/描述模糊搜索"),
     ):
         items = runtime.store.list_objects(status=status, limit=limit, include_legacy=include_legacy)
+        keyword = (q or "").strip().casefold()
+        if keyword:
+            items = [
+                item
+                for item in items
+                if keyword in str(item.get("display_name") or "").casefold()
+                or keyword in str(item.get("category") or "").casefold()
+                or keyword in str(item.get("description") or "").casefold()
+            ]
         return {"ok": True, "objects": items, "count": len(items)}
 
     @router.get("/objects/{object_uid}")

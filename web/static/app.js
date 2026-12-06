@@ -2023,6 +2023,24 @@ function buildLastSeenBlock(lastSeen, label) {
   </div>`;
 }
 
+function bboxOverlay(bbox) {
+  // bbox = [x1,y1,x2,y2]（0-1 归一化）。返回一个绝对定位的高亮框，
+  // 用超大 box-shadow 把框外区域压暗，让物品一眼可见。
+  if (!Array.isArray(bbox) || bbox.length !== 4) return "";
+  const [x1, y1, x2, y2] = bbox.map(Number);
+  if (![x1, y1, x2, y2].every((v) => Number.isFinite(v))) return "";
+  if (x2 <= x1 || y2 <= y1) return "";
+  const pct = (v) => Math.max(0, Math.min(100, v * 100));
+  const left = pct(x1);
+  const top = pct(y1);
+  const width = pct(x2 - x1);
+  const height = pct(y2 - y1);
+  if (width < 0.6 || height < 0.6) return "";
+  return `<span class="bbox-overlay" style="left:${left.toFixed(2)}%;top:${top.toFixed(
+    2
+  )}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%"></span>`;
+}
+
 function buildProfileBlock(profile, label) {
   // 物品档案：第一次出现在哪 / 一共移动几次 / 最近三次回忆帧
   if (!profile) {
@@ -2047,6 +2065,7 @@ function buildProfileBlock(profile, label) {
             ${url
               ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(label)}第 ${index + 1} 张回忆帧" loading="lazy" decoding="async" data-fallback-class="memory-frame-missing" data-fallback-text="证据不可用" />`
               : '<span class="memory-frame-missing">无图</span>'}
+            ${bboxOverlay(String(frame.bbox_norm || "").split(",").map(Number))}
             <figcaption><span>${escapeHtml(when)}</span><span>${escapeHtml(where)}</span></figcaption>
           </figure>`;
         })
@@ -2128,7 +2147,10 @@ async function openItemDetail(trackId, origin) {
     };
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
-    const image = latest.crop_url || latest.image_url || track.cover_url || "";
+    // 详情大图用整帧（能看见物品在桌面的位置），再叠加检测框；
+    // 裁剪图仍用于历史列表的小缩略图。
+    const image = latest.image_url || latest.crop_url || track.cover_url || "";
+    const detailBox = bboxOverlay(latest.bbox_norm);
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
     const events = (track.events || []).slice(0, 6);
     const identityEvents = events
@@ -2179,6 +2201,7 @@ async function openItemDetail(trackId, origin) {
     body.innerHTML = `
       <div class="item-detail-media">
         ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(label)} 的真实裁剪图" data-fallback-class="thumb-empty" data-fallback-text="图片不可用" />` : '<span class="thumb-empty">暂无图片</span>'}
+        ${detailBox}
       </div>
       <div class="item-detail-copy">
         <h2 id="item-dialog-title">${escapeHtml(label)}</h2>
@@ -2432,17 +2455,26 @@ let lastSeenResult = null;
 let driftResizeTimer = 0;
 
 function itemsWallLabel(object) {
-  return object?.label || object?.class_zh || "物品";
+  // v8 物品用 display_name/category，旧接口用 label/class_zh，两者都要兼容
+  return object?.label || object?.display_name || object?.class_zh || object?.category || "物品";
 }
 
 function itemsWallImage(object) {
-  return object?.evidence_crop_url || object?.cover_url || "";
+  return object?.evidence_crop_url || object?.cover_url || object?.cover_path || "";
 }
 
 function itemsWallMatches(object) {
   const q = itemsWallQuery.trim().toLowerCase();
   if (!q) return true;
-  return [objectLabel(object), object?.class_zh, object?.zone, object?.description]
+  return [
+    objectLabel(object),
+    object?.label,
+    object?.display_name,
+    object?.class_zh,
+    object?.category,
+    object?.zone,
+    object?.description,
+  ]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(q));
 }
@@ -2847,17 +2879,21 @@ function normalizeQueryCandidate(result) {
   if (Array.isArray(result.events) && result.events.length) {
     base = { ...result.events[0], track_id: result.track_id, label: result.label || result.events[0].label };
   }
-  const trackId = Number.parseInt(base.track_id, 10);
-  if (!Number.isFinite(trackId)) return null;
+  // v8 的 id 是字符串（obj-xxxx），旧链路是数字 track_id；
+  // 之前只接受数字，导致 v8 物品搜索结果全被过滤成空列表。
+  const rawId = base.track_id ?? base.object_uid ?? base.object_id;
+  if (rawId === undefined || rawId === null || String(rawId).trim() === "") return null;
+  const parsed = Number.parseInt(rawId, 10);
+  const trackId = Number.isFinite(parsed) && !String(rawId).startsWith("obj-") ? parsed : String(rawId);
   return {
     ...base,
     track_id: trackId,
-    label: base.label || result.label || base.class_zh || "物品",
+    label: base.label || result.label || base.display_name || base.class_zh || "物品",
     crop_url: base.evidence_crop_url || base.crop_url || "",
     image_url: base.evidence_image_url || base.image_url || "",
     bbox_norm: Array.isArray(base.bbox_norm) ? base.bbox_norm : null,
     capture_id: Number.parseInt(base.capture_id, 10) || null,
-    detection_id: Number.parseInt(base.detection_id, 10) || null,
+    detection_id: base.detection_id ?? null,
   };
 }
 
@@ -3241,7 +3277,7 @@ function initItems() {
 async function loadObjects() {
   let data;
   try {
-    data = await api("/api/v2/objects?limit=200");
+    data = await api("/api/v2/objects?limit=1000");
   } catch (error) {
     data = { ok: false };
   }

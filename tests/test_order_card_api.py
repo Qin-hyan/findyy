@@ -196,3 +196,18 @@ def test_all_pages_share_complete_navigation():
         html = page.read_text(encoding="utf-8")
         missing = [href for href in expected if f'href="{href}"' not in html]
         assert not missing, f"{page.name} 缺少导航入口：{missing}"
+
+
+def test_objects_search_filters_by_name(api_client):
+    """物品列表支持 q 模糊搜索（前端搜索框靠它，v8 名字在 display_name）。"""
+    # 先确认列表能拿到
+    res = api_client.get("/api/v2/objects?limit=500")
+    assert res.status_code == 200
+    total = res.json()["count"]
+
+    res2 = api_client.get("/api/v2/objects?limit=500&q=一定不存在的名字xyz")
+    assert res2.status_code == 200
+    assert res2.json()["count"] == 0
+
+    res3 = api_client.get("/api/v2/objects?limit=500&q=")
+    assert res3.json()["count"] == total
