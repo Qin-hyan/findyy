@@ -680,3 +680,28 @@ html:not([data-items-theme="dark"]) .items-rename-actions .items-rename-save { b
 @media (max-width: 520px) {
   .memory-frames { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* ---------------- 物品框高亮：详情大图与回忆帧 ---------------- */
+.item-detail-media {
+  position: relative;
+  overflow: hidden;
+}
+
+.bbox-overlay {
+  position: absolute;
+  border: 2px solid #ff5a2c;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(16, 12, 8, 0.42);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.memory-frame {
+  position: relative;
+  overflow: hidden;
+}
+
+.memory-frame .bbox-overlay {
+  border-width: 1.5px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 9999px rgba(16, 12, 8, 0.34);
+}
