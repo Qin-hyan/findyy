@@ -109,6 +109,11 @@ class BackupService:
         self._stop.clear()
 
         def loop() -> None:
+            # 启动后先跑一次：服务频繁重启时，纯"等一个周期"会永远等不到执行
+            try:
+                self.run()
+            except Exception:  # noqa: BLE001
+                pass
             while not self._stop.wait(interval_s):
                 try:
                     self.run()
