@@ -619,6 +619,11 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"ok": True, **session.to_dict()}
 
+    # ---------------- 局域网发现（桌面端自动连接用） ----------------
+    @router.get("/discover/announce")
+    def discover_announce():
+        return {"ok": True, **runtime.announcer.status()}
+
     # ---------------- 运维：保留策略 / 备份 ----------------
     @router.get("/maintenance/status")
     def maintenance_status():

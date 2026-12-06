@@ -245,6 +245,73 @@ fn navigate(window: &tauri::WebviewWindow, url: &str) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 局域网自动发现：树莓派每 5 秒广播自己的地址，桌面端收到即自动连接。
+// 这样换热点/换网段（IP 变了）也不用用户手输地址。
+// ---------------------------------------------------------------------------
+const BEACON_PORT: u16 = 47823;
+const DISCOVER_PROBE: &[u8] = b"FINDY_DISCOVER?";
+
+/// 从广播包 JSON 里取出 url；不是 Findy 的包返回 None。
+fn parse_beacon(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("app")?.as_str()? != "findy" {
+        return None;
+    }
+    let url = value.get("url")?.as_str()?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    Some(normalize(url))
+}
+
+/// 后台监听广播，并在启动后主动发几次探测包（防止错过广播周期）。
+fn spawn_beacon_listener(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let socket = match std::net::UdpSocket::bind(("0.0.0.0", BEACON_PORT)) {
+            Ok(sock) => sock,
+            Err(_) => return,
+        };
+        let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+        let _ = socket.set_broadcast(true);
+
+        // 先喊几声：即使树莓派的广播被路由器丢了，也能靠应答建立连接
+        let probe_socket = std::net::UdpSocket::bind(("0.0.0.0", 0));
+        for _ in 0..10 {
+            if let Ok(probe) = &probe_socket {
+                let _ = probe.send_to(DISCOVER_PROBE, ("255.255.255.255", BEACON_PORT));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+
+        let mut buf = [0u8; 2048];
+        loop {
+            match socket.recv_from(&mut buf) {
+                Ok((len, _addr)) => {
+                    let text = String::from_utf8_lossy(&buf[..len]).to_string();
+                    if let Some(url) = parse_beacon(&text) {
+                        if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                            let state = window.state::<AppState>();
+                            save_config(&state.config_path, &url);
+                            if let Ok(mut guard) = state.base_url.lock() {
+                                *guard = Some(url.clone());
+                            }
+                            if navigate(&window, &url) {
+                                // 连上就停：避免反复刷新已加载的页面
+                                return;
+                            }
+                        }
+                    }
+                }
+                Err(ref err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(_) => return,
+            }
+        }
+    });
+}
+
 #[tauri::command]
 fn discover(state: tauri::State<AppState>) -> Option<String> {
     let found = resolve_url(None, false);
@@ -448,6 +515,19 @@ mod tests {
             listener.local_addr().unwrap().port()
         };
         assert!(!probe(&format!("http://127.0.0.1:{port}"), 400));
+    }
+
+    #[test]
+    fn parse_beacon_accepts_findy_payload() {
+        let text = r#"{"app":"findy","v":1,"url":"http://10.0.0.9:8765","port":8765}"#;
+        assert_eq!(parse_beacon(text).as_deref(), Some("http://10.0.0.9:8765"));
+    }
+
+    #[test]
+    fn parse_beacon_rejects_other_payloads() {
+        assert!(parse_beacon(r#"{"app":"other","url":"http://x:1"}"#).is_none());
+        assert!(parse_beacon(r#"{"app":"findy","url":""}"#).is_none());
+        assert!(parse_beacon("not json").is_none());
     }
 
     #[test]
