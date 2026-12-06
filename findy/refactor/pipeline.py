@@ -126,7 +126,7 @@ class V8VisionPipeline:
             if not duplicate:
                 kept.append(det)
         return kept
-    def process_capture(self, capture_id: int, *, job_id: int | None = None) -> dict:
+    def process_capture(self, capture_id: int, *, job_id: int | None = None, bypass_gate: bool = False) -> dict:
         started = time.perf_counter()
         capture = self.db.get_capture(int(capture_id))
         if capture is None:
@@ -157,7 +157,7 @@ class V8VisionPipeline:
         # 实测 Pi 上变成每 47 秒一次真实调用（一天上千次，烧钱）。
         # 这里按"同相机上次成功识别时间"做闸门；被跳过的抓拍仍入库，只是不做识别。
         interval = float(getattr(self.cfg.vision, "vlm_min_interval_seconds", 60.0) or 0.0)
-        if interval > 0 and self._vision_too_soon(capture, interval):
+        if not bypass_gate and interval > 0 and self._vision_too_soon(capture, interval):
             self.db.update_capture_processing(
                 int(capture_id),
                 processing_status="skipped",
@@ -189,6 +189,32 @@ class V8VisionPipeline:
             self.cfg,
             capture_id=int(capture_id),
         )
+        # 云端失败时，可选地退到 Pi 本地粗分类（默认关闭：桌面场景置信度低）
+        if (
+            not vision.get("ok")
+            and bool(getattr(self.cfg.vision, "local_fallback_enabled", False))
+        ):
+            try:
+                from .local_vision import LocalVision
+
+                local = LocalVision(self.cfg)
+                if hasattr(self, "_detail_pass") is False or self._detail_pass is None:
+                    from .detail_pass import DetailPass
+
+                    self._detail_pass = DetailPass(self.cfg)
+                regions = self._detail_pass.changed_regions(
+                    int(capture.get("camera_id") or 0), prepared["image"]
+                )
+                local_out = local.analyze(
+                    prepared["image"], regions=regions,
+                    min_confidence=float(getattr(self.cfg.vision, "local_min_confidence", 0.35)),
+                )
+                if local_out.get("detections"):
+                    log.info("云端不可用，已用本地识别兜底（%s 个）", len(local_out["detections"]))
+                    vision = {**local_out, "ok": True, "schema_valid": True,
+                              "fallback_from": vision.get("error")}
+            except Exception:  # noqa: BLE001 - 兜底失败仍按原失败处理
+                log.warning("本地兜底识别失败", exc_info=True)
         vision_uid = self.store.add_vision_result(
             capture_id=int(capture_id),
             provider=vision.get("provider"),
@@ -616,3 +642,4 @@ class V8CaptureService:
                 round(now_ts - self._last_commit_at, 1) if self._last_commit_at else None
             ),
         }
+

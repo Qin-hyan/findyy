@@ -245,6 +245,15 @@ class VisionConfig:
     vlm_detail_max_regions: int = 3
     vlm_detail_min_crop_px: int = 320
     vlm_detail_margin: float = 0.08  # 裁剪外扩比例：越小框越贴合
+    # 离线补识别：断网时继续采集，恢复后自动补（限量限频，控制成本）
+    retry_enabled: bool = True
+    retry_interval_seconds: float = 300.0
+    retry_max_per_run: int = 3
+    # 离线兜底识别（MobileNetV2 粗分类）；默认关闭：桌面场景置信度偏低，宁可等云端
+    local_fallback_enabled: bool = False
+    local_model_path: str = "models/mobilenet_v2.onnx"
+    local_labels_path: str = "models/mobilenet_v2_labels.json"
+    local_min_confidence: float = 0.35
     v2_auto_create_enabled: bool = False
     v2_auto_create_threshold: float = 0.60
     v2_auto_link_same_category: bool = True

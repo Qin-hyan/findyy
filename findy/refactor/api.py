@@ -624,6 +624,15 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
     def discover_announce():
         return {"ok": True, **runtime.announcer.status()}
 
+    # ---------------- 离线补识别 ----------------
+    @router.get("/maintenance/retry/status")
+    def retry_status():
+        return {"ok": True, **runtime.retry.status()}
+
+    @router.post("/maintenance/retry/run")
+    def retry_run(max_n: int = Query(3, ge=1, le=50), force: bool = Query(False)):
+        return {"ok": True, **runtime.retry.run(max_n=max_n, force=force)}
+
     # ---------------- 运维：保留策略 / 备份 ----------------
     @router.get("/maintenance/status")
     def maintenance_status():
