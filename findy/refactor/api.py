@@ -620,6 +620,13 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         return {"ok": True, **session.to_dict()}
 
     # ---------------- 局域网发现（桌面端自动连接用） ----------------
+    @router.get("/diagnostics")
+    def diagnostics():
+        """体检：离开一段时间后回来，一条请求看清采集/记忆/机器状态。"""
+        from .diagnostics import build_diagnostics
+
+        return {"ok": True, **build_diagnostics(runtime.cfg, runtime.db)}
+
     @router.get("/discover/announce")
     def discover_announce():
         return {"ok": True, **runtime.announcer.status()}
