@@ -273,3 +273,49 @@ body[data-page="unknown"] { background: var(--site-bg); }
 }
 .unknown-verify-result.is-ok { color: #3f6b22; }
 .unknown-verify-result.is-warn { color: #8a5a1f; }
+
+/* ---------------- 待确认：删除按钮与批量清理 ---------------- */
+.unknown-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+.unknown-toolbar-hint {
+  font-size: 12.5px;
+  color: #9b8f80;
+}
+.unknown-bulk-del {
+  border: 1px solid #e3c9c0;
+  background: #fff7f4;
+  color: #a9442b;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.unknown-bulk-del:hover { background: #ffece6; }
+.unknown-bulk-del:disabled { opacity: .5; cursor: not-allowed; }
+
+.unknown-card { position: relative; }
+.unknown-card-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, .12);
+  background: rgba(255, 255, 255, .92);
+  color: #7a6a5c;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.unknown-card:hover .unknown-card-del,
+.unknown-card:focus-within .unknown-card-del { opacity: 1; }
+.unknown-card-del:hover { background: #ffe6e0; color: #b03a1e; border-color: #f0c4b8; }
