@@ -116,13 +116,12 @@
   border-radius: 14px;
   overflow: hidden;
   background: #efeae1;
-  aspect-ratio: 4 / 3;
 }
 
 .movement-evidence img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  object-fit: contain;
   display: block;
 }
 
@@ -384,3 +383,16 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* 合并重复物品按钮 */
+.movement-dedupe {
+  border: 1px solid #d9cbb8;
+  background: #fffdf9;
+  color: #5b5045;
+  border-radius: 10px;
+  padding: 7px 13px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.movement-dedupe:hover { background: #f6efe4; }
+.movement-dedupe:disabled { opacity: .55; cursor: not-allowed; }
