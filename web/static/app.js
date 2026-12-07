@@ -1900,6 +1900,13 @@ function bindItemProfileActions(trackId, track) {
       itemsWallOpenRename({ track_id: trackId, label: track.label || track.class_zh || "物品" });
     });
   }
+  const merge = $("item-merge");
+  if (merge && !merge.dataset.bound) {
+    merge.dataset.bound = "1";
+    merge.addEventListener("click", () => {
+      mergeItemIntoOther(trackId, track.label || track.class_zh || "物品");
+    });
+  }
   const archive = $("item-archive");
   if (archive && !archive.dataset.bound) {
     archive.dataset.bound = "1";
@@ -2085,6 +2092,43 @@ function buildProfileBlock(profile, label) {
   </div>`;
 }
 
+async function mergeItemIntoOther(trackId, label) {
+  if (!trackId) return;
+  try {
+    const data = await api(`/api/v2/objects/${encodeURIComponent(trackId)}/similar?limit=10`);
+    const items = (data.items || []).filter((it) => it.score >= 0.35);
+    if (!items.length) {
+      window.alert("没有找到相似的物品。可以先用「合并重复物品」批量检查");
+      return;
+    }
+    const lines = items
+      .map(
+        (it, i) =>
+          `${i + 1}. ${it.display_name}（观察 ${it.observation_count ?? 0} 次，相似度 ${(it.score * 100).toFixed(0)}%）`
+      )
+      .join("\n");
+    const answer = window.prompt(
+      `要把「${label}」合并到哪一件？输入序号（合并后保留对方，本件记录并入）：\n\n${lines}`
+    );
+    if (!answer) return;
+    const target = items[Number.parseInt(answer, 10) - 1];
+    if (!target) {
+      window.alert("序号无效");
+      return;
+    }
+    if (!window.confirm(`确认把「${label}」合并进「${target.display_name}」？（合并会记录在日志里）`)) return;
+    const result = await api(
+      `/api/v2/objects/${encodeURIComponent(trackId)}/merge-into/${encodeURIComponent(target.object_uid)}`,
+      { method: "POST" }
+    );
+    if (!result.ok) throw new Error(result.error || "合并失败");
+    window.alert(`已合并到「${target.display_name}」`);
+    location.reload();
+  } catch (error) {
+    window.alert("合并失败：" + (error.message || error));
+  }
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -2182,8 +2226,8 @@ async function openItemDetail(trackId, origin) {
         return `<li>
           ${thumb}
           <span class="item-history-copy">
-            <strong>${escapeHtml(localDateLabel(detection.time_local))}</strong>
-            <span>${escapeHtml(detection.zone || "未分区")} · ${sourceName(detection.source_kind)}</span>
+            <strong>${escapeHtml(detection.zone || "未分区")}</strong>
+            <span>${escapeHtml(localDateLabel(detection.time_local))} · ${sourceName(detection.source_kind)}</span>
           </span>
           <span class="item-history-score">${Math.round(Number(detection.confidence || 0) * 100)}%</span>
         </li>`;
@@ -2217,6 +2261,7 @@ async function openItemDetail(trackId, origin) {
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
           <a href="/observe">最近观察</a>
           <button type="button" class="item-profile-btn" id="item-edit">重命名</button>
+          <button type="button" class="item-profile-btn" id="item-merge">合并到…</button>
           <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
         ${lastSeenBlock}
@@ -3652,9 +3697,15 @@ function movementEvidence(observation, label) {
   if (!observation) {
     return `<div class="movement-evidence"><span class="movement-evidence-empty">暂无截图</span></div>`;
   }
-  const box = Array.isArray(observation.bbox_norm) ? observation.bbox_norm : null;
+  // 接口里 bbox_norm 可能是字符串 "a,b,c,d"（observe-items），也可能是数组（详情接口）
+  const rawBox = observation.bbox_norm;
+  const box = Array.isArray(rawBox)
+    ? rawBox
+    : typeof rawBox === "string" && rawBox.trim()
+      ? rawBox.split(",").map(Number)
+      : null;
   let overlay = "";
-  if (box && box.length >= 4) {
+  if (box && box.length >= 4 && box.every((v) => Number.isFinite(Number(v)))) {
     const x1 = Math.max(0, Math.min(1, Number(box[0]) || 0));
     const y1 = Math.max(0, Math.min(1, Number(box[1]) || 0));
     const x2 = Math.max(0, Math.min(1, Number(box[2]) || 0));
@@ -3843,7 +3894,39 @@ async function expandMovementHistory(button) {
   }
 }
 
+async function dedupeDuplicateObjects() {
+  const button = $("movement-dedupe");
+  if (!button) return;
+  button.disabled = true;
+  button.textContent = "正在检查…";
+  try {
+    const preview = await api("/api/v2/objects/duplicates?min_score=0.68&limit=50");
+    const pairs = preview.pairs || [];
+    if (!pairs.length) {
+      window.alert("没有发现明显的重复物品（阈值 0.68）");
+      return;
+    }
+    const lines = pairs
+      .slice(0, 8)
+      .map((p) => `· ${p.source_name} ↔ ${p.target_name}（相似度 ${(Number(p.score) * 100).toFixed(0)}%）`)
+      .join("\n");
+    if (!window.confirm(`发现 ${pairs.length} 组疑似同一件物品：\n${lines}\n\n要合并吗？（保留观察更多的那件）`)) return;
+    button.textContent = "正在合并…";
+    const result = await api("/api/v2/objects/dedupe?min_score=0.68&dry_run=false&limit=50", {
+      method: "POST",
+    });
+    window.alert(`已合并 ${result.merged || 0} 组，剩余物品 ${result.objects_left ?? "?"} 件`);
+    location.reload();
+  } catch (error) {
+    window.alert("合并失败：" + (error.message || error));
+  } finally {
+    button.disabled = false;
+    button.textContent = "合并重复物品";
+  }
+}
+
 function initMovementBoard() {
+  $("movement-dedupe")?.addEventListener("click", dedupeDuplicateObjects);
   $("observe-items")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-expand-object]");
     if (button) expandMovementHistory(button);
