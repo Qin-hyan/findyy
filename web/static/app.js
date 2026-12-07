@@ -2098,7 +2098,7 @@ async function mergeItemIntoOther(trackId, label) {
     const data = await api(`/api/v2/objects/${encodeURIComponent(trackId)}/similar?limit=10`);
     const items = (data.items || []).filter((it) => it.score >= 0.35);
     if (!items.length) {
-      window.alert("没有找到相似的物品。可以先用「合并重复物品」批量检查");
+      window.alert("没有找到相似的物品，可以先用「合并重复物品」批量检查");
       return;
     }
     const lines = items
