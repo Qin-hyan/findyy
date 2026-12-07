@@ -18,7 +18,7 @@ def test_profile_request_exists_before_use():
 def test_all_pages_use_current_app_js_version():
     pages = [p for p in WEB.glob("*.html") if "$" not in p.name]
     stale = [p.name for p in pages if "app.js?v=" in p.read_text(encoding="utf-8")
-             and "app.js?v=20261207-bbox3" not in p.read_text(encoding="utf-8")]
+             and "app.js?v=20261208-dedupe2" not in p.read_text(encoding="utf-8")]
     assert not stale, f"这些页面还在引用旧的 app.js 版本：{stale}"
 
 
