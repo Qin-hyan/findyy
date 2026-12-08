@@ -60,6 +60,34 @@ class StoragePolicy:
             path = Path(__file__).resolve().parents[2] / path
         return path
 
+    def _protected_full_frames(self) -> set[int]:
+        """需要保留完整画面的抓拍 id：每件物品最新观察的帧 + 秩序卡快照。
+
+        物品详情的大图来自 capture 全帧；如果全删了，点开老物品就看不到证据图，
+        直接违背"找物要能看到证据"。所以每件物品**最近一次**的帧必须留。
+        """
+        keep: set[int] = set()
+        with self.db.connect() as conn:
+            try:
+                rows = conn.execute(
+                    "SELECT capture_id FROM observations WHERE observation_uid IN ("
+                    "  SELECT observation_uid FROM ("
+                    "    SELECT observation_uid, ROW_NUMBER() OVER ("
+                    "      PARTITION BY object_uid ORDER BY observed_at_utc DESC) rn"
+                    "    FROM observations WHERE object_uid IS NOT NULL) WHERE rn = 1)"
+                ).fetchall()
+                keep.update(int(r["capture_id"]) for r in rows if r["capture_id"] is not None)
+            except Exception:  # noqa: BLE001
+                log.warning("读取物品最新帧失败", exc_info=True)
+            try:
+                for row in conn.execute(
+                    "SELECT capture_id FROM order_cards WHERE capture_id IS NOT NULL"
+                ).fetchall():
+                    keep.add(int(row["capture_id"]))
+            except Exception:  # noqa: BLE001 - 老库没有该表
+                pass
+        return keep
+
     def _protected_crops(self) -> set[str]:
         """永不删除的截图：每件 ACTIVE 物品的第一张 + 最近 3 张 + 秩序卡引用。"""
         protected: set[str] = set()
@@ -101,6 +129,7 @@ class StoragePolicy:
             kept_full: set[str] = set()
 
             # ---- 1) 完整画面：每台相机只留最新 N 张 ----
+            protected_frames = self._protected_full_frames()
             with self.db.connect() as conn:
                 cameras = [
                     int(r["camera_id"])
@@ -116,7 +145,7 @@ class StoragePolicy:
                     ).fetchall()
                     for idx, row in enumerate(rows):
                         path = Path(str(row["file_path"]))
-                        if idx < self.keep_latest_full:
+                        if idx < self.keep_latest_full or int(row["id"]) in protected_frames:
                             kept_full.add(str(path))
                             continue
                         if not path.is_file():
