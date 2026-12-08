@@ -7,7 +7,7 @@ from ..db import Database
 from .capture import V8CaptureEngine
 from .backup import BackupService
 from .enrollment import EnrollmentService
-from .retention import RetentionService
+from .storage_policy import StoragePolicy
 from .retry import RetryService
 from ..net_announce import LanAnnouncer
 from ..voice.service import VoiceService
@@ -39,7 +39,7 @@ class V8Runtime:
         # 局域网广播：桌面端靠它自动发现本机，不用记 IP
         self.announcer = LanAnnouncer(int(getattr(cfg.app, "port", 8765)))
         self.retry = RetryService(cfg, db, self.vision)
-        self.retention = RetentionService(cfg, db, store=self.store)
+        self.retention = StoragePolicy(cfg, db)
         self.backup = BackupService(cfg, db)
         # 语音：只在配置启用时创建（否则不占线程/内存）
         self.voice = VoiceService(cfg, query_fn=self._voice_query) if getattr(cfg, "voice", None) else None

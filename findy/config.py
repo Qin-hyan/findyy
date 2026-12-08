@@ -163,11 +163,21 @@ class SuperresConfig:
 @dataclass
 @dataclass
 class RetentionConfig:
-    """数据保留：过期抓拍自动清理（默认 14 天，永远保留被引用的帧）。"""
+    """存储策略（用户 2026-12-09 定的规则）。
+
+    * 完整画面：只保留最新一张（每台相机）；
+    * 物品截图：长期保存；**每件物品的"第一张"永不删除**（首次记录的证据）；
+    * 总容量上限：默认 20GB；超限时优先删最老的普通截图（不删第一张）；
+    * 不删数据库记录（记录比图片重要，图片删了记录仍在）。
+    """
 
     enabled: bool = True
-    keep_days: int = 14
+    keep_days: int = 14          # 兼容旧字段：仅用于"普通截图"的年龄参考
     run_interval_seconds: float = 3600.0
+    keep_latest_full_frames: int = 1   # 每台相机保留几张完整画面
+    max_total_gb: float = 20.0         # 数据目录总容量上限（GB）
+    protect_first_observation: bool = True  # 每件物品第一张截图永不删
+    delete_old_rows: bool = False      # 默认不删数据库记录
 
 
 @dataclass
