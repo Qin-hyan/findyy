@@ -681,85 +681,79 @@ def _answer_presence(db: Database, cfg: Config, catalog: ObjectCatalog, plan: Qu
 
 
 def _answer_list(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict:
-    captures = db.list_captures(limit=5)
-    if not captures:
+    """回答"桌上都有哪些东西"：基于 v8 的 observations（不是 legacy detections）。
+
+    之前查的是 legacy `detections` 表——v8 下该表是空的，所以永远答"没有识别到物品"。
+    """
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT c.id AS cid, c.captured_at_local, c.captured_at_utc,"
+            "       COUNT(o.id) AS n"
+            " FROM captures c JOIN observations o ON o.capture_id = c.id"
+            " WHERE o.object_uid IS NOT NULL"
+            " GROUP BY c.id ORDER BY c.id DESC LIMIT 1"
+        ).fetchone()
+        if row is not None:
+            obs_rows = conn.execute(
+                "SELECT category, region_name, confidence, capture_id, image_path"
+                " FROM observations WHERE capture_id=? AND object_uid IS NOT NULL"
+                " ORDER BY confidence DESC LIMIT 30",
+                (int(row["cid"]),),
+            ).fetchall()
+        else:
+            obs_rows = []
+        total_objects = int(
+            conn.execute("SELECT COUNT(*) c FROM objects WHERE status='ACTIVE'").fetchone()["c"]
+        )
+
+    if row is None:
         return {
             "ok": True,
             "status": "empty",
-            "answer": "还没有任何抓拍记录，先让摄像头拍一张或启动自动采集。",
+            "answer": (
+                f"最近还没有「物品+位置」的记录（库里已有 {total_objects} 件物品）。"
+                "等下一次识别完成后就能列出画面里的东西。"
+            ),
             "results": [],
             "notes": [],
             "suggestions": _suggestions(catalog),
         }
-    target = None
-    for cap in captures:
-        if int(cap.get("det_count") or 0) > 0:
-            target = cap
-            break
-    if target is None:
-        cap = captures[0]
-        when = cap.get("captured_at_local") or local_display(cap.get("captured_at_utc"), cfg.app.tz) or "时间未知"
-        return {
-            "ok": True,
-            "status": "empty",
-            "answer": f"最近一次抓拍（{when}）没有识别到物品。可能是画面里没有词表内的物品，或光线/距离不理想。",
-            "results": [],
-            "notes": [],
-            "suggestions": _suggestions(catalog),
-        }
-    dets = db.detections_for_capture(int(target["id"]))
-    items = []
-    seen = set()
-    for d in dets:
-        key = (d.get("name_zh"), d.get("region_name"))
-        if key in seen:
+
+    when = row["captured_at_local"] or local_display(row["captured_at_utc"], cfg.app.tz) or "时间未知"
+    items: list[dict] = []
+    seen: set[str] = set()
+    for obs in obs_rows:
+        label = str(obs["category"] or "").strip()
+        if not label or label in seen:
             continue
-        seen.add(key)
+        seen.add(label)
         items.append(
             {
-                "class_zh": d.get("name_zh"),
-                "confidence": round(float(d.get("conf") or 0), 4),
-                "zone": d.get("region_name") or "未分区",
-                "source_kind": d.get("source_kind") or "unknown",
-                "crop_url": f"/api/detections/{d.get('id')}/crop?enhanced=1",
-                "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
+                "label": label,
+                "zone": obs["region_name"] or "未分区",
+                "time_local": when,
+                "confidence": float(obs["confidence"] or 0),
+                "capture_id": obs["capture_id"],
             }
         )
-    if plan.region:
-        items = [i for i in items if i["zone"] == plan.region]
-    when = target.get("captured_at_local") or local_display(target.get("captured_at_utc"), cfg.app.tz) or "时间未知"
     if not items:
-        answer = f"最近一次有物品的抓拍（{when}）里没有符合条件的结果。"
-    else:
-        grouped: dict[str, list[str]] = {}
-        for i in items:
-            grouped.setdefault(i["class_zh"], [])
-            if i["zone"] not in grouped[i["class_zh"]]:
-                grouped[i["class_zh"]].append(i["zone"])
-        parts = []
-        for cls, zones in grouped.items():
-            if len(zones) == 1:
-                parts.append(f"{cls}（{zones[0]}）")
-            else:
-                parts.append(f"{cls}（{'、'.join(zones)}，共 {len(zones)} 处）")
-        answer = f"最近一次抓拍（{when}）识别到：" + "、".join(parts) + "。"
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次识别（{when}）没有识别到物品。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    names = "、".join(f"「{it['label']}」（{it['zone']}）" for it in items[:8])
     return {
         "ok": True,
         "status": "found",
-        "answer": answer,
-        "results": [
-            {
-                "capture_id": target["id"],
-                "time_local": when,
-                "evidence_image_url": f"/api/captures/{target['id']}/image",
-                "items": items,
-            }
-        ],
+        "answer": f"最近一次识别（{when}）看到 {len(items)} 种物品：{names}。",
+        "results": items,
         "notes": [],
         "suggestions": _suggestions(catalog),
     }
-
-
 def _answer_help(catalog: ObjectCatalog) -> dict:
     examples = catalog.example_queries or ["我的钥匙最后出现在哪里？", "红色杯子在哪？", "桌上都有哪些东西？"]
     answer = (
@@ -779,14 +773,21 @@ def _not_found(
     notes: list[str] | None = None,
 ) -> dict:
     existing = []
-    if plan.class_zh:
-        with db.connect() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT oc.name_zh FROM tracks t JOIN object_classes oc ON oc.id=t.class_id"
-                " WHERE t.status='active' ORDER BY oc.name_zh LIMIT 30"
-            ).fetchall()
-        existing = [r["name_zh"] for r in rows]
-    hint = f"当前已记录：{'、'.join(existing[:8])}。" if existing else "当前还没有任何物品记录。"
+    total_objects = 0
+    with db.connect() as conn:
+        # v8 物品存在 objects 表（legacy 的 tracks 表在 v8 下是空的，
+        # 之前用它判断"有没有记录"，导致明明有 194 件物品却说"还没有任何记录"）
+        row = conn.execute("SELECT COUNT(*) c FROM objects WHERE status='ACTIVE'").fetchone()
+        total_objects = int(row["c"] if row else 0)
+        rows = conn.execute(
+            "SELECT DISTINCT display_name FROM objects WHERE status='ACTIVE'"
+            " ORDER BY updated_at_utc DESC LIMIT 12"
+        ).fetchall()
+        existing = [r["display_name"] for r in rows if r["display_name"]]
+    if existing:
+        hint = f"当前已记录 {total_objects} 件物品，例如：{'、'.join(existing[:8])}。"
+    else:
+        hint = "当前还没有任何物品记录。"
     answer = f"{reason}。{hint}可能原因：物品不在摄像头视野内、词表未覆盖该物品，或还没有采集到。"
     return {
         "ok": True,

@@ -1,4 +1,4 @@
-﻿# Findy 物品词表：中文名 -> 开放词表英文提示词 + 中文别名
+# Findy 物品词表：中文名 -> 开放词表英文提示词 + 中文别名
 # detect: 是否参与自动检测（context_only 的类别只用于区域上下文，不作为物品）
 # threshold: 该类别单独的 OWLv2 分数阈值（0-1，开放词表模型分数普遍偏低）
 #            默认值按 COCO 公开图 + 原型场景校准，实际部署应按现场数据重新校准（见 docs/research/A）
@@ -21,7 +21,7 @@ classes:
     min_area: 0.0008
   - zh: 耳机
     en: headphones
-    aliases: [耳机, 头戴耳机, 蓝牙耳机, 耳麦, earphones, earbuds]
+    aliases: [耳机, 头戴耳机, 头戴式耳机, 蓝牙耳机, 耳麦, earphones, earbuds, headphone, headphones]
     threshold: 0.35
     min_area: 0.001
   - zh: 充电器
@@ -56,7 +56,7 @@ classes:
     min_area: 0.0015
   - zh: 手机
     en: cell phone
-    aliases: [手机, 电话, 智能手机, 移动电话, phone, smartphone]
+    aliases: [手机, 电话, 智能手机, 移动电话, smartphone]
     threshold: 0.25
     min_area: 0.0015
   - zh: 笔记本电脑

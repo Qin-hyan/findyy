@@ -340,8 +340,28 @@ class V8Store:
         *,
         identity_status: str = "linked",
         conn: sqlite3.Connection | None = None,
+        allow_same_frame: bool = False,
     ) -> None:
+        """把观察挂到物品上；默认拒绝"同一帧两个框挂同一个物品"。
+
+        同一帧里两个框属于同一件物品，会让移动次数/证据失真（线上出现过 261 组，
+        最多一帧 8 个框）。数据迁移等场景可显式传 allow_same_frame=True。
+        """
         with self.tx(conn) as c:
+            if not allow_same_frame:
+                row = c.execute(
+                    "SELECT capture_id FROM observations WHERE observation_uid=?",
+                    (observation_uid,),
+                ).fetchone()
+                capture_id = row["capture_id"] if row else None
+                if capture_id is not None:
+                    clash = c.execute(
+                        "SELECT 1 FROM observations WHERE object_uid=? AND capture_id=?"
+                        " AND observation_uid!=? LIMIT 1",
+                        (object_uid, capture_id, observation_uid),
+                    ).fetchone()
+                    if clash is not None:
+                        raise ValueError("同一帧不能有两个框属于同一物品")
             c.execute(
                 "UPDATE observations SET object_uid=?, identity_status=? WHERE observation_uid=?",
                 (object_uid, identity_status, observation_uid),
