@@ -39,3 +39,17 @@ def test_bbox_overlay_present_in_detail_and_memory_frames():
     assert "function bboxOverlay" in js
     assert "bbox-overlay" in css
     assert js.count("bboxOverlay(") >= 3, "详情与回忆帧都要画框"
+
+def test_home_search_uses_qa_endpoint():
+    """首页搜索框必须直接调用问答接口，而不是跳去关键词列表页。"""
+    js = (WEB / "static" / "app.js").read_text(encoding="utf-8")
+    assert "askHomeQuestion" in js
+    assert 'api("/api/query"' in js
+    # 不能再把问句丢给 /items?q= 当关键词搜
+    assert 'location.href = `/items?q=${encodeURIComponent(q)}`' not in js
+
+
+def test_index_has_answer_panel():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="home-answer"' in html
+    assert "hero-answer" in html

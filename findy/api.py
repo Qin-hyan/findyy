@@ -15,7 +15,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
+from urllib.parse import quote
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -529,9 +530,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return _static_page("observe.html", "最近观察")
 
     @app.get("/search")
-    def search_page():
-        # 独立搜索页已合并到 /items；保留重定向以兼容旧书签
-        return RedirectResponse(url="/items", status_code=307)
+    def search_page(request: Request):
+        # 独立搜索页已合并到 /items；保留重定向以兼容旧书签，
+        # 但必须把 q 参数带过去（之前直接丢参，用户搜索必然空结果）。
+        q = request.query_params.get("q", "")
+        target = f"/items?q={quote(q)}" if q else "/items"
+        return RedirectResponse(url=target, status_code=307)
 
     @app.get("/items")
     def items_page():
