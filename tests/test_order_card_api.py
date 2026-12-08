@@ -211,3 +211,25 @@ def test_objects_search_filters_by_name(api_client):
 
     res3 = api_client.get("/api/v2/objects?limit=500&q=")
     assert res3.json()["count"] == total
+
+
+def test_setup_page_served(api_client):
+    res = api_client.get("/setup")
+    assert res.status_code == 200
+    assert "网络设置" in res.text
+
+
+def test_net_status_endpoint(api_client):
+    res = api_client.get("/api/v2/net/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert "nmcli" in data
+
+
+def test_net_wifi_scan_reports_clear_error_without_nmcli(api_client):
+    """测试机没有 NetworkManager 时应返回 503 + 明确原因，而不是崩。"""
+    res = api_client.get("/api/v2/net/wifi")
+    assert res.status_code in (200, 503)
+    if res.status_code == 503:
+        assert "NetworkManager" in res.json()["detail"]

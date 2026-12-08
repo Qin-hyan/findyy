@@ -541,6 +541,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def enroll_page():
         return _static_page("enroll.html", "录入物品")
 
+    @app.get("/setup")
+    def setup_page():
+        return _static_page("setup.html", "网络设置")
+
     @app.get("/voice")
     def voice_page():
         return _static_page("voice.html", "语音问答")
