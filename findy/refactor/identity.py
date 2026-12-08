@@ -1138,6 +1138,56 @@ class ObjectIdentityEngine:
             "objects_left": len(self.store.list_objects(status="ACTIVE", limit=2000)),
         }
 
+    def cleanup_same_frame_duplicates(self, *, dry_run: bool = True, limit: int = 2000) -> dict:
+        """清理"同一物品在同一帧里被塞了多个框"的历史脏数据。
+
+        每组只保留置信度最高的那个框，其余置为未归属（记录保留，可追溯）。
+        """
+        with self.db.connect() as conn:
+            groups = conn.execute(
+                "SELECT object_uid, capture_id, COUNT(*) c FROM observations"
+                " WHERE object_uid IS NOT NULL GROUP BY object_uid, capture_id"
+                " HAVING c > 1 ORDER BY c DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            plan: list[dict] = []
+            cleaned = 0
+            for group in groups:
+                object_uid = group["object_uid"]
+                capture_id = int(group["capture_id"])
+                rows = conn.execute(
+                    "SELECT observation_uid FROM observations"
+                    " WHERE object_uid=? AND capture_id=?"
+                    " ORDER BY COALESCE(confidence,0) DESC",
+                    (object_uid, capture_id),
+                ).fetchall()
+                keep_uid = rows[0]["observation_uid"] if rows else None
+                extra = [r["observation_uid"] for r in rows[1:]]
+                plan.append(
+                    {
+                        "object_uid": object_uid,
+                        "capture_id": capture_id,
+                        "kept": keep_uid,
+                        "unassigned": len(extra),
+                    }
+                )
+                if dry_run or not extra:
+                    continue
+                for uid in extra:
+                    conn.execute(
+                        "UPDATE observations SET object_uid=NULL, identity_status='rejected'"
+                        " WHERE observation_uid=?",
+                        (uid,),
+                    )
+                cleaned += len(extra)
+        return {
+            "ok": True,
+            "dry_run": dry_run,
+            "groups": len(plan),
+            "unassigned": cleaned if not dry_run else sum(p["unassigned"] for p in plan),
+            "plan": plan[:20],
+        }
+
     def merge_objects(self, source_uid: str, target_uid: str, *, actor: str = "user") -> dict:
         if source_uid == target_uid:
             raise ValueError("不能合并同一个 Object")
@@ -1151,6 +1201,13 @@ class ObjectIdentityEngine:
             before = conn.execute(
                 "SELECT COUNT(*) AS n FROM observations WHERE object_uid=?", (source_uid,)
             ).fetchone()["n"]
+            # 同一帧冲突处理：目标已有该帧的框时，源在那一帧的框改为未归属（保留记录）
+            conn.execute(
+                "UPDATE observations SET object_uid=NULL, identity_status='rejected'"
+                " WHERE object_uid=? AND capture_id IN ("
+                "   SELECT capture_id FROM observations WHERE object_uid=?)",
+                (source_uid, target_uid),
+            )
             conn.execute("UPDATE observations SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE claims SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE object_moves SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
