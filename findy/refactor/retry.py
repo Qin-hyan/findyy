@@ -52,10 +52,13 @@ def network_available(timeout_s: float = 2.0) -> bool:
 class RetryService:
     """补识别服务（后台线程，可手动触发一次）。"""
 
-    def __init__(self, cfg: Any, db: Any, vision_pipeline: Any) -> None:
+    def __init__(
+        self, cfg: Any, db: Any, vision_pipeline: Any, identity_engine: Any = None
+    ) -> None:
         self.cfg = cfg
         self.db = db
         self.vision = vision_pipeline
+        self.identity = identity_engine
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.attempts = 0
@@ -137,7 +140,38 @@ class RetryService:
         self.last_result = result
         if processed:
             log.info("补识别：处理 %s 帧，成功 %s", processed, succeeded)
+        # 待确认过多时自动收敛（用户要求"零操作"：不该把误检堆给用户点）
+        try:
+            converged = self.converge_pending()
+            if converged:
+                result["converged"] = converged
+        except Exception:  # noqa: BLE001
+            log.warning("待确认自动收敛失败", exc_info=True)
         return result
+
+    # ------------------------------------------------------------------
+    def converge_pending(self, *, threshold: int = 80) -> dict[str, Any] | None:
+        """待确认超过阈值时自动收敛：先清"肯定不是物品"，再同类归并。"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) c FROM observations WHERE object_uid IS NULL"
+                " AND identity_status IN ('unresolved','candidate','rejected')"
+            ).fetchone()
+        pending = int(row["c"] if row else 0)
+        if pending < threshold or self.identity is None:
+            return None
+        dismissed = self.identity.dismiss_non_objects(limit=500)
+        grouped = self.identity.group_identical_pending(min_group=2, limit=500)
+        log.info(
+            "待确认自动收敛：清理 %s、归并 %s 组",
+            dismissed.get("dismissed"),
+            grouped.get("objects_created"),
+        )
+        return {
+            "pending_before": pending,
+            "dismissed": dismissed.get("dismissed"),
+            "groups_created": grouped.get("objects_created"),
+        }
 
     # ------------------------------------------------------------------
     def status(self) -> dict[str, Any]:
