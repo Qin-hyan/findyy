@@ -1,5 +1,4 @@
 """Object Identity Engine v8.
-
 Hard separation:
 - Observation is created before identity and may stay unresolved forever.
 - Object is created only by a user claim (or an explicit legacy migration of a
@@ -8,7 +7,12 @@ Hard separation:
   an already confirmed Object, never to creation.
 """
 
+
 from __future__ import annotations
+
+import logging
+
+log = logging.getLogger(__name__)
 
 import json
 import math
