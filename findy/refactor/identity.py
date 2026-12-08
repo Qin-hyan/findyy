@@ -1175,8 +1175,9 @@ class ObjectIdentityEngine:
                     continue
                 for uid in extra:
                     conn.execute(
-                        "UPDATE observations SET object_uid=NULL, identity_status='rejected'"
-                        " WHERE observation_uid=?",
+                        # 独立状态：不进"待确认"队列（同框重复框不是用户需要处理的东西）
+                        "UPDATE observations SET object_uid=NULL,"
+                        " identity_status='duplicate_same_frame' WHERE observation_uid=?",
                         (uid,),
                     )
                 cleaned += len(extra)

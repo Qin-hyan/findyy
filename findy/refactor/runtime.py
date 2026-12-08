@@ -38,7 +38,7 @@ class V8Runtime:
         self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
         # 局域网广播：桌面端靠它自动发现本机，不用记 IP
         self.announcer = LanAnnouncer(int(getattr(cfg.app, "port", 8765)))
-        self.retry = RetryService(cfg, db, self.vision)
+        self.retry = RetryService(cfg, db, self.vision, self.identity)
         self.retention = StoragePolicy(cfg, db)
         self.backup = BackupService(cfg, db)
         # 语音：只在配置启用时创建（否则不占线程/内存）
