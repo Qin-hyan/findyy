@@ -77,14 +77,28 @@ def _split_nmcli_terse(text: str, fields: int) -> list[list[str]]:
     return rows
 
 
+def _nmcli(args: list[str], *, timeout_s: float = DEFAULT_TIMEOUT_S) -> CommandResult:
+    """调用 nmcli：优先 `sudo -n`（安装脚本已授予最小权限），失败退回普通调用。
+
+    只读命令（扫描/查询）通常不需要 root；连接/建热点需要 NetworkManager 权限。
+    """
+    result = _run(["nmcli", *args], timeout_s=timeout_s, use_sudo=True)
+    if result.error and "sudo" not in (result.error or "").lower():
+        # sudo 不可用时仍尝试普通调用（例如本机开发环境）
+        pass
+    if not result.ok and result.error and "sudo" in (result.error or "").lower():
+        return _run(["nmcli", *args], timeout_s=timeout_s)
+    return result
+
+
 def wifi_scan(*, rescan: bool = True) -> list[dict[str, Any]]:
     """扫描附近 Wi-Fi，返回去重后的列表（按信号排序）。"""
     if not nmcli_available():
         raise RuntimeError("没有 NetworkManager（nmcli）")
     args = ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"]
     if rescan:
-        _run(["nmcli", "device", "wifi", "rescan"], timeout_s=20)
-    result = _run(args, timeout_s=30)
+        _nmcli(["device", "wifi", "rescan"], timeout_s=20)
+    result = _nmcli(args[1:], timeout_s=30)
     if not result.ok:
         raise RuntimeError(result.error or "扫描失败")
     seen: dict[str, dict[str, Any]] = {}
@@ -111,7 +125,7 @@ def saved_wifi() -> list[dict[str, Any]]:
     """已保存的 Wi-Fi 配置（含自动连接优先级）。"""
     if not nmcli_available():
         raise RuntimeError("没有 NetworkManager（nmcli）")
-    result = _run(["nmcli", "-t", "-f", "NAME,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY", "connection", "show"], timeout_s=20)
+    result = _nmcli(["-t", "-f", "NAME,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY", "connection", "show"], timeout_s=20)
     if not result.ok:
         raise RuntimeError(result.error or "读取失败")
     out = []
@@ -145,10 +159,10 @@ def connect_wifi(ssid: str, password: str = "", *, priority: int = 10, hidden: b
     args += ["name", name, "autoconnect", "yes"]
     if hidden:
         args += ["hidden", "yes"]
-    result = _run(args, timeout_s=45)
+    result = _nmcli(args[1:], timeout_s=45)
     if not result.ok:
         raise RuntimeError(result.error or "连接失败")
-    _run(["nmcli", "connection", "modify", name, "connection.autoconnect-priority", str(int(priority))], timeout_s=15)
+    _nmcli(["connection", "modify", name, "connection.autoconnect-priority", str(int(priority))], timeout_s=15)
     return {"ok": True, "ssid": name, "priority": int(priority)}
 
 
@@ -156,7 +170,7 @@ def ensure_ap_fallback() -> dict[str, Any]:
     """创建/更新 AP 兜底热点（没有已知网络时启用，用于现场配置 Wi-Fi）。"""
     if not nmcli_available():
         raise RuntimeError("没有 NetworkManager（nmcli）")
-    existing = _run(["nmcli", "-t", "-f", "NAME", "connection", "show"], timeout_s=15)
+    existing = _nmcli(["-t", "-f", "NAME", "connection", "show"], timeout_s=15)
     names = {row[0] for row in _split_nmcli_terse(existing.stdout, 1)} if existing.ok else set()
     if AP_CONNECTION_NAME in names:
         return {"ok": True, "created": False, "ssid": AP_SSID}
@@ -167,7 +181,7 @@ def ensure_ap_fallback() -> dict[str, Any]:
             "ifname", "wlan0",
             "con-name", AP_CONNECTION_NAME,
             "autoconnect", "yes",
-            "autoconnect-priority", "-10",  # 低于所有已知网络，只有都连不上时才启用
+            "connection.autoconnect-priority", "-10",  # 低于所有已知网络，只有都连不上时才启用
             "ssid", AP_SSID,
             "802-11-wireless.mode", "ap",
             "802-11-wireless.band", "bg",
@@ -187,11 +201,11 @@ def network_status() -> dict[str, Any]:
     info: dict[str, Any] = {"nmcli": nmcli_available()}
     if not info["nmcli"]:
         return info
-    active = _run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"], timeout_s=15)
+    active = _nmcli(["-t", "-f", "NAME,TYPE", "connection", "show", "--active"], timeout_s=15)
     info["active"] = [
         {"name": n, "type": t} for n, t in _split_nmcli_terse(active.stdout, 2)
     ] if active.ok else []
-    devices = _run(["nmcli", "-t", "-f", "DEVICE,STATE,CONNECTION", "device", "status"], timeout_s=15)
+    devices = _nmcli(["-t", "-f", "DEVICE,STATE,CONNECTION", "device", "status"], timeout_s=15)
     info["devices"] = [
         {"device": d, "state": s, "connection": c}
         for d, s, c in _split_nmcli_terse(devices.stdout, 3)
