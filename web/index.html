@@ -16,6 +16,29 @@
   <link rel="stylesheet" href="/static/styles.css?v=20261208-dedupe2" />
   <link rel="stylesheet" href="/static/main.css?v=20261208-dedupe2" />
   <link rel="stylesheet" href="/static/warm.css?v=20261208-dedupe2" />
+    <style>
+      .hero-answer {
+        margin-top: 14px;
+        background: rgba(255, 253, 249, .96);
+        border: 1px solid rgba(60, 51, 43, .12);
+        border-radius: 16px;
+        padding: 14px 16px;
+        color: #2f2822;
+        box-shadow: 0 10px 30px rgba(40, 30, 20, .12);
+        max-width: 720px;
+      }
+      .hero-answer .ha-text { font-size: 15px; line-height: 1.7; margin: 0 0 10px; }
+      .hero-answer .ha-media { position: relative; border-radius: 12px; overflow: hidden; }
+      .hero-answer .ha-media img { width: 100%; height: auto; display: block; }
+      .hero-answer .ha-actions { margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; }
+      .hero-answer .ha-actions a, .hero-answer .ha-actions button {
+        border: 1px solid #d9cbb8; background: #fff; color: #3c332b; border-radius: 10px;
+        padding: 7px 13px; font-size: 13px; text-decoration: none; cursor: pointer;
+      }
+      .hero-answer .ha-badge { display: inline-block; font-size: 12px; color: #8a5a12;
+        background: #fdf3e6; border: 1px solid #f0dcc0; border-radius: 999px; padding: 2px 8px; margin-left: 6px; }
+      .hero-answer .ha-empty { font-size: 14px; color: #6b6157; }
+    </style>
 </head>
 <body class="app-main home-page" data-page="home">
   <header class="app-header">
@@ -58,6 +81,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
             </button>
           </form>
+          <div class="hero-answer" id="home-answer" hidden aria-live="polite"></div>
         </div>
       </div>
       <div class="hero-dots" role="group" aria-label="背景切换">
