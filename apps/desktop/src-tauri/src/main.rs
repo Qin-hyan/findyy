@@ -294,6 +294,10 @@ fn candidates(extra: Option<String>) -> Vec<String> {
     if let Some(last) = cfg.last_url {
         list.push(normalize(&last));
     }
+    // 远程访问：Tailscale/ZeroTier 会给 Pi 一个稳定主机名（MagicDNS）或固定 IP。
+    // 这些名字在异地也能解析，因此放在本机网段扫描之前优先尝试。
+    list.push(format!("http://findy-pi:{DEFAULT_PORT}"));
+    list.push(format!("http://findy-pi.local:{DEFAULT_PORT}"));
     list.push(format!("http://findy.local:{DEFAULT_PORT}"));
     list.push(format!("http://127.0.0.1:{DEFAULT_PORT}"));
     list.dedup();
