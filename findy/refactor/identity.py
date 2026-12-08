@@ -544,9 +544,14 @@ class ObjectIdentityEngine:
                         skipped_embedding += 1
                         continue
             with self.db.connect() as conn:
-                self.store.assign_observation(
-                    obs_uid, object_uid, identity_status="merged_identical", conn=conn
-                )
+                try:
+                    self.store.assign_observation(
+                        obs_uid, object_uid, identity_status="merged_identical", conn=conn
+                    )
+                except ValueError:
+                    # 同帧已经有该物品的框（target_captures 是循环开始时的快照，
+                    # 合并过程中会新增帧），跳过即可，不能中断整批归并
+                    continue
                 self.store.add_event(
                     event_type="observation_merged_identical",
                     object_uid=object_uid,
@@ -556,6 +561,7 @@ class ObjectIdentityEngine:
                     conn=conn,
                 )
             merged += 1
+            target_captures.add(int(observation.get("capture_id") or 0))
         if merged:
             with self.db.connect() as conn:
                 self.store.refresh_object_summary(object_uid, conn=conn)
