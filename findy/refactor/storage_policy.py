@@ -69,12 +69,18 @@ class StoragePolicy:
         keep: set[int] = set()
         with self.db.connect() as conn:
             try:
+                # 每件物品：首次 + 最近 3 次观察对应的帧（档案里的"回忆帧"要用）
                 rows = conn.execute(
-                    "SELECT capture_id FROM observations WHERE observation_uid IN ("
-                    "  SELECT observation_uid FROM ("
-                    "    SELECT observation_uid, ROW_NUMBER() OVER ("
-                    "      PARTITION BY object_uid ORDER BY observed_at_utc DESC) rn"
-                    "    FROM observations WHERE object_uid IS NOT NULL) WHERE rn = 1)"
+                    "SELECT capture_id FROM observations o"
+                    " WHERE o.object_uid IS NOT NULL AND o.capture_id IS NOT NULL AND ("
+                    "   o.observed_at_utc = (SELECT MIN(o2.observed_at_utc) FROM observations o2"
+                    "      WHERE o2.object_uid = o.object_uid)"
+                    "   OR o.observation_uid IN ("
+                    "      SELECT observation_uid FROM ("
+                    "        SELECT observation_uid, ROW_NUMBER() OVER ("
+                    "          PARTITION BY object_uid ORDER BY observed_at_utc DESC) rn"
+                    "        FROM observations WHERE object_uid IS NOT NULL) WHERE rn <= 3)"
+                    " )"
                 ).fetchall()
                 keep.update(int(r["capture_id"]) for r in rows if r["capture_id"] is not None)
             except Exception:  # noqa: BLE001
