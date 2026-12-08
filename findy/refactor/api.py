@@ -444,7 +444,7 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
                     "label": r["display_name"],
                     "class_zh": r["category"],
                     "time_local": r["observed_at_utc"],
-                    "source_kind": "esp32",
+                    "source_kind": (last.get("source_kind") if isinstance(last, dict) else None) or "edge",
                     "crop_url": f"/api/v2/observations/{r['observation_uid']}/crop",
                 }
                 for r in latest_rows
