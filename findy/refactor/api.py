@@ -678,6 +678,44 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
     def discover_announce():
         return {"ok": True, **runtime.announcer.status()}
 
+    # ---------------- 网络配置（像手机一样记 Wi-Fi，不用烧系统） ----------------
+    @router.get("/net/status")
+    def net_status():
+        from ..netcfg import network_status
+
+        return {"ok": True, **network_status()}
+
+    @router.get("/net/wifi")
+    def net_wifi_scan():
+        from ..netcfg import wifi_scan
+
+        try:
+            return {"ok": True, "networks": wifi_scan()}
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.post("/net/wifi/connect")
+    def net_wifi_connect(payload: dict = Body(default={})):
+        from ..netcfg import connect_wifi
+
+        try:
+            return connect_wifi(
+                str(payload.get("ssid") or ""),
+                str(payload.get("password") or ""),
+                priority=int(payload.get("priority") or 10),
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/net/ap-fallback")
+    def net_ap_fallback():
+        from ..netcfg import ensure_ap_fallback
+
+        try:
+            return ensure_ap_fallback()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
     # ---------------- 离线补识别 ----------------
     @router.get("/maintenance/retry/status")
     def retry_status():
