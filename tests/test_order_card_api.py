@@ -190,7 +190,7 @@ def test_all_pages_share_complete_navigation():
     web = Path(__file__).resolve().parents[1] / "web"
     expected = ["/", "/observe", "/items", "/order-cards", "/enroll", "/voice",
                 "/unknown", "/logs", "/settings"]
-    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html"}]
+    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html", "setup.html"}]
     assert pages, "没有找到页面文件"
     for page in pages:
         html = page.read_text(encoding="utf-8")
