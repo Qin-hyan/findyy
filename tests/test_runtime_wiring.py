@@ -1,4 +1,4 @@
-﻿"""运行时装配测试：后台服务必须真的被启动（防止"写了 start 但没调用"）。"""
+"""运行时装配测试：后台服务必须真的被启动（防止"写了 start 但没调用"）。"""
 from __future__ import annotations
 
 import pytest
@@ -28,7 +28,7 @@ def test_start_worker_starts_background_services(runtime, monkeypatch):
         "findy.refactor.runtime.LanAnnouncer.start", lambda self: started.append("announcer")
     )
     monkeypatch.setattr(
-        "findy.refactor.retention.RetentionService.start",
+        "findy.refactor.storage_policy.StoragePolicy.start",
         lambda self, interval_s=0.0: started.append("retention"),
     )
     monkeypatch.setattr(
@@ -52,10 +52,10 @@ def test_stop_stops_background_services(runtime, monkeypatch):
         "findy.refactor.runtime.LanAnnouncer.stop", lambda self: stopped.append("announcer")
     )
     monkeypatch.setattr(
-        "findy.refactor.retention.RetentionService.start", lambda self, interval_s=0.0: None
+        "findy.refactor.storage_policy.StoragePolicy.start", lambda self, interval_s=0.0: None
     )
     monkeypatch.setattr(
-        "findy.refactor.retention.RetentionService.stop", lambda self: stopped.append("retention")
+        "findy.refactor.storage_policy.StoragePolicy.stop", lambda self: stopped.append("retention")
     )
     monkeypatch.setattr(
         "findy.refactor.backup.BackupService.start", lambda self, interval_s=0.0: None
