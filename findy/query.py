@@ -258,13 +258,40 @@ def _answer_last_seen_v8(
     if not name:
         return None
     objects = store.list_objects(limit=500)
-    matched = [
-        o for o in objects
-        if (name and (name in (o.get("display_name") or "") or (o.get("display_name") or "") in name))
-        or (plan.class_zh and (o.get("category") or "") == plan.class_zh)
-    ]
+
+    def _match_score(obj: dict) -> float:
+        """名字匹配打分：精确 > 长度接近的子串 > 类别包含。
+
+        之前用"子串包含"直接判断，导致问"鼠标"会命中"黑色鼠标垫"并答错物品。
+        这里按匹配质量排序：完全相等最高；子串匹配按"名字长度与查询长度的差"
+        递减（越接近越可信）；类别精确匹配作为强信号。
+        """
+        display = str(obj.get("display_name") or "")
+        category = str(obj.get("category") or "")
+        if display == name or category == name:
+            return 100.0
+        score = 0.0
+        for value, base in ((display, 60.0), (category, 45.0)):
+            if not value:
+                continue
+            if name in value or value in name:
+                score = max(score, base - abs(len(value) - len(name)) * 6.0)
+        return max(0.0, score)
+
+    scored = [(_match_score(o), o) for o in objects]
+    scored = [(s, o) for s, o in scored if s > 0]
+    if plan.class_zh:
+        for idx, (score, obj) in enumerate(scored):
+            if str(obj.get("category") or "") == plan.class_zh:
+                scored[idx] = (max(score, 80.0), obj)
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    best_score = scored[0][0]
+    # 只保留与最佳匹配同档的候选，避免把"鼠标垫"当成"鼠标"的答案
+    matched = [o for score, o in scored if score >= max(50.0, best_score - 15.0)]
     if plan.color:
-        colored = [o for o in matched if o.get("color") == plan.color]
+        colored = [o for o in matched if str(o.get("color") or "") == plan.color]
         matched = colored or matched
     matched = [o for o in matched if o.get("last_observation")] or matched
     if not matched:
@@ -305,12 +332,33 @@ def _answer_last_seen_v8(
         })
 
     results.sort(key=lambda r: str(r.get("time_utc") or ""), reverse=True)
+
+    # 呈现层去重（用户 2026-12-09 原则）：同名物品只给一条结果，
+    # 否则"头戴式耳机"会返回 6 条，用户看到的是噪音而不是答案。
+    def _label_key(item: dict) -> str:
+        return str(item.get("label") or item.get("class_zh") or "").strip()
+
+    deduped: list[dict] = []
+    seen: dict[str, dict] = {}
+    for item in results:
+        key = _label_key(item)
+        if key in seen:
+            kept = seen[key]
+            kept["sightings"] = int(kept.get("sightings") or 0) + int(item.get("sightings") or 0)
+            kept["_merged_count"] = int(kept.get("_merged_count") or 1) + 1
+            continue
+        seen[key] = item
+        deduped.append(item)
+    results = deduped
+
     top = results[0]
+    merged = int(top.get("_merged_count") or 1)
+    suffix = f"（同名记录合并了 {merged} 个）" if merged > 1 else ""
     if len(results) > 1:
         status = "ambiguous"
         answer_text = (
-            f"找到 {len(results)} 个可能的「{top['label']}」，最可能是「{top['label']}」："
-            f"最后出现在「{top['zone']}」，{top['time_local']}（{top['time_ago']}）。"
+            f"最可能是「{top['label']}」：最后出现在「{top['zone']}」，"
+            f"{top['time_local']}（{top['time_ago']}）{suffix}。"
         )
     else:
         status = "found"
@@ -318,6 +366,7 @@ def _answer_last_seen_v8(
             f"「{top['label']}」最后出现在「{top['zone']}」，"
             f"时间 {top['time_local']}（{top['time_ago']}）。"
             f"依据：最近一次记录（置信度 {top['confidence']:.2f}），共记录 {top['sightings']} 次。"
+            f"{suffix}"
         )
     return {
         "ok": True,
