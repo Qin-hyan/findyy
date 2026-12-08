@@ -95,3 +95,35 @@
 - 红灯常亮 + 绿灯常亮 → **启动卡住**，不是网络配置问题；
 - 优先排查：电源 → SD 卡重插 → HDMI 启动日志 → 换卡；
 - 数据大概率还能从旧卡读出（第 4 节），不必慌。
+## 8. 2026-12-09 追加：手机热点变成 WPA3 导致连不上
+
+现象：Pi 绿灯正常闪烁（系统在跑），但热点里看不到、电脑 ARP 也没有它；热点密码未改。
+
+电脑侧 `netsh wlan show interfaces` 显示：
+
+```
+SSID           : mobile-hotspot
+Channel        : 1（2.4GHz, 802.11n）
+Authentication : WPA3-Personal
+Cipher         : CCMP
+```
+
+结论：**手机热点被切成了 WPA3-Personal**。Pi 5 的无线模块在 Raspberry Pi OS 上对
+mobile-hotspot 这种 WPA3（可能强制 PMF）兼容不稳定，表现为"密码没变、昨天能连、今天连不上"。
+
+处理：
+1. 手机热点安全模式改成 **WPA2-Personal**（SSID 与密码保持不变，否则 Pi 存的老配置会失效）；
+2. 或另找一台手机开**同名同密码**的 WPA2 热点，让 Pi 连上；
+3. 等 Pi 连上后，在系统里把它升级到能兼容 WPA2/WPA3（安装最新固件、NetworkManager 配置）。
+
+## 9. 电脑网口直连（无路由器、无 Wi-Fi 时的最后手段）
+
+`tools/pc_share_internet_to_pi.ps1`（管理员 PowerShell）：
+
+- 把电脑 Wi-Fi 通过 ICS 共享给以太网口；
+- 树莓派从 DHCP 拿到 `192.168.137.x`；
+- 脚本自动扫描 22 端口，打印 SSH 地址与网页地址；
+- `-Disable` 恢复共享。
+
+前置：一根普通网线（Pi 网口 ↔ 电脑网口）。这是目前成本最低的"物理直连"方式
+（Pi 5 不支持 USB 设备模式，Micro-USB 数据线不可用）。
