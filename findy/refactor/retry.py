@@ -79,15 +79,28 @@ class RetryService:
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT id FROM captures"
-                " WHERE processing_status IN ('failed')"
-                "    OR (processing_status = 'v2_queued')"
+                " WHERE (processing_status IN ('failed') OR processing_status = 'v2_queued')"
+                "   AND file_path IS NOT NULL AND file_path != ''"
                 " ORDER BY id ASC LIMIT ?",
                 (int(limit),),
             ).fetchall()
         return [int(r["id"]) for r in rows]
 
+    def _drop_cleaned_images(self) -> int:
+        """把"图片已被存储策略清理"的帧标记为 skipped，避免它们永久占着补识别队列。"""
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                "UPDATE captures SET processing_status='skipped', skip_reason='image_cleaned'"
+                " WHERE processing_status IN ('failed','v2_queued')"
+                "   AND (file_path IS NULL OR file_path='')"
+            )
+            return int(cur.rowcount or 0)
+
     def run(self, *, max_n: int | None = None, force: bool = False) -> dict[str, Any]:
         max_n = max(1, int(max_n or self.max_per_run))
+        cleaned = self._drop_cleaned_images()
+        if cleaned:
+            log.info("补识别：跳过 %s 帧（图片已被清理）", cleaned)
         ids = self.due_captures(max_n)
         if not ids:
             result = {"ok": True, "due": 0, "processed": 0, "succeeded": 0}
