@@ -48,6 +48,11 @@ class Database:
         # Windows/受限临时目录下，SQLite 的排序/子查询临时文件可能触发
         # "unable to open database file"；v8 迁移和大范围回溯使用内存临时表。
         conn.execute("PRAGMA temp_store = MEMORY")
+        # 断电/掉盘时 WAL 比 rollback journal 更抗损坏（文档承诺过，之前没实现）
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.DatabaseError:
+            pass
         conn.execute("PRAGMA busy_timeout = 30000")
         try:
             yield conn

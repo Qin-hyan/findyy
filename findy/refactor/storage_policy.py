@@ -125,6 +125,10 @@ class StoragePolicy:
         return protected
 
     # ------------------------------------------------------------------
+    def plan(self) -> dict[str, Any]:
+        """只预演、不删除（兼容 /maintenance/retention/plan 接口）。"""
+        return self.run(dry_run=True)
+
     def run(self, *, dry_run: bool = False) -> dict[str, Any]:
         try:
             data_dir = self._data_dir()

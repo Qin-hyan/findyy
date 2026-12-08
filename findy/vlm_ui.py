@@ -84,6 +84,10 @@ def save_store(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
+    try:
+        path.chmod(0o600)  # 密钥文件只允许本人读写
+    except OSError:
+        pass
 
 
 def public_provider(name: str, entry: dict[str, Any] | None) -> dict[str, Any]:

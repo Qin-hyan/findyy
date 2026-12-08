@@ -50,7 +50,10 @@ class V8ObservationEngine:
         if regions and not self.region_ids:
             self.region_ids = self.db.sync_regions(int(capture["camera_id"]), regions)
         width, height = image.size
-        crop_dir = self.crops_dir / f"v8_{int(capture['id'])}"
+        # detail pass 与主链路可能对同一 capture 都建观察：用 prompt_version 区分目录，
+        # 否则同名 d00.jpg 会互相覆盖（技术评审实测 11/500 组共用图片）
+        tag = "detail" if str(vision.get("prompt_version") or "").startswith("detail") else "main"
+        crop_dir = self.crops_dir / f"v8_{int(capture['id'])}_{tag}"
         crop_dir.mkdir(parents=True, exist_ok=True)
         created: list[dict] = []
 

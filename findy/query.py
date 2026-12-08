@@ -707,6 +707,9 @@ def _answer_list(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryP
         )
 
     if row is None:
+        legacy = _answer_list_legacy(db, cfg, catalog, plan)
+        if legacy is not None:
+            return legacy
         return {
             "ok": True,
             "status": "empty",
@@ -857,3 +860,82 @@ def answer(
     except Exception:
         payload["query_log_id"] = None
     return payload
+
+
+def _answer_list_legacy(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict | None:
+    """legacy 链路（detections 表）的"桌上有什么"，供旧 pipeline 兼容使用。
+
+    v8 是产品主路径；这里只在 v8 没有任何 observation 时兜底，避免旧数据/旧测试失效。
+    """
+    captures = db.list_captures(limit=5)
+    if not captures:
+        return None
+    target = None
+    for cap in captures:
+        if int(cap.get("det_count") or 0) > 0:
+            target = cap
+            break
+    if target is None:
+        cap = captures[0]
+        when = (
+            cap.get("captured_at_local")
+            or local_display(cap.get("captured_at_utc"), cfg.app.tz)
+            or "时间未知"
+        )
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次抓拍（{when}）没有识别到物品。可能是画面里没有词表内的物品，或光线/距离不理想。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    dets = db.detections_for_capture(int(target["id"]))
+    items: list[dict] = []
+    seen: set[tuple] = set()
+    for d in dets:
+        key = (d.get("name_zh"), d.get("region_name"))
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(
+            {
+                "class_zh": d.get("name_zh"),
+                "label": d.get("name_zh"),
+                "confidence": round(float(d.get("conf") or 0), 4),
+                "zone": d.get("region_name") or "未分区",
+                "capture_id": target["id"],
+            }
+        )
+    if plan.region:
+        items = [i for i in items if i["zone"] == plan.region]
+    when = (
+        target.get("captured_at_local")
+        or local_display(target.get("captured_at_utc"), cfg.app.tz)
+        or "时间未知"
+    )
+    if not items:
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次有物品的抓拍（{when}）里没有符合条件的结果。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    grouped: dict[str, list[str]] = {}
+    for item in items:
+        grouped.setdefault(str(item["class_zh"]), [])
+        if item["zone"] not in grouped[str(item["class_zh"])]:
+            grouped[str(item["class_zh"])].append(item["zone"])
+    parts = []
+    for cls, zones in grouped.items():
+        parts.append(f"{cls}（{'、'.join(zones)}）")
+    return {
+        "ok": True,
+        "status": "found",
+        "answer": f"最近一次抓拍（{when}）识别到：" + "、".join(parts) + "。",
+        "results": items,
+        "notes": [],
+        "suggestions": _suggestions(catalog),
+    }
