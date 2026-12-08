@@ -149,12 +149,17 @@ class RetryService:
         self._stop.clear()
 
         def loop() -> None:
-            # 启动后先等一个周期，避免和应用启动/首帧识别抢资源
-            while not self._stop.wait(max(30.0, interval)):
+            # 首轮只等 20 秒：之前等满一个周期（300s），服务频繁重启时永远跑不到首轮，
+            # 表现为 due 一直堆积、last_run_at 永远是 null。
+            if self._stop.wait(20.0):
+                return
+            while True:
                 try:
                     self.run()
                 except Exception:  # noqa: BLE001
                     pass
+                if self._stop.wait(interval):
+                    return
 
         self._thread = threading.Thread(target=loop, name="retry", daemon=True)
         self._thread.start()

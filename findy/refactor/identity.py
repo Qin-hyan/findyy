@@ -1033,6 +1033,13 @@ class ObjectIdentityEngine:
                 name_sim = len(a["tokens"] & b["tokens"]) / len(union) if union else 0.0
                 same_cat = 1.0 if str(a["obj"].get("category") or "") == str(b["obj"].get("category") or "") else 0.0
                 score = min(1.0, 0.65 * max_sim + 0.35 * name_sim + 0.05 * same_cat)
+                # 名字完全相同 = 用户眼中就是同一件东西（呈现层去重优先），直接判强重复
+                if (
+                    str(a["obj"].get("display_name") or "").strip()
+                    and str(a["obj"].get("display_name") or "").strip()
+                    == str(b["obj"].get("display_name") or "").strip()
+                ):
+                    score = max(score, 0.99)
                 if score < float(min_score):
                     continue
                 pairs.append(
