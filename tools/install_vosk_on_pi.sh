@@ -6,7 +6,7 @@ ls models/vosk-model-small-cn | head -5
 grep -q '^voice:' config/findy.pi.yaml || printf '\nvoice:\n  enabled: true\n  vosk_model_dir: models/vosk-model-small-cn\n  input_device: ""\n  tts: desktop\n' >> config/findy.pi.yaml
 sed -i 's/^  vosk_model_dir: .*/  vosk_model_dir: models\/vosk-model-small-cn/' config/findy.pi.yaml
 grep -n -A4 '^voice:' config/findy.pi.yaml
-PW='<redacted>'
+PW="${SUDO_PW:-}"
 echo "$PW" | sudo -S systemctl restart findy
 for i in $(seq 1 20); do st=$(systemctl is-active findy || true); [ "$st" = "active" ] && break; sleep 3; done
 echo "service=$(systemctl is-active findy || true)"
