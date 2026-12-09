@@ -42,6 +42,90 @@ class V8VisionPipeline:
         self.memory_engine = memory_engine or V8MemoryEngine(cfg, db)
         self.vision_callable = vision_callable or analyze_vision
 
+    def _vision_too_soon(self, capture: dict, interval_s: float) -> bool:
+        """同相机两次云端识别的最小间隔（秒）；返回 True 表示这次应跳过。"""
+        from datetime import datetime, timezone
+
+        camera_id = capture.get("camera_id")
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT v.created_at_utc FROM vision_results v"
+                " JOIN captures c ON c.id = v.capture_id"
+                " WHERE c.camera_id = ? AND v.status = 'ok'"
+                " ORDER BY v.id DESC LIMIT 1",
+                (camera_id,),
+            ).fetchone()
+        if row is None or not row["created_at_utc"]:
+            return False
+        try:
+            last = datetime.strptime(row["created_at_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            return False
+        now = datetime.now(timezone.utc)
+        return (now - last).total_seconds() < interval_s
+    def _run_detail_pass(self, capture: dict, image, capture_id: int,
+                         *, existing: list[dict] | None = None) -> list[dict]:
+        """对变化区域裁剪后单独识别，返回整图坐标的 detections。"""
+        from .detail_pass import DetailPass
+        from .vision import analyze_detail
+
+        if not hasattr(self, "_detail_pass") or self._detail_pass is None:
+            self._detail_pass = DetailPass(self.cfg)
+        dp: DetailPass = self._detail_pass
+        camera_id = int(capture.get("camera_id") or 0)
+        regions = dp.changed_regions(camera_id, image)
+        if not regions:
+            return []
+        crops = dp.build_crops(image, regions)
+        detections: list[dict] = []
+        for crop in crops:
+            result = analyze_detail(crop.jpeg, self.cfg, capture_id=capture_id)
+            if not result.get("ok"):
+                continue
+            objects = dp.parse_detail_payload(result.get("raw_text") or "")
+            if not objects:
+                continue
+            detections.extend(self._dedupe_detail(dp.map_to_full(crop, objects), existing))
+        return detections
+
+    @staticmethod
+    def _iou(a: list[float], b: list[float]) -> float:
+        ax1, ay1, ax2, ay2 = a
+        bx1, by1, bx2, by2 = b
+        ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+        ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+        iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+        inter = iw * ih
+        if inter <= 0:
+            return 0.0
+        area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+        union = area_a + area_b - inter
+        return inter / union if union > 0 else 0.0
+
+    def _dedupe_detail(self, mapped: list[dict], existing: list[dict] | None) -> list[dict]:
+        """去掉与整图识别重复的框（同类别且 IoU>0.5）。"""
+        kept: list[dict] = []
+        for det in mapped:
+            bbox = det.get("bbox") or []
+            duplicate = False
+            for prev in existing or []:
+                prev_bbox = prev.get("bbox") or []
+                if len(prev_bbox) != 4 or len(bbox) != 4:
+                    continue
+                same_cat = str(prev.get("category") or "") == str(det.get("category") or "")
+                try:
+                    if same_cat and self._iou([float(v) for v in bbox],
+                                              [float(v) for v in prev_bbox]) > 0.5:
+                        duplicate = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if not duplicate:
+                kept.append(det)
+        return kept
     def process_capture(self, capture_id: int, *, job_id: int | None = None) -> dict:
         started = time.perf_counter()
         capture = self.db.get_capture(int(capture_id))
@@ -69,6 +153,22 @@ class V8VisionPipeline:
             if job_id is not None:
                 self.store.finish_vision_job(job_id, status="skipped", skip_reason="cloud_upload_not_authorized")
             return {"ok": True, "skipped": "cloud_upload_not_authorized", "capture_id": int(capture_id)}
+        # 云端识别限流：v8 链路此前**没有**任何间隔门槛，只有抓拍节奏限制，
+        # 实测 Pi 上变成每 47 秒一次真实调用（一天上千次，烧钱）。
+        # 这里按"同相机上次成功识别时间"做闸门；被跳过的抓拍仍入库，只是不做识别。
+        interval = float(getattr(self.cfg.vision, "vlm_min_interval_seconds", 60.0) or 0.0)
+        if interval > 0 and self._vision_too_soon(capture, interval):
+            self.db.update_capture_processing(
+                int(capture_id),
+                processing_status="skipped",
+                skip_reason="vlm_interval_gate",
+                processing_finished_at_utc=utc_now_iso(),
+            )
+            if job_id is not None:
+                self.store.finish_vision_job(
+                    job_id, status="skipped", skip_reason="vlm_interval_gate"
+                )
+            return {"ok": True, "skipped": "vlm_interval_gate", "capture_id": int(capture_id)}
         prepared = self.capture_engine.prepare_for_vision(capture)
         if not prepared.get("ok"):
             self.db.update_capture_processing(
@@ -131,6 +231,29 @@ class V8VisionPipeline:
             identity_results.append(result)
             if result.get("status") == "linked" and result.get("object_uid"):
                 self.memory_engine.refresh_object(result["object_uid"])
+        # ---- 变化区域裁剪识别（detail pass）：小物体在整图里会被稀释 ----
+        if getattr(self.cfg.vision, "vlm_detail_enabled", False):
+            try:
+                detail_detections = self._run_detail_pass(
+                    capture, prepared["image"], int(capture_id),
+                    existing=vision.get("detections") or [],
+                )
+            except Exception:  # noqa: BLE001 - detail 失败不影响主链路
+                log.warning("detail pass 失败（已跳过）", exc_info=True)
+                detail_detections = []
+            if detail_detections:
+                extra = self.observation_engine.create_many(
+                    capture=capture,
+                    vision={"detections": detail_detections,
+                            "prompt_version": "detail-v1",
+                            "model_version": "detail-pass"},
+                    image=prepared["image"],
+                )
+                for observation in extra:
+                    try:
+                        self.identity_engine.evaluate_observation(observation["observation_uid"])
+                    except Exception:  # noqa: BLE001
+                        log.warning("detail 观察归类失败", exc_info=True)
         total_ms = int((time.perf_counter() - started) * 1000)
         self.db.update_capture_processing(
             int(capture_id),

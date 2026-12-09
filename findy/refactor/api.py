@@ -533,6 +533,164 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         row["candidates"] = runtime.store.list_candidates(observation_uid, status=None)
         return {"ok": True, "observation": row}
 
+    # ---------------- 语音（本地唤醒 + 提问） ----------------
+    @router.get("/voice/status")
+    def voice_status():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, **runtime.voice.status()}
+
+    @router.post("/voice/start")
+    def voice_start():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        try:
+            return {"ok": True, **runtime.voice.start()}
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.post("/voice/stop")
+    def voice_stop():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, **runtime.voice.stop()}
+
+    @router.get("/voice/last")
+    def voice_last():
+        if runtime.voice is None:
+            raise HTTPException(status_code=503, detail="语音未启用（config.voice.enabled）")
+        return {"ok": True, "last": runtime.voice.last(), **runtime.voice.status()}
+
+    # ---------------- 手动录入（把物品在镜头前转一圈） ----------------
+    @router.post("/enroll/start")
+    def enroll_start(payload: dict = Body(default={})):
+        try:
+            session = runtime.enrollment.start(
+                name=str(payload.get("name") or ""),
+                category=payload.get("category"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **session}
+
+    @router.post("/enroll/capture")
+    def enroll_capture(payload: dict = Body(default={})):
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {"ok": True, **runtime.enrollment.capture_frame(session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/enroll/capture_sequence")
+    def enroll_capture_sequence(payload: dict = Body(default={})):
+        """视频模式：连续录一小段，自动挑清晰、角度分散的帧。"""
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {
+                "ok": True,
+                **runtime.enrollment.capture_sequence(
+                    session_id,
+                    seconds=float(payload.get("seconds") or 5.0),
+                    max_frames=int(payload.get("max_frames") or 8),
+                ),
+            }
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/enroll/finish")
+    def enroll_finish(payload: dict = Body(default={})):
+        session_id = str(payload.get("session_id") or "")
+        try:
+            return {"ok": True, **runtime.enrollment.finish(session_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/enroll/{session_id}")
+    def enroll_status(session_id: str):
+        try:
+            session = runtime.enrollment.get(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"ok": True, **session.to_dict()}
+
+    # ---------------- 运维：保留策略 / 备份 ----------------
+    @router.get("/maintenance/status")
+    def maintenance_status():
+        return {
+            "ok": True,
+            "retention": runtime.retention.status(),
+            "backup": runtime.backup.status(),
+        }
+
+    @router.post("/maintenance/retention/plan")
+    def retention_plan():
+        return {"ok": True, **runtime.retention.plan()}
+
+    @router.post("/maintenance/retention/run")
+    def retention_run(dry_run: bool = Query(True)):
+        try:
+            return {"ok": True, **runtime.retention.run(dry_run=dry_run)}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @router.post("/maintenance/backup/run")
+    def backup_run():
+        try:
+            return {"ok": True, **runtime.backup.run()}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @router.post("/pending/group-identical")
+    def group_identical(min_group: int = Query(2, ge=2, le=50), dry_run: bool = Query(False)):
+        """把待确认里同类多条自动收敛成一件（认领同款的人类操作自动化）。"""
+        return runtime.identity.group_identical_pending(min_group=min_group, dry_run=dry_run)
+
+    @router.post("/objects/{object_uid}/merge-identical")
+    def merge_identical(object_uid: str):
+        """把同类别的待确认观察一次性并入该物品（认领后自动调用，也可手动补跑）。"""
+        try:
+            return runtime.identity.merge_identical_pending(object_uid, allow_category_only=True)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @router.post("/observations/auto-assign")
+    def auto_assign_observations(limit: int = Query(500, ge=1, le=5000)):
+        """把已存在但未归属的观察按"自动建物品"规则补处理一遍。
+
+        用途：开启 `v2_auto_create_enabled` 之前产生的历史观察（例如 Pi 上
+        110 条未归属）不必人工点，跑一次即可自动建物品/关联同类。
+        """
+        assigned = created = linked = skipped = 0
+        for obs in runtime.store.unassigned_observations(limit=limit):
+            try:
+                result = runtime.identity.evaluate_observation(obs["observation_uid"])
+            except Exception:  # noqa: BLE001 - 单条失败不影响整批
+                skipped += 1
+                continue
+            status = result.get("status")
+            if status == "auto_created":
+                created += 1
+            elif status == "auto_linked":
+                linked += 1
+            elif status in ("linked",):
+                assigned += 1
+            else:
+                skipped += 1
+        return {
+            "ok": True,
+            "created": created,
+            "linked": linked,
+            "assigned": assigned,
+            "skipped": skipped,
+            "objects": len(runtime.store.list_objects(status="ACTIVE", limit=2000)),
+        }
+
     @router.get("/pending")
     def pending(limit: int = Query(100, ge=1, le=500)):
         items = runtime.identity.pending_items(limit=limit)

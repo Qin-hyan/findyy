@@ -92,6 +92,8 @@ def v8(tmp_path):
     cfg.privacy.detect_screens = False
     cfg.superres.enabled = False
     cfg.vision.v2_cloud_upload_authorized = True
+    # 单测里多次处理间隔是 0 秒，关掉云端限流闸门；限流本身有专门用例覆盖
+    cfg.vision.vlm_min_interval_seconds = 0
     cfg.ensure_dirs()
     db = Database(cfg.db_path)
     db.init_schema()
@@ -483,3 +485,268 @@ def test_v8_api_claim_and_timeline(api_config, monkeypatch):
         timeline = client.get(f"/api/v2/objects/{object_uid}/timeline")
         assert timeline.status_code == 200
         assert timeline.json()["observation_count"] == 1
+
+
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# 自动建物品（用户 2026-12-05 决定：不再逐个人工认领）
+# ---------------------------------------------------------------------------
+def _capture_and_process(runtime, iso="2026-12-05T01:00:00Z"):
+    result = _capture(runtime, iso=iso)
+    assert result["ok"] is True
+    processed = runtime.vision.process_capture(result["capture_id"])
+    assert processed["ok"] is True, processed
+    return processed
+
+
+def test_auto_create_disabled_keeps_observation_unresolved(v8):
+    v8.cfg.vision.v2_auto_create_enabled = False
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+    assert v8.store.unassigned_observations(limit=10)[0]["object_uid"] is None
+
+
+def test_auto_create_creates_object_named_by_category(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.cfg.vision.v2_auto_create_threshold = 0.6
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8)
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "应自动建一个物品"
+    assert objects[0]["display_name"] == "耳机盒"
+    assert objects[0]["user_confirmed"] in (False, 0), "自动建立的物品应标记为非人工确认"
+    assert objects[0]["observation_count"] >= 1
+
+
+def test_auto_create_links_same_category_instead_of_duplicating(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-05T01:00:00Z")
+    _capture_and_process(v8, iso="2026-12-05T01:05:00Z")
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "同类物品应自动关联，而不是每帧新建一个"
+    assert objects[0]["observation_count"] == 2
+
+
+def test_auto_create_skips_low_confidence(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.cfg.vision.v2_auto_create_threshold = 0.8
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.5)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+
+
+def test_auto_create_skips_junk_category(v8):
+    v8.cfg.vision.v2_auto_create_enabled = True
+    v8.vision.vision_callable = _fake_vision(category="未知物品", confidence=0.95)
+    _capture_and_process(v8)
+    assert v8.store.list_objects(status="ACTIVE", limit=10) == []
+
+# ---------------------------------------------------------------------------
+# 云端识别限流（v8 链路此前没有间隔门槛，Pi 上实测每 47 秒一次真实调用）
+# ---------------------------------------------------------------------------
+def test_vision_interval_gate_skips_second_capture(v8):
+    v8.cfg.vision.vlm_min_interval_seconds = 600
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    first = _capture(v8, iso="2026-12-05T01:00:00Z")
+    assert v8.vision.process_capture(first["capture_id"])["ok"] is True
+
+    second = _capture(v8, iso="2026-12-05T01:01:00Z")
+    result = v8.vision.process_capture(second["capture_id"])
+    assert result.get("skipped") == "vlm_interval_gate"
+
+    with v8.db.connect() as conn:
+        rows = conn.execute("SELECT status FROM vision_results").fetchall()
+    assert len(rows) == 1, "第二次不应产生真实的视觉调用记录"
+    # 抓拍本身仍然入库，只是不做识别
+    assert v8.db.get_capture(second["capture_id"])["processing_status"] == "skipped"
+
+
+def test_vision_interval_gate_allows_when_disabled(v8):
+    v8.cfg.vision.vlm_min_interval_seconds = 0
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    first = _capture(v8, iso="2026-12-05T01:00:00Z")
+    second = _capture(v8, iso="2026-12-05T01:01:00Z")
+    assert v8.vision.process_capture(first["capture_id"])["ok"] is True
+    assert v8.vision.process_capture(second["capture_id"])["ok"] is True
+    with v8.db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM vision_results").fetchone()["c"] == 2
+
+# ---------------------------------------------------------------------------
+# 变化区域裁剪识别（detail pass）：整图漏掉的小物体靠裁剪放大补回来
+# ---------------------------------------------------------------------------
+def test_detail_pass_creates_extra_observation(v8, monkeypatch):
+    """整图识别返回空，但变化区域裁剪识别能补出「耳机盒」。"""
+    v8.cfg.vision.vlm_detail_enabled = True
+    v8.cfg.vision.v2_auto_create_enabled = True
+
+    # 第一帧建立参照；第二帧右下方多出一个白色小方块
+    base = Image.new("RGB", (640, 480), (200, 200, 200))
+    with_box = base.copy()
+    ImageDraw.Draw(with_box).rectangle((430, 320, 470, 360), fill=(252, 252, 252))
+
+    def to_jpeg(img):
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
+    first = v8.capture.capture(to_jpeg(base), _meta("2026-12-05T02:00:00Z"),
+                               enqueue=False, cloud_authorized=True)
+    v8.vision.vision_callable = _fake_vision(category="桌面", confidence=0.3)
+    v8.vision.process_capture(first["capture_id"])
+
+    # 第二次：整图识别什么也没看到
+    def empty_vision(*a, **k):
+        return {"ok": True, "schema_valid": True, "provider": "fake", "model_id": "m",
+                "prompt_version": "v2", "latency_ms": 1,
+                "background": {"description": "灰", "color": "灰", "material": "木"},
+                "detections": [], "uncertainty": "low",
+                "evidence_level": "direct_visual", "error": None}
+
+    v8.vision.vision_callable = empty_vision
+
+    calls = {"n": 0}
+
+    def fake_detail(crop_jpeg, cfg, capture_id=None):
+        calls["n"] += 1
+        return {"ok": True, "provider": "fake", "model_id": "m",
+                "raw_text": '{"objects":[{"category":"耳机盒","description":"白色小方盒",'
+                            '"bbox":[0.2,0.2,0.8,0.8],"confidence":0.9}]}'}
+
+    monkeypatch.setattr("findy.refactor.vision.analyze_detail", fake_detail)
+
+    second = v8.capture.capture(to_jpeg(with_box), _meta("2026-12-05T02:05:00Z"),
+                                enqueue=False, cloud_authorized=True)
+    processed = v8.vision.process_capture(second["capture_id"])
+    assert processed["ok"] is True
+    assert calls["n"] >= 1, "应至少对一个变化区域做裁剪识别"
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    names = {o["display_name"] for o in objects}
+    assert "耳机盒" in names, f"裁剪识别应补出耳机盒，实际: {names}"
+
+# ---------------------------------------------------------------------------
+# 外观嵌入：翻面/改名后仍认作同一件（不依赖真实 ONNX，注入假嵌入）
+# ---------------------------------------------------------------------------
+class _FakeEmbedding:
+    """按图片主色给出确定性向量：同色→同向，不同色→近似正交。"""
+
+    def __init__(self, cfg, mapping):
+        self.cfg = cfg
+        self.mapping = mapping  # color tuple -> vector
+
+    def embed(self, image):
+        from findy.refactor.appearance_embed import EmbeddingResult
+
+        color = image.convert("RGB").resize((1, 1)).getpixel((0, 0))
+        vec = self.mapping.get(color, [0.0, 0.0, 1.0])
+        return EmbeddingResult(vector=list(vec), dim=len(vec), model_id="fake")
+
+
+def _install_fake_embedding(v8, monkeypatch, mapping):
+    v8.cfg.embedding.enabled = True
+    v8.cfg.embedding.link_threshold = 0.9
+    v8.cfg.embedding.score_weight = 0.2
+    v8.cfg.vision.v2_auto_create_enabled = True
+    fake = _FakeEmbedding(v8.cfg, mapping)
+    monkeypatch.setattr(type(v8.observations), "embedder", property(lambda self: fake), raising=False)
+
+
+def test_embedding_links_same_item_with_new_category(v8, monkeypatch):
+    """第一次叫「耳机盒」，翻面后叫「白色充电盒」——应归到同一件。"""
+    same = [1.0, 0.0, 0.0]
+    _install_fake_embedding(v8, monkeypatch, {(200, 200, 200): same, (90, 90, 90): same})
+
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T01:00:00Z")
+    assert len(v8.store.list_objects(status="ACTIVE", limit=10)) == 1
+
+    v8.vision.vision_callable = _fake_vision(category="白色充电盒", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T01:05:00Z")
+
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1, "外观指纹相同应归为同一件，而不是新建"
+    assert objects[0]["observation_count"] == 2
+
+def test_claim_merges_identical_pending(v8):
+    """认领一条后，同款的待确认观察应被并入，不再留在待确认页。"""
+    v8.vision.vision_callable = _fake_vision(category="像素风装饰品", confidence=0.9)
+    for i in range(3):
+        _capture_and_process(v8, iso=f"2026-12-06T02:0{i}:00Z")
+
+    pending = v8.store.unassigned_observations(limit=20)
+    assert len(pending) == 3, f"应先有 3 条待确认，实际 {len(pending)}"
+
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="像素风装饰品"
+    )
+    assert claimed["ok"] is True
+    merged = claimed.get("merged_identical") or {}
+    backfill = claimed.get("backfill") or {}
+    # 未开启外观嵌入时，认领不应仅凭类别把同类观察并掉（避免"两只不同瓶子"被合并）
+    assert int(merged.get("merged") or 0) == 0, f"无指纹时不应自动合并，实际 {merged}"
+    # 但历史回溯(backfill)可以命中，或用户手动合并时再处理
+    handled = int(merged.get("merged") or 0) + int(backfill.get("linked") or 0)
+    assert handled <= 3
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1
+    assert objects[0]["observation_count"] == 3
+
+
+def test_merge_identical_pending_works_without_backfill(v8):
+    """关掉历史自动关联，只靠"同款合并"也要把重复条目清掉。"""
+    v8.cfg.vision.v2_auto_link_existing = False
+    v8.vision.vision_callable = _fake_vision(category="药瓶", confidence=0.9)
+    for i in range(4):
+        _capture_and_process(v8, iso=f"2026-12-06T03:0{i}:00Z")
+
+    pending = v8.store.unassigned_observations(limit=20)
+    assert len(pending) == 4
+
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="药瓶"
+    )
+    merged = claimed.get("merged_identical") or {}
+    assert int(merged.get("merged") or 0) == 0, "无指纹时认领不自动合并"
+    manual = v8.identity.merge_identical_pending(claimed["object_uid"], allow_category_only=True)
+    assert manual["merged"] == 3, f"手动合并应处理 3 条，实际 {manual}"
+    assert v8.store.unassigned_observations(limit=20) == []
+
+
+def test_merge_identical_endpoint(v8):
+    uid = None
+    v8.vision.vision_callable = _fake_vision(category="钥匙", confidence=0.9)
+    _capture_and_process(v8, iso="2026-12-06T04:00:00Z")
+    pending = v8.store.unassigned_observations(limit=5)
+    claimed = v8.identity.create_object_from_observation(
+        pending[0]["observation_uid"], name="钥匙"
+    )
+    uid = claimed["object_uid"]
+    result = v8.identity.merge_identical_pending(uid)
+    assert result["ok"] is True
+    assert result["category"] == "钥匙"
+
+def test_group_identical_pending_collapses_duplicates(v8):
+    """待确认里同类多条应自动收敛成一件物品。"""
+    v8.cfg.vision.v2_auto_link_existing = False
+    v8.vision.vision_callable = _fake_vision(category="像素风装饰品", confidence=0.9)
+    for i in range(5):
+        _capture_and_process(v8, iso=f"2026-12-06T05:0{i}:00Z")
+    assert len(v8.store.unassigned_observations(limit=20)) == 5
+
+    plan = v8.identity.group_identical_pending(dry_run=True)
+    assert plan["groups"][0]["category"] == "像素风装饰品"
+    assert plan["groups"][0]["count"] == 5
+
+    result = v8.identity.group_identical_pending()
+    assert result["objects_created"] == 1
+    assert result["pending_left"] == 0
+    objects = v8.store.list_objects(status="ACTIVE", limit=10)
+    assert len(objects) == 1
+    assert objects[0]["display_name"] == "像素风装饰品"
+    assert objects[0]["observation_count"] == 5

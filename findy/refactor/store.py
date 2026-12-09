@@ -184,6 +184,67 @@ class V8Store:
             ).fetchone()
         return self._observation_view(dict(row)) if row else None
 
+    # ---------------- 外观嵌入（视觉指纹） ----------------
+    def save_embedding(
+        self,
+        observation_uid: str,
+        vector: list[float],
+        *,
+        model_id: str = "",
+        conn: Any | None = None,
+    ) -> None:
+        import json
+
+        from ..util import utc_now_iso
+
+        with self.tx(conn) as c:
+            c.execute(
+                "INSERT INTO observation_embeddings(observation_uid, model_id, dim, vector_json,"
+                " created_at_utc) VALUES (?,?,?,?,?)"
+                " ON CONFLICT(observation_uid) DO UPDATE SET"
+                " model_id=excluded.model_id, dim=excluded.dim,"
+                " vector_json=excluded.vector_json, created_at_utc=excluded.created_at_utc",
+                (observation_uid, model_id or "unknown", len(vector),
+                 json.dumps([round(float(v), 6) for v in vector]), utc_now_iso()),
+            )
+
+    def get_embedding(self, observation_uid: str) -> dict | None:
+        import json
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM observation_embeddings WHERE observation_uid=?",
+                (observation_uid,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        try:
+            data["vector"] = json.loads(data.get("vector_json") or "[]")
+        except Exception:  # noqa: BLE001
+            data["vector"] = []
+        return data
+
+    def embeddings_for_object(self, object_uid: str) -> list[dict]:
+        import json
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT e.* FROM observation_embeddings e"
+                " JOIN observations o ON o.observation_uid = e.observation_uid"
+                " WHERE o.object_uid = ?",
+                (object_uid,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            data = dict(row)
+            try:
+                data["vector"] = json.loads(data.get("vector_json") or "[]")
+            except Exception:  # noqa: BLE001
+                data["vector"] = []
+            out.append(data)
+        return out
+
     def _observation_view(self, row: dict) -> dict:
         item = dict(row)
         for key in ("appearance_json", "raw_vision_json"):

@@ -19,6 +19,7 @@ from typing import Any
 
 from ..config import Config
 from ..db import Database
+from .appearance_embed import AppearanceEmbedder, cosine
 from ..util import utc_now_iso
 from .store import V8Store, new_uid
 
@@ -123,10 +124,16 @@ class ObjectIdentityEngine:
             ]
         )
         in_color = _color_hist(observation)
+        in_embedding = None
+        if bool(getattr(getattr(self.cfg, "embedding", None), "enabled", False)):
+            saved = self.store.get_embedding(str(observation.get("observation_uid") or ""))
+            if saved:
+                in_embedding = saved.get("vector")
         in_bbox = _parse_bbox(observation.get("bbox_norm"))
         best_text = best_color = best_iou = best_time = 0.0
         best_region = 0.0
         best_same_camera = 0.0
+        best_embedding = 0.0
         for target in target_observations:
             target_text = " ".join(
                 [
@@ -149,19 +156,31 @@ class ObjectIdentityEngine:
                 best_region = max(best_region, 0.5)
             if observation.get("camera_id") is not None and observation.get("camera_id") == target.get("camera_id"):
                 best_same_camera = 1.0
+            if in_embedding:
+                target_emb = self.store.get_embedding(str(target.get("observation_uid") or ""))
+                if target_emb and target_emb.get("vector"):
+                    # 多角度录入时逐个视角比，取最像的那个（翻面也能命中另一面）
+                    best_embedding = max(best_embedding, cosine(in_embedding, target_emb["vector"]))
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        emb_weight = 0.0
+        if emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False)):
+            emb_weight = max(0.0, min(0.5, float(getattr(emb_cfg, "score_weight", 0.0) or 0.0)))
+        scale = 1.0 - emb_weight
         score = (
-            0.35 * best_text
-            + 0.25 * best_color
-            + 0.15 * best_region
-            + 0.10 * best_same_camera
-            + 0.10 * best_iou
-            + 0.05 * best_time
+            scale * 0.35 * best_text
+            + scale * 0.25 * best_color
+            + scale * 0.15 * best_region
+            + scale * 0.10 * best_same_camera
+            + scale * 0.10 * best_iou
+            + scale * 0.05 * best_time
+            + emb_weight * best_embedding
         )
         return float(score), {
             "text": round(best_text, 4),
             "color": round(best_color, 4),
             "region": round(best_region, 4),
             "same_camera": round(best_same_camera, 4),
+            "embedding": round(best_embedding, 4),
             "bbox_iou": round(best_iou, 4),
             "time": round(best_time, 4),
         }
@@ -266,6 +285,15 @@ class ObjectIdentityEngine:
                 "margin": margin,
                 "candidates": candidates,
             }
+        auto_created = self._auto_create_object(observation)
+        if auto_created is not None:
+            return {
+                "observation_uid": observation_uid,
+                "status": auto_created["status"],
+                "object_uid": auto_created["object_uid"],
+                "candidates": candidates,
+                "auto_create": True,
+            }
         return {
             "observation_uid": observation_uid,
             "status": "candidate" if candidates else "unresolved",
@@ -273,6 +301,129 @@ class ObjectIdentityEngine:
             "top_score": round(scored[0][0], 4) if scored else 0.0,
             "margin": margin,
         }
+
+    # ---------------- 自动建物品 ----------------
+    _JUNK_CATEGORIES = {"", "未知物品", "未知", "其他", "物品", "桌面", "背景"}
+
+    def _normalized_category(self, observation: dict) -> str:
+        return str(observation.get("category") or "").strip()
+
+    def _auto_create_object(self, observation: dict) -> dict | None:
+        """自动建物品 / 自动关联同类物品（用户 2026-12-05 决定）。
+
+        规则（刻意保守，避免物品表爆炸）：
+        1. 开关关闭、或未识别、或置信度低于阈值 → 不动；
+        2. 类别是"未知/其他/桌面"这类无意义值 → 不动；
+        3. 已有同类 ACTIVE 物品且该物品**没有**在本帧出现过 → 关联到它（位置变化即移动）；
+        4. 否则新建物品，名字用模型给的类别（user_confirmed=False，表示自动建立）。
+        """
+        if not bool(self.cfg.vision.v2_auto_create_enabled):
+            return None
+        if str(observation.get("recognition_status") or "") != "recognized":
+            return None
+        category = self._normalized_category(observation)
+        if category in self._JUNK_CATEGORIES:
+            return None
+        try:
+            confidence = float(observation.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        if confidence < float(self.cfg.vision.v2_auto_create_threshold):
+            return None
+
+        observation_uid = str(observation["observation_uid"])
+        capture_id = int(observation.get("capture_id") or 0)
+
+        # 先用外观指纹跨类别找：翻面后模型可能改名（"耳机盒"→"白色充电盒"），
+        # 但视觉指纹仍接近同一件物品。命中就直接关联，不再新建。
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        if emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False)):
+            in_emb = self.store.get_embedding(observation_uid)
+            if in_emb and in_emb.get("vector"):
+                threshold = float(getattr(emb_cfg, "link_threshold", 0.82))
+                best_obj, best_score = None, 0.0
+                for obj in self.store.list_objects(status="ACTIVE", limit=2000):
+                    if any(
+                        int(o.get("capture_id") or 0) == capture_id
+                        for o in self._object_observations(obj["object_uid"])
+                    ):
+                        continue
+                    for emb in self.store.embeddings_for_object(obj["object_uid"]):
+                        score = cosine(in_emb["vector"], emb.get("vector") or [])
+                        if score > best_score:
+                            best_obj, best_score = obj, score
+                if best_obj is not None and best_score >= threshold:
+                    with self.db.connect() as conn:
+                        self.store.assign_observation(
+                            observation_uid, best_obj["object_uid"],
+                            identity_status="embedding_linked", conn=conn,
+                        )
+                        self.store.add_event(
+                            event_type="observation_embedding_linked",
+                            object_uid=best_obj["object_uid"],
+                            observation_uid=observation_uid,
+                            actor="system",
+                            payload={"cosine": round(best_score, 4),
+                                     "category_seen": category,
+                                     "category_known": best_obj.get("category")},
+                            conn=conn,
+                        )
+                        self.store.refresh_object_summary(best_obj["object_uid"], conn=conn)
+                    return {"status": "embedding_linked", "object_uid": best_obj["object_uid"]}
+
+        same_category: list[dict] = []
+        if bool(self.cfg.vision.v2_auto_link_same_category):
+            for obj in self.store.list_objects(status="ACTIVE", limit=2000):
+                if str(obj.get("category") or "").strip() != category:
+                    continue
+                if any(
+                    int(o.get("capture_id") or 0) == capture_id
+                    for o in self._object_observations(obj["object_uid"])
+                ):
+                    continue  # 同一帧里已有该物品的框，不能把一个框算成它
+                same_category.append(obj)
+
+        if same_category:
+            same_category.sort(
+                key=lambda o: str(o.get("last_observed_at_utc") or ""), reverse=True
+            )
+            target = same_category[0]
+            with self.db.connect() as conn:
+                self.store.assign_observation(
+                    observation_uid, target["object_uid"], identity_status="auto_created", conn=conn
+                )
+                self.store.add_event(
+                    event_type="observation_auto_linked_category",
+                    object_uid=target["object_uid"],
+                    observation_uid=observation_uid,
+                    actor="system",
+                    payload={"category": category, "confidence": round(confidence, 4),
+                             "reason": "same_category"},
+                    conn=conn,
+                )
+                self.store.refresh_object_summary(target["object_uid"], conn=conn)
+            return {"status": "auto_linked", "object_uid": target["object_uid"]}
+
+        obj = self.store.create_object(
+            display_name=category,
+            category=category,
+            description=str(observation.get("description") or "") or None,
+            user_confirmed=False,
+        )
+        with self.db.connect() as conn:
+            self.store.assign_observation(
+                observation_uid, obj["object_uid"], identity_status="auto_created", conn=conn
+            )
+            self.store.add_event(
+                event_type="object_auto_created",
+                object_uid=obj["object_uid"],
+                observation_uid=observation_uid,
+                actor="system",
+                payload={"category": category, "confidence": round(confidence, 4)},
+                conn=conn,
+            )
+            self.store.refresh_object_summary(obj["object_uid"], conn=conn)
+        return {"status": "auto_created", "object_uid": obj["object_uid"]}
 
     # ---------------- object lifecycle ----------------
     def create_object_from_observation(
@@ -330,7 +481,141 @@ class ObjectIdentityEngine:
         }
         if backfill:
             result["backfill"] = self.backfill(object_uid, actor=actor)
+        # 认领后把"同款"待确认条目一并并入，避免同一物品在待确认页重复堆积
+        try:
+            result["merged_identical"] = self.merge_identical_pending(
+                object_uid, allow_category_only=False
+            )
+        except Exception:  # noqa: BLE001 - 合并失败不影响认领结果
+            log.warning("合并同款失败", exc_info=True)
         return result
+
+    def merge_identical_pending(
+        self, object_uid: str, *, limit: int = 2000, allow_category_only: bool = False
+    ) -> dict:
+        """把"同款"的待确认观察一次性并入该物品（用户 2026-12-06 要求）。
+
+        场景：同一个物品在不同帧里被重复检测，认领其中一条后，剩下的"一模一样"
+        条目本应自动消失。规则：
+        * 类别名称相同（去空格、大小写不敏感）；
+        * 不在该物品已有的帧里（同一帧不能有两个框属于同一物品）；
+        * 若双方都有外观指纹，余弦需 ≥ merge_threshold，避免把"同名不同物"并进来。
+        """
+        target = self.store.get_object(object_uid)
+        if target is None:
+            raise KeyError("Object 不存在")
+        category = str(target.get("category") or target.get("display_name") or "").strip()
+        if not category:
+            return {"ok": True, "merged": 0, "category": "", "skipped": "无可用类别"}
+
+        emb_cfg = getattr(self.cfg, "embedding", None)
+        emb_on = emb_cfg is not None and bool(getattr(emb_cfg, "enabled", False))
+        merge_threshold = float(getattr(emb_cfg, "merge_threshold", 0.60)) if emb_cfg else 0.60
+        # 没有外观指纹时，仅凭"类别相同"合并会把同类不同物并成一件
+        # （例如两只不同的瓶子）。认领路径要求必须有指纹证据；
+        # 用户手动触发（allow_category_only=True）才允许按类别合并。
+        if not emb_on and not allow_category_only:
+            return {"ok": True, "merged": 0, "category": category,
+                    "skipped": "未开启外观嵌入，需手动合并"}
+
+        target_observations = self._object_observations(object_uid)
+        target_captures = {int(o["capture_id"]) for o in target_observations}
+        target_embeddings = [
+            e.get("vector") for e in self.store.embeddings_for_object(object_uid) if e.get("vector")
+        ] if emb_on else []
+
+        merged = 0
+        skipped_embedding = 0
+        for observation in self.store.unassigned_observations(limit=limit):
+            obs_uid = str(observation["observation_uid"])
+            if int(observation.get("capture_id") or 0) in target_captures:
+                continue
+            if str(observation.get("category") or "").strip().casefold() != category.casefold():
+                continue
+            if emb_on and target_embeddings:
+                emb = self.store.get_embedding(obs_uid)
+                if emb and emb.get("vector"):
+                    best = max(cosine(emb["vector"], vec) for vec in target_embeddings)
+                    if best < merge_threshold:
+                        skipped_embedding += 1
+                        continue
+            with self.db.connect() as conn:
+                self.store.assign_observation(
+                    obs_uid, object_uid, identity_status="merged_identical", conn=conn
+                )
+                self.store.add_event(
+                    event_type="observation_merged_identical",
+                    object_uid=object_uid,
+                    observation_uid=obs_uid,
+                    actor="system",
+                    payload={"category": category},
+                    conn=conn,
+                )
+            merged += 1
+        if merged:
+            with self.db.connect() as conn:
+                self.store.refresh_object_summary(object_uid, conn=conn)
+        return {
+            "ok": True,
+            "merged": merged,
+            "category": category,
+            "skipped_embedding": skipped_embedding,
+        }
+
+    def group_identical_pending(
+        self, *, min_group: int = 2, limit: int = 2000, dry_run: bool = False
+    ) -> dict:
+        """把待确认里"同类多条"的观察自动收敛成一件物品（用户 2026-12-06 要求）。
+
+        为什么需要：同一件物品在不同帧里被反复检测（像素风装饰品 22 条），
+        用户不可能逐个认领。这里按类别分组，每组取第一条建物品、其余并入。
+        `dry_run=True` 只返回将会处理的分组，不写库。
+        """
+        groups: dict[str, list[dict]] = {}
+        for obs in self.store.unassigned_observations(limit=limit):
+            category = str(obs.get("category") or "").strip()
+            if category in self._JUNK_CATEGORIES:
+                continue
+            groups.setdefault(category, []).append(obs)
+
+        plan = [
+            {"category": cat, "count": len(items)}
+            for cat, items in sorted(groups.items(), key=lambda kv: len(kv[1]), reverse=True)
+            if len(items) >= max(1, int(min_group))
+        ]
+        if dry_run:
+            return {"ok": True, "dry_run": True, "groups": plan, "objects_created": 0}
+
+        created = 0
+        merged_total = 0
+        for category, items in groups.items():
+            if len(items) < max(1, int(min_group)):
+                continue
+            items.sort(key=lambda o: str(o.get("observed_at_utc") or ""))
+            first = items[0]
+            try:
+                claimed = self.create_object_from_observation(
+                    str(first["observation_uid"]),
+                    name=category,
+                    category=category,
+                    actor="system",
+                )
+            except Exception:  # noqa: BLE001 - 单组失败不影响其它组
+                log.warning("自动归并 %s 失败", category, exc_info=True)
+                continue
+            created += 1
+            # 这是显式的"归类"动作（用户点击/系统清理），允许按类别合并
+            extra = self.merge_identical_pending(
+                claimed["object_uid"], allow_category_only=True
+            )
+            merged_total += int(extra.get("merged") or 0)
+        return {
+            "ok": True,
+            "groups": plan,
+            "objects_created": created,
+            "observations_merged": merged_total,
+            "pending_left": len(self.store.unassigned_observations(limit=limit)),
+        }
 
     def claim_existing(
         self,

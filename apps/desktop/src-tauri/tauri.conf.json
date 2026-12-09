@@ -7,19 +7,8 @@
     "frontendDist": "../web-shell"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Findy",
-        "width": 1180,
-        "height": 780,
-        "minWidth": 760,
-        "minHeight": 560,
-        "center": true,
-        "resizable": true,
-        "visible": false
-      }
-    ],
+    "withGlobalTauri": true,
+    "windows": [],
     "security": {
       "csp": null
     }
@@ -33,8 +22,8 @@
       "icons/256x256.png",
       "icons/icon.ico"
     ],
-    "shortDescription": "Findy · 物品记忆",
-    "longDescription": "记住每一件物品，需要时找到它。桌面端连接树莓派上的 Findy 服务。",
+    "shortDescription": "Findy - 物品记忆",
+    "longDescription": "记住每一件物品，需要时找到它。桌面端自动发现并连接树莓派上的 Findy 服务。",
     "windows": {
       "nsis": {
         "installMode": "currentUser",

@@ -129,7 +129,10 @@ def test_continuous_capture_is_decoupled_and_task_state_persists(
     assert first["started"] is True
     second = service.start()
     assert second["started"] is False, "不允许重复创建采集任务"
-    deadline = time.time() + 8
+    # 12 次采集、间隔 0.2s，理论 2.4s；但每轮含检测与隐私处理，机器繁忙时
+    # （例如同时跑全量测试）单轮可能慢到 1s 以上。放宽到 30s 仍能证明"持续采集"，
+    # 且不会因为机器负载而假失败。
+    deadline = time.time() + 30
     while time.time() < deadline and service.state.cycles < 12:
         time.sleep(0.1)
     service.stop()

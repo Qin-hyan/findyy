@@ -142,3 +142,87 @@ SmartScreen 对**未签名且没有下载量声誉**的新程序一律拦；与�
 | 地址 | 启动脚本默认 `127.0.0.1:8765`，可传参或改脚本里的 `FINDY_PI_URL` |
 | 卸载 | 直接删除文件夹 |
 | 配置 | 无外部配置；地址来自环境变量或命令行参数 |
+---
+
+## 8. 安装报错 "Error writing temporary file"（2026-12-05 实测）
+
+### 8.1 现象
+
+在 SmartScreen 上点「更多信息 → 仍要运行」后，NSIS 安装器弹出：
+
+> NSIS Error — Error writing temporary file. Make sure your temp folder is valid.
+
+### 8.2 排查结果
+
+| 检查 | 结果 |
+|---|---|
+| `%TEMP%` | `C:\Users\<user>\AppData\Local\Temp`，存在 |
+| 用户写权限 | `<user>:(I)(F)`，实测可写入 |
+| 磁盘空间 | 120.9 GB 可用 |
+| 安装包完整性 | 1.25 MB，SHA-256 `63AAD473…66AB8D`，与构建产物一致 |
+| **静默安装实测** | 把安装包复制到短路径 `D:\findy-setup.exe` 后执行 `/S`，**exit=0，安装成功** |
+
+结论：**安装包本身没问题**。交互运行时失败，最可能是 SmartScreen「仍要运行」这条路径下
+解压到临时目录被拦（Defender 对刚被放行的未签名程序常做二次扫描），与路径长度、TEMP 权限无关。
+
+### 8.3 可行的安装方式（按推荐顺序）
+
+1. **直接用已经装好的**：本次已静默安装到 `%LOCALAPPDATA%\Findy`，桌面与开始菜单都有快捷方式；
+2. 自己重装：把安装包**复制到桌面等短路径**再双击（避免长路径 + 临时目录组合问题）；
+3. 静默安装：`Findy_0.1.0_x64-setup.exe /S`；
+4. 免安装：`dist/findy-desktop-portable.zip`。
+
+### 8.4 本次安装结果（可核验）
+
+| 项 | 值 |
+|---|---|
+| 程序目录 | `C:\Users\<user>\AppData\Local\Findy` |
+| 主程序 | `findy-desktop.exe`（3.35 MB） |
+| 卸载程序 | `uninstall.exe` |
+| WebView2 加载器 | `WebView2Loader.dll` |
+| 快捷方式 | 桌面 `Findy.lnk`、开始菜单 `Programs\Findy.lnk` |
+| 卸载注册项 | `HKCU\...\Uninstall` → DisplayName `Findy` 0.1.0 |
+
+> 启动验证仍需用户在桌面会话完成（本执行环境禁用命名管道，WebView2 无法初始化）。
+---
+
+## 9. 连接自动化（2026-12-05 晚，修 bug + 重做）
+
+### 9.1 发现并修复的 bug
+
+用户首次运行桌面端，窗口显示的是打包的「正在连接 Findy」占位页 —— 说明**根本没去加载 Pi 地址**。
+
+原因：`tauri.conf.json` 里预声明了 `app.windows[0]`，Tauri 启动时先按配置建好这个窗口
+（加载 `frontendDist` 占位页），随后 `setup` 里 `get_webview_window("main")` 拿到的是这个
+已存在的窗口，只做了 `show()`，**从未导航到外链**。
+
+修复：`app.windows` 置空，窗口统一在 `setup` 里创建（先加载连接页，再按探测结果导航）。
+
+### 9.2 连接策略（尽量不用人工）
+
+| 顺序 | 候选 |
+|---|---|
+| 1 | 命令行参数 / `FINDY_PI_URL` |
+| 2 | 上次成功地址（`%APPDATA%\Findy\config.json`） |
+| 3 | mDNS `findy.local:8765` |
+| 4 | 本机 `127.0.0.1:8765` |
+| 5 | **并发扫描本机所在 /24 网段的 8765 端口**，请求 `/api/health` 判定 |
+
+找到即写入配置并导航；找不到则显示连接页：手动输入（一次即记住）、「重新扫描」、
+**每 6 秒自动重试**。托盘菜单也加了「重新扫描并连接」。
+
+### 9.3 验证
+
+| 项 | 结果 |
+|---|---|
+| Rust 单测 | ✅ 5 例通过（normalize、probe 200/404/端口关闭、候选列表） |
+| release 构建 + NSIS 打包 | ✅ exit=0 |
+| 静默安装到本机 | ✅ `%LOCALAPPDATA%\Findy\findy-desktop.exe`（3.42 MB，SHA-256 前缀 `4A3147452E6B17B8`） |
+| 实机自动发现 | `NOT VERIFIED`：Pi 当前不在同一网络（扫描 10.0.0.0/24 仅见网关），无法端到端验证 |
+| 手动输入地址 | `NOT VERIFIED`（需桌面会话点击） |
+
+### 9.4 Pi 侧建议（下次联网时做）
+
+1. 装 avahi：`sudo apt install avahi-daemon`，并把主机名设为 `findy`，
+   客户端就能靠 `findy.local` 直接找到，不依赖网段扫描；
+2. 固定 IP 或用路由器 DHCP 保留，避免地址漂移。

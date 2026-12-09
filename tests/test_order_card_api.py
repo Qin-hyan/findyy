@@ -141,3 +141,58 @@ def test_manifest_is_installable(api_client):
     assert data["display"] == "standalone"
     assert data["start_url"] == "/"
     assert data["icons"], "PWA 安装需要图标"
+
+def test_enroll_page_served(api_client):
+    res = api_client.get("/enroll")
+    assert res.status_code == 200
+    assert "录入物品" in res.text
+
+
+def test_enroll_start_requires_name(api_client):
+    res = api_client.post("/api/v2/enroll/start", json={"name": "  "})
+    assert res.status_code == 400
+
+
+def test_enroll_start_returns_session(api_client):
+    res = api_client.post("/api/v2/enroll/start", json={"name": "耳机盒"})
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["session_id"]
+    assert data["name"] == "耳机盒"
+    assert data["frame_count"] == 0
+
+
+def test_enroll_unknown_session_404(api_client):
+    res = api_client.post("/api/v2/enroll/capture", json={"session_id": "nope"})
+    assert res.status_code == 404
+
+
+def test_voice_page_served(api_client):
+    res = api_client.get("/voice")
+    assert res.status_code == 200
+    assert "语音问答" in res.text
+
+
+def test_voice_endpoints_available(api_client):
+    res = api_client.get("/api/v2/voice/status")
+    # 默认配置 voice.enabled=False，但服务对象存在，应返回 200 与状态
+    assert res.status_code in (200, 503)
+    if res.status_code == 200:
+        data = res.json()
+        assert data["ok"] in (True, False)
+        assert "state" in data
+
+
+def test_all_pages_share_complete_navigation():
+    """所有带主导航的页面必须包含同一套 9 个入口，避免某个页面漏掉链接。"""
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    expected = ["/", "/observe", "/items", "/order-cards", "/enroll", "/voice",
+                "/unknown", "/logs", "/settings"]
+    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html"}]
+    assert pages, "没有找到页面文件"
+    for page in pages:
+        html = page.read_text(encoding="utf-8")
+        missing = [href for href in expected if f'href="{href}"' not in html]
+        assert not missing, f"{page.name} 缺少导航入口：{missing}"

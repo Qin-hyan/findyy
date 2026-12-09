@@ -161,6 +161,58 @@ class SuperresConfig:
 
 
 @dataclass
+@dataclass
+class RetentionConfig:
+    """数据保留：过期抓拍自动清理（默认 14 天，永远保留被引用的帧）。"""
+
+    enabled: bool = True
+    keep_days: int = 14
+    run_interval_seconds: float = 3600.0
+
+
+@dataclass
+class BackupConfig:
+    """数据库每日备份（sqlite backup API，保留最近 N 份）。"""
+
+    enabled: bool = True
+    keep: int = 7
+    dir: str = ""
+    run_interval_seconds: float = 21600.0
+
+
+@dataclass
+class EmbeddingConfig:
+    """轻量外观嵌入（MobileNetV2 ONNX，约 13MB；不使用 DINOv2/OWLv2）。
+
+    * `enabled`：开启后为每条观察保存视觉指纹；
+    * `link_threshold`：跨类别也判为"同一物品"的余弦阈值；
+    * `score_weight`：身份评分里外观占比。
+    """
+
+    enabled: bool = False
+    model_path: str = "models/mobilenet_v2.onnx"
+    link_threshold: float = 0.82
+    merge_threshold: float = 0.60
+    score_weight: float = 0.20
+
+
+@dataclass
+class VoiceConfig:
+    """语音交互（唤醒 + 提问）。
+
+    * `vosk_model_dir`：Vosk 中文小模型目录（离线识别，约 42MB）；
+    * `input_device`：arecord 设备名（留空用默认；Pi 上是 USB 相机的麦克风）；
+    * `tts`：发音在哪做——`desktop` 表示由桌面端 speechSynthesis 朗读（当前方案）。
+    """
+
+    enabled: bool = False
+    vosk_model_dir: str = "models/vosk-model-small-cn"
+    input_device: str = ""
+    wake_words: str = "芬迪,findy,凡迪"
+    tts: str = "desktop"
+
+
+@dataclass
 class VisionConfig:
     """模型职责：VLM 主识别；OWLv2/DINOv2 可选，不阻塞采集。"""
 
@@ -183,6 +235,17 @@ class VisionConfig:
     v2_match_margin: float = 0.08
     v2_max_candidates: int = 3
     v2_auto_link_existing: bool = True
+    # 自动建物品（2026-12-05 用户决定）：识别置信度达标且没有同类物品时，
+    # 直接用模型给的类别建 Object，不再要求人工逐个认领；已有同类物品则自动关联
+    # （位置变化即"移动"）。默认关闭，显式开启后才产生自动记忆。
+    # 变化区域裁剪识别（detail pass）：整图识别对小白物体不友好（实测漏掉白色耳机盒），
+    # 先用本地变化检测找区域，裁剪放大后再单独识别。默认关闭。
+    vlm_detail_enabled: bool = False
+    vlm_detail_max_regions: int = 3
+    vlm_detail_min_crop_px: int = 320
+    v2_auto_create_enabled: bool = False
+    v2_auto_create_threshold: float = 0.60
+    v2_auto_link_same_category: bool = True
     v2_cloud_upload_authorized: bool = False
 
 
@@ -343,6 +406,10 @@ class Config:
     privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
     superres: SuperresConfig = field(default_factory=SuperresConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
+    embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
+    retention: RetentionConfig = field(default_factory=RetentionConfig)
+    backup: BackupConfig = field(default_factory=BackupConfig)
     architecture: ArchitectureConfig = field(default_factory=ArchitectureConfig)
     processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
@@ -428,6 +495,10 @@ class Config:
                 "vlm_min_interval_seconds": self.vision.vlm_min_interval_seconds,
                 "scene_change_threshold": self.vision.scene_change_threshold,
                 "v2_auto_link_existing": self.vision.v2_auto_link_existing,
+        "vlm_detail_enabled": self.vision.vlm_detail_enabled,
+        "vlm_detail_max_regions": self.vision.vlm_detail_max_regions,
+        "v2_auto_create_enabled": self.vision.v2_auto_create_enabled,
+        "v2_auto_create_threshold": self.vision.v2_auto_create_threshold,
                 "v2_cloud_upload_authorized": self.vision.v2_cloud_upload_authorized,
             },
             "architecture": {
