@@ -8,7 +8,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-OUT = r"D:\Findyy\Findyy_一页纸结论_2026-10.docx"
+OUT = r"<repo>\Findyy_一页纸结论_2026-10.docx"
 NAVY = RGBColor(0x1F, 0x3A, 0x5F)
 TEAL = RGBColor(0x2A, 0x9D, 0x8F)
 GRAY = RGBColor(0x6B, 0x72, 0x80)
