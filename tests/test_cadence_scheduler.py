@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(r"<repo>")))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from findy.refactor.pipeline import V8CaptureService  # noqa: E402
 from findy.sources import CaptureMeta, Frame  # noqa: E402

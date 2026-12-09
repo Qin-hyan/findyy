@@ -11,7 +11,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, r"<repo>\tools")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "tools"))
 import camera_daemon as cd  # noqa: E402
 
 
