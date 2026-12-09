@@ -87,9 +87,11 @@ def build_diagnostics(cfg: Any, db: Any, *, now: datetime | None = None) -> dict
                 ((now - timedelta(hours=1)).strftime(TS_FORMAT),),
             ).fetchone()["c"]
         )
+        # 只统计成功识别，且时间口径与其它项一致（避免出现 total < 24h 的矛盾）
         vision_24h = int(
             conn.execute(
-                "SELECT COUNT(*) c FROM vision_results WHERE created_at_utc >= ?", (since_iso,)
+                "SELECT COUNT(*) c FROM vision_results WHERE status='ok' AND created_at_utc >= ?",
+                (since_iso,),
             ).fetchone()["c"]
         )
         failed_recent = int(

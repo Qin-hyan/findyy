@@ -87,17 +87,42 @@ Type=simple
 User=$RUN_USER
 WorkingDirectory=$REPO_DIR
 Environment=PYTHONPATH=$REPO_DIR
+# —— SD 卡抗损坏加固 ——
+# 1) 运行时绝不向 SD 写 .pyc（断电时 pyc 写残是上次崩溃的导火索）
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPYCACHEPREFIX=/tmp/findy-pycache
 ExecStart=$REPO_DIR/.venv/bin/python -m findy --config config/findy.pi.yaml serve
 Restart=always
-RestartSec=3
-StandardOutput=append:$REPO_DIR/data/findy.stdout.log
-StandardError=append:$REPO_DIR/data/findy.stderr.log
+RestartSec=5
+# 2) 崩溃最多每 120s 重试 5 次，避免"启动即崩"时每 3 秒疯狂刷盘（上次刷到 319 次）
+StartLimitIntervalSec=120
+StartLimitBurst=5
+# 3) 日志进 systemd journal（配 Storage=volatile 即写内存），不再 append 到 SD 卡
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
+
+# 4) 日志只写内存，不落盘（进一步减少 SD 写放大）
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/findy-volatile.conf <<'JOURNAL'
+[Journal]
+Storage=volatile
+SystemMaxUse=64M
+RuntimeMaxUse=48M
+JOURNAL
+
+# 5) 根分区挂载加 noatime（读文件不再更新访问时间，减少元数据写）
+if grep -q 'mmcblk0p2' /etc/fstab 2>/dev/null && ! grep -q 'noatime' /etc/fstab; then
+  sed -i 's/\(\s\)defaults\(\s\)/\1defaults,noatime\2/' /etc/fstab || true
+fi
+
 systemctl enable --now findy
+systemctl restart systemd-journald || true
 
 echo "== 6/6 网络能力（多 Wi-Fi + 兜底热点）=="
 if [ "$WITH_TAILSCALE" -eq 1 ]; then

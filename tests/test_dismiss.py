@@ -113,3 +113,98 @@ def test_bulk_dismiss_non_objects(v8):
     assert result["dismissed"] == 2
     left = v8.store.unassigned_observations(limit=50)
     assert len(left) == 1 and left[0]["category"] == "耳机盒"
+
+@pytest.fixture()
+def same_frame_env(tmp_path):
+    from findy.config import Config
+    from findy.db import Database
+    from findy.refactor.capture import V8CaptureEngine
+
+    cfg = Config()
+    cfg.app.data_dir = str(tmp_path / "data")
+    cfg.app.db_path = str(tmp_path / "data" / "sf.sqlite")
+    cfg.app.images_dir = str(tmp_path / "data" / "images")
+    cfg.app.crops_dir = str(tmp_path / "data" / "crops")
+    cfg.privacy.use_yolo = False
+    cfg.privacy.detect_faces = False
+    cfg.privacy.detect_people = False
+    cfg.privacy.detect_screens = False
+    cfg.superres.enabled = False
+    cfg.retention.enabled = False
+    cfg.backup.enabled = False
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    db.init_schema()
+    return cfg, db, V8CaptureEngine(cfg, db)
+
+
+def _new_capture(db, engine) -> int:
+    import io as _io
+
+    from PIL import Image as _Image
+
+    from findy.sources import CaptureMeta
+
+    buf = _io.BytesIO()
+    _Image.new("RGB", (160, 120), (150, 150, 150)).save(buf, format="JPEG", quality=80)
+    meta = CaptureMeta(
+        source="upload", source_ref="sf.jpg", camera_name="t", time_synced=True,
+        time_source="host", captured_at_utc="2026-12-09T01:00:00Z",
+        captured_at_local="2026-12-09 09:00:00", epoch_s=1.0,
+    )
+    res = engine.capture(buf.getvalue(), meta, enqueue=False, cloud_authorized=False)
+    return int(res["capture"]["id"])
+
+
+def test_assign_rejects_same_frame_duplicate(same_frame_env):
+    """同一帧两个框不能挂同一个物品（防止移动次数/证据失真）。"""
+    cfg, db, engine = same_frame_env
+    cap = _new_capture(db, engine)
+    from findy.refactor.store import V8Store
+
+    store = V8Store(db)
+    obj = store.create_object(display_name="纸盒", category="纸盒", user_confirmed=True)
+    with db.connect() as conn:
+        for uid in ("obs-a", "obs-b"):
+            conn.execute(
+                "INSERT INTO observations(observation_uid, capture_id, observed_at_utc, image_path,"
+                " bbox_norm, category, confidence, recognition_status, identity_status, created_at_utc)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (uid, cap, "2026-12-09T01:00:00Z", "", "0.1,0.1,0.2,0.2", "纸盒", 0.9,
+                 "recognized", "unresolved", "2026-12-09T01:00:00Z"),
+            )
+    store.assign_observation("obs-a", obj["object_uid"])
+    with pytest.raises(ValueError):
+        store.assign_observation("obs-b", obj["object_uid"])
+
+
+def test_cleanup_same_frame_keeps_best(same_frame_env):
+    cfg, db, engine = same_frame_env
+    cap = _new_capture(db, engine)
+    from findy.refactor.store import V8Store
+
+    store = V8Store(db)
+    obj = store.create_object(display_name="纸盒", category="纸盒", user_confirmed=True)
+    with db.connect() as conn:
+        for uid, conf in (("obs-a", 0.9), ("obs-b", 0.7), ("obs-c", 0.5)):
+            conn.execute(
+                "INSERT INTO observations(observation_uid, capture_id, observed_at_utc, image_path,"
+                " bbox_norm, category, confidence, recognition_status, identity_status,"
+                " object_uid, created_at_utc) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (uid, cap, "2026-12-09T01:00:00Z", "", "0.1,0.1,0.2,0.2", "纸盒", conf,
+                 "recognized", "linked", obj["object_uid"], "2026-12-09T01:00:00Z"),
+            )
+
+    from findy.refactor.runtime import V8Runtime
+
+    runtime = V8Runtime(cfg, db)
+    dry = runtime.identity.cleanup_same_frame_duplicates(dry_run=True)
+    assert dry["groups"] == 1 and dry["unassigned"] == 2
+
+    result = runtime.identity.cleanup_same_frame_duplicates(dry_run=False)
+    assert result["unassigned"] == 2
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT observation_uid FROM observations WHERE object_uid=?", (obj["object_uid"],)
+        ).fetchall()
+    assert [r["observation_uid"] for r in rows] == ["obs-a"], "应保留置信度最高的框"

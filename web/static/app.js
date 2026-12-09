@@ -3658,6 +3658,39 @@ async function loadLongTermMemory() {
   });
 }
 
+async function askHomeQuestion(question) {
+  const box = $("home-answer");
+  if (!box) return;
+  box.hidden = false;
+  box.innerHTML = '<p class="ha-empty">正在找…</p>';
+  try {
+    const data = await api("/api/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: question }),
+    });
+    const top = (data.results || [])[0] || null;
+    if (!top) {
+      box.innerHTML = `<p class="ha-text">${escapeHtml(data.answer || "没有找到记录")}</p>`;
+      return;
+    }
+    const evidence = top.evidence_image_url
+      ? `<div class="ha-media"><img src="${escapeHtml(top.evidence_image_url)}" alt="证据图" loading="lazy" />${bboxOverlay(top.bbox_norm)}</div>`
+      : "";
+    const ambiguous = data.status === "ambiguous" ? '<span class="ha-badge">有多个可能</span>' : "";
+    box.innerHTML = `
+      <p class="ha-text">${escapeHtml(data.answer || "")}${ambiguous}</p>
+      ${evidence}
+      <div class="ha-actions">
+        <a href="/items?q=${encodeURIComponent(top.label || question)}">查看这个物品</a>
+        <button type="button" data-ha-again>再问一次</button>
+      </div>`;
+    box.querySelector("[data-ha-again]")?.addEventListener("click", () => askHomeQuestion(question));
+  } catch (error) {
+    box.innerHTML = `<p class="ha-text">查询失败：${escapeHtml(error.message || String(error))}</p>`;
+  }
+}
+
 async function loadHome() {
   const form = $("home-search-form");
   const input = $("home-search-input");
@@ -3666,7 +3699,7 @@ async function loadHome() {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const q = (input?.value || "").trim();
-      if (q) location.href = `/items?q=${encodeURIComponent(q)}`;
+      if (q) askHomeQuestion(q);
       else input?.focus();
     });
   }

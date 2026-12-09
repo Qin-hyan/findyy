@@ -258,13 +258,40 @@ def _answer_last_seen_v8(
     if not name:
         return None
     objects = store.list_objects(limit=500)
-    matched = [
-        o for o in objects
-        if (name and (name in (o.get("display_name") or "") or (o.get("display_name") or "") in name))
-        or (plan.class_zh and (o.get("category") or "") == plan.class_zh)
-    ]
+
+    def _match_score(obj: dict) -> float:
+        """名字匹配打分：精确 > 长度接近的子串 > 类别包含。
+
+        之前用"子串包含"直接判断，导致问"鼠标"会命中"黑色鼠标垫"并答错物品。
+        这里按匹配质量排序：完全相等最高；子串匹配按"名字长度与查询长度的差"
+        递减（越接近越可信）；类别精确匹配作为强信号。
+        """
+        display = str(obj.get("display_name") or "")
+        category = str(obj.get("category") or "")
+        if display == name or category == name:
+            return 100.0
+        score = 0.0
+        for value, base in ((display, 60.0), (category, 45.0)):
+            if not value:
+                continue
+            if name in value or value in name:
+                score = max(score, base - abs(len(value) - len(name)) * 6.0)
+        return max(0.0, score)
+
+    scored = [(_match_score(o), o) for o in objects]
+    scored = [(s, o) for s, o in scored if s > 0]
+    if plan.class_zh:
+        for idx, (score, obj) in enumerate(scored):
+            if str(obj.get("category") or "") == plan.class_zh:
+                scored[idx] = (max(score, 80.0), obj)
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    best_score = scored[0][0]
+    # 只保留与最佳匹配同档的候选，避免把"鼠标垫"当成"鼠标"的答案
+    matched = [o for score, o in scored if score >= max(50.0, best_score - 15.0)]
     if plan.color:
-        colored = [o for o in matched if o.get("color") == plan.color]
+        colored = [o for o in matched if str(o.get("color") or "") == plan.color]
         matched = colored or matched
     matched = [o for o in matched if o.get("last_observation")] or matched
     if not matched:
@@ -305,12 +332,33 @@ def _answer_last_seen_v8(
         })
 
     results.sort(key=lambda r: str(r.get("time_utc") or ""), reverse=True)
+
+    # 呈现层去重（用户 2026-12-09 原则）：同名物品只给一条结果，
+    # 否则"头戴式耳机"会返回 6 条，用户看到的是噪音而不是答案。
+    def _label_key(item: dict) -> str:
+        return str(item.get("label") or item.get("class_zh") or "").strip()
+
+    deduped: list[dict] = []
+    seen: dict[str, dict] = {}
+    for item in results:
+        key = _label_key(item)
+        if key in seen:
+            kept = seen[key]
+            kept["sightings"] = int(kept.get("sightings") or 0) + int(item.get("sightings") or 0)
+            kept["_merged_count"] = int(kept.get("_merged_count") or 1) + 1
+            continue
+        seen[key] = item
+        deduped.append(item)
+    results = deduped
+
     top = results[0]
+    merged = int(top.get("_merged_count") or 1)
+    suffix = f"（同名记录合并了 {merged} 个）" if merged > 1 else ""
     if len(results) > 1:
         status = "ambiguous"
         answer_text = (
-            f"找到 {len(results)} 个可能的「{top['label']}」，最可能是「{top['label']}」："
-            f"最后出现在「{top['zone']}」，{top['time_local']}（{top['time_ago']}）。"
+            f"最可能是「{top['label']}」：最后出现在「{top['zone']}」，"
+            f"{top['time_local']}（{top['time_ago']}）{suffix}。"
         )
     else:
         status = "found"
@@ -318,6 +366,7 @@ def _answer_last_seen_v8(
             f"「{top['label']}」最后出现在「{top['zone']}」，"
             f"时间 {top['time_local']}（{top['time_ago']}）。"
             f"依据：最近一次记录（置信度 {top['confidence']:.2f}），共记录 {top['sightings']} 次。"
+            f"{suffix}"
         )
     return {
         "ok": True,
@@ -632,85 +681,82 @@ def _answer_presence(db: Database, cfg: Config, catalog: ObjectCatalog, plan: Qu
 
 
 def _answer_list(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict:
-    captures = db.list_captures(limit=5)
-    if not captures:
+    """回答"桌上都有哪些东西"：基于 v8 的 observations（不是 legacy detections）。
+
+    之前查的是 legacy `detections` 表——v8 下该表是空的，所以永远答"没有识别到物品"。
+    """
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT c.id AS cid, c.captured_at_local, c.captured_at_utc,"
+            "       COUNT(o.id) AS n"
+            " FROM captures c JOIN observations o ON o.capture_id = c.id"
+            " WHERE o.object_uid IS NOT NULL"
+            " GROUP BY c.id ORDER BY c.id DESC LIMIT 1"
+        ).fetchone()
+        if row is not None:
+            obs_rows = conn.execute(
+                "SELECT category, region_name, confidence, capture_id, image_path"
+                " FROM observations WHERE capture_id=? AND object_uid IS NOT NULL"
+                " ORDER BY confidence DESC LIMIT 30",
+                (int(row["cid"]),),
+            ).fetchall()
+        else:
+            obs_rows = []
+        total_objects = int(
+            conn.execute("SELECT COUNT(*) c FROM objects WHERE status='ACTIVE'").fetchone()["c"]
+        )
+
+    if row is None:
+        legacy = _answer_list_legacy(db, cfg, catalog, plan)
+        if legacy is not None:
+            return legacy
         return {
             "ok": True,
             "status": "empty",
-            "answer": "还没有任何抓拍记录，先让摄像头拍一张或启动自动采集。",
+            "answer": (
+                f"最近还没有「物品+位置」的记录（库里已有 {total_objects} 件物品）。"
+                "等下一次识别完成后就能列出画面里的东西。"
+            ),
             "results": [],
             "notes": [],
             "suggestions": _suggestions(catalog),
         }
-    target = None
-    for cap in captures:
-        if int(cap.get("det_count") or 0) > 0:
-            target = cap
-            break
-    if target is None:
-        cap = captures[0]
-        when = cap.get("captured_at_local") or local_display(cap.get("captured_at_utc"), cfg.app.tz) or "时间未知"
-        return {
-            "ok": True,
-            "status": "empty",
-            "answer": f"最近一次抓拍（{when}）没有识别到物品。可能是画面里没有词表内的物品，或光线/距离不理想。",
-            "results": [],
-            "notes": [],
-            "suggestions": _suggestions(catalog),
-        }
-    dets = db.detections_for_capture(int(target["id"]))
-    items = []
-    seen = set()
-    for d in dets:
-        key = (d.get("name_zh"), d.get("region_name"))
-        if key in seen:
+
+    when = row["captured_at_local"] or local_display(row["captured_at_utc"], cfg.app.tz) or "时间未知"
+    items: list[dict] = []
+    seen: set[str] = set()
+    for obs in obs_rows:
+        label = str(obs["category"] or "").strip()
+        if not label or label in seen:
             continue
-        seen.add(key)
+        seen.add(label)
         items.append(
             {
-                "class_zh": d.get("name_zh"),
-                "confidence": round(float(d.get("conf") or 0), 4),
-                "zone": d.get("region_name") or "未分区",
-                "source_kind": d.get("source_kind") or "unknown",
-                "crop_url": f"/api/detections/{d.get('id')}/crop?enhanced=1",
-                "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
+                "label": label,
+                "zone": obs["region_name"] or "未分区",
+                "time_local": when,
+                "confidence": float(obs["confidence"] or 0),
+                "capture_id": obs["capture_id"],
             }
         )
-    if plan.region:
-        items = [i for i in items if i["zone"] == plan.region]
-    when = target.get("captured_at_local") or local_display(target.get("captured_at_utc"), cfg.app.tz) or "时间未知"
     if not items:
-        answer = f"最近一次有物品的抓拍（{when}）里没有符合条件的结果。"
-    else:
-        grouped: dict[str, list[str]] = {}
-        for i in items:
-            grouped.setdefault(i["class_zh"], [])
-            if i["zone"] not in grouped[i["class_zh"]]:
-                grouped[i["class_zh"]].append(i["zone"])
-        parts = []
-        for cls, zones in grouped.items():
-            if len(zones) == 1:
-                parts.append(f"{cls}（{zones[0]}）")
-            else:
-                parts.append(f"{cls}（{'、'.join(zones)}，共 {len(zones)} 处）")
-        answer = f"最近一次抓拍（{when}）识别到：" + "、".join(parts) + "。"
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次识别（{when}）没有识别到物品。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    names = "、".join(f"「{it['label']}」（{it['zone']}）" for it in items[:8])
     return {
         "ok": True,
         "status": "found",
-        "answer": answer,
-        "results": [
-            {
-                "capture_id": target["id"],
-                "time_local": when,
-                "evidence_image_url": f"/api/captures/{target['id']}/image",
-                "items": items,
-            }
-        ],
+        "answer": f"最近一次识别（{when}）看到 {len(items)} 种物品：{names}。",
+        "results": items,
         "notes": [],
         "suggestions": _suggestions(catalog),
     }
-
-
 def _answer_help(catalog: ObjectCatalog) -> dict:
     examples = catalog.example_queries or ["我的钥匙最后出现在哪里？", "红色杯子在哪？", "桌上都有哪些东西？"]
     answer = (
@@ -730,14 +776,21 @@ def _not_found(
     notes: list[str] | None = None,
 ) -> dict:
     existing = []
-    if plan.class_zh:
-        with db.connect() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT oc.name_zh FROM tracks t JOIN object_classes oc ON oc.id=t.class_id"
-                " WHERE t.status='active' ORDER BY oc.name_zh LIMIT 30"
-            ).fetchall()
-        existing = [r["name_zh"] for r in rows]
-    hint = f"当前已记录：{'、'.join(existing[:8])}。" if existing else "当前还没有任何物品记录。"
+    total_objects = 0
+    with db.connect() as conn:
+        # v8 物品存在 objects 表（legacy 的 tracks 表在 v8 下是空的，
+        # 之前用它判断"有没有记录"，导致明明有 194 件物品却说"还没有任何记录"）
+        row = conn.execute("SELECT COUNT(*) c FROM objects WHERE status='ACTIVE'").fetchone()
+        total_objects = int(row["c"] if row else 0)
+        rows = conn.execute(
+            "SELECT DISTINCT display_name FROM objects WHERE status='ACTIVE'"
+            " ORDER BY updated_at_utc DESC LIMIT 12"
+        ).fetchall()
+        existing = [r["display_name"] for r in rows if r["display_name"]]
+    if existing:
+        hint = f"当前已记录 {total_objects} 件物品，例如：{'、'.join(existing[:8])}。"
+    else:
+        hint = "当前还没有任何物品记录。"
     answer = f"{reason}。{hint}可能原因：物品不在摄像头视野内、词表未覆盖该物品，或还没有采集到。"
     return {
         "ok": True,
@@ -807,3 +860,82 @@ def answer(
     except Exception:
         payload["query_log_id"] = None
     return payload
+
+
+def _answer_list_legacy(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict | None:
+    """legacy 链路（detections 表）的"桌上有什么"，供旧 pipeline 兼容使用。
+
+    v8 是产品主路径；这里只在 v8 没有任何 observation 时兜底，避免旧数据/旧测试失效。
+    """
+    captures = db.list_captures(limit=5)
+    if not captures:
+        return None
+    target = None
+    for cap in captures:
+        if int(cap.get("det_count") or 0) > 0:
+            target = cap
+            break
+    if target is None:
+        cap = captures[0]
+        when = (
+            cap.get("captured_at_local")
+            or local_display(cap.get("captured_at_utc"), cfg.app.tz)
+            or "时间未知"
+        )
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次抓拍（{when}）没有识别到物品。可能是画面里没有词表内的物品，或光线/距离不理想。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    dets = db.detections_for_capture(int(target["id"]))
+    items: list[dict] = []
+    seen: set[tuple] = set()
+    for d in dets:
+        key = (d.get("name_zh"), d.get("region_name"))
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append(
+            {
+                "class_zh": d.get("name_zh"),
+                "label": d.get("name_zh"),
+                "confidence": round(float(d.get("conf") or 0), 4),
+                "zone": d.get("region_name") or "未分区",
+                "capture_id": target["id"],
+            }
+        )
+    if plan.region:
+        items = [i for i in items if i["zone"] == plan.region]
+    when = (
+        target.get("captured_at_local")
+        or local_display(target.get("captured_at_utc"), cfg.app.tz)
+        or "时间未知"
+    )
+    if not items:
+        return {
+            "ok": True,
+            "status": "empty",
+            "answer": f"最近一次有物品的抓拍（{when}）里没有符合条件的结果。",
+            "results": [],
+            "notes": [],
+            "suggestions": _suggestions(catalog),
+        }
+    grouped: dict[str, list[str]] = {}
+    for item in items:
+        grouped.setdefault(str(item["class_zh"]), [])
+        if item["zone"] not in grouped[str(item["class_zh"])]:
+            grouped[str(item["class_zh"])].append(item["zone"])
+    parts = []
+    for cls, zones in grouped.items():
+        parts.append(f"{cls}（{'、'.join(zones)}）")
+    return {
+        "ok": True,
+        "status": "found",
+        "answer": f"最近一次抓拍（{when}）识别到：" + "、".join(parts) + "。",
+        "results": items,
+        "notes": [],
+        "suggestions": _suggestions(catalog),
+    }

@@ -120,3 +120,24 @@ def test_status_shape(env):
 
 def test_network_available_returns_bool():
     assert isinstance(network_available(timeout_s=1.0), bool)
+
+
+def test_retry_skips_captures_without_image(env, monkeypatch):
+    """图片被清理的帧不应进入补识别队列，并自动标记 skipped。"""
+    cfg, db, capture = env
+    cid = _make_capture(db, capture, "failed")
+    with db.connect() as conn:
+        conn.execute("UPDATE captures SET file_path='' WHERE id=?", (cid,))
+
+    monkeypatch.setattr("findy.refactor.retry.network_available", lambda timeout_s=2.0: True)
+    vision = FakeVision()
+    service = RetryService(cfg, db, vision)
+    result = service.run()
+    assert vision.calls == [], "没有图片的帧不应触发识别"
+    assert result["due"] in (0, 1)
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT processing_status, skip_reason FROM captures WHERE id=?", (cid,)
+        ).fetchone()
+    assert row["processing_status"] == "skipped"
+    assert row["skip_reason"] == "image_cleaned"

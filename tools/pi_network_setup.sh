@@ -52,7 +52,7 @@ if nmcli -t -f NAME connection show | grep -qx "$AP_NAME"; then
   echo "   已存在，跳过"
 else
   nmcli connection add type wifi ifname wlan0 con-name "$AP_NAME" \
-    autoconnect yes autoconnect-priority -10 \
+    autoconnect yes connection.autoconnect-priority -10 \
     ssid "$AP_SSID" 802-11-wireless.mode ap 802-11-wireless.band bg \
     ipv4.method shared wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$AP_PASSWORD" >/dev/null
   echo "   已创建：SSID=$AP_SSID 密码=$AP_PASSWORD（只在没有已知网络时启用）"

@@ -1,5 +1,4 @@
 """Object Identity Engine v8.
-
 Hard separation:
 - Observation is created before identity and may stay unresolved forever.
 - Object is created only by a user claim (or an explicit legacy migration of a
@@ -8,7 +7,12 @@ Hard separation:
   an already confirmed Object, never to creation.
 """
 
+
 from __future__ import annotations
+
+import logging
+
+log = logging.getLogger(__name__)
 
 import json
 import math
@@ -540,9 +544,14 @@ class ObjectIdentityEngine:
                         skipped_embedding += 1
                         continue
             with self.db.connect() as conn:
-                self.store.assign_observation(
-                    obs_uid, object_uid, identity_status="merged_identical", conn=conn
-                )
+                try:
+                    self.store.assign_observation(
+                        obs_uid, object_uid, identity_status="merged_identical", conn=conn
+                    )
+                except ValueError:
+                    # 同帧已经有该物品的框（target_captures 是循环开始时的快照，
+                    # 合并过程中会新增帧），跳过即可，不能中断整批归并
+                    continue
                 self.store.add_event(
                     event_type="observation_merged_identical",
                     object_uid=object_uid,
@@ -552,6 +561,7 @@ class ObjectIdentityEngine:
                     conn=conn,
                 )
             merged += 1
+            target_captures.add(int(observation.get("capture_id") or 0))
         if merged:
             with self.db.connect() as conn:
                 self.store.refresh_object_summary(object_uid, conn=conn)
@@ -1033,6 +1043,13 @@ class ObjectIdentityEngine:
                 name_sim = len(a["tokens"] & b["tokens"]) / len(union) if union else 0.0
                 same_cat = 1.0 if str(a["obj"].get("category") or "") == str(b["obj"].get("category") or "") else 0.0
                 score = min(1.0, 0.65 * max_sim + 0.35 * name_sim + 0.05 * same_cat)
+                # 名字完全相同 = 用户眼中就是同一件东西（呈现层去重优先），直接判强重复
+                if (
+                    str(a["obj"].get("display_name") or "").strip()
+                    and str(a["obj"].get("display_name") or "").strip()
+                    == str(b["obj"].get("display_name") or "").strip()
+                ):
+                    score = max(score, 0.99)
                 if score < float(min_score):
                     continue
                 pairs.append(
@@ -1131,6 +1148,57 @@ class ObjectIdentityEngine:
             "objects_left": len(self.store.list_objects(status="ACTIVE", limit=2000)),
         }
 
+    def cleanup_same_frame_duplicates(self, *, dry_run: bool = True, limit: int = 2000) -> dict:
+        """清理"同一物品在同一帧里被塞了多个框"的历史脏数据。
+
+        每组只保留置信度最高的那个框，其余置为未归属（记录保留，可追溯）。
+        """
+        with self.db.connect() as conn:
+            groups = conn.execute(
+                "SELECT object_uid, capture_id, COUNT(*) c FROM observations"
+                " WHERE object_uid IS NOT NULL GROUP BY object_uid, capture_id"
+                " HAVING c > 1 ORDER BY c DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            plan: list[dict] = []
+            cleaned = 0
+            for group in groups:
+                object_uid = group["object_uid"]
+                capture_id = int(group["capture_id"])
+                rows = conn.execute(
+                    "SELECT observation_uid FROM observations"
+                    " WHERE object_uid=? AND capture_id=?"
+                    " ORDER BY COALESCE(confidence,0) DESC",
+                    (object_uid, capture_id),
+                ).fetchall()
+                keep_uid = rows[0]["observation_uid"] if rows else None
+                extra = [r["observation_uid"] for r in rows[1:]]
+                plan.append(
+                    {
+                        "object_uid": object_uid,
+                        "capture_id": capture_id,
+                        "kept": keep_uid,
+                        "unassigned": len(extra),
+                    }
+                )
+                if dry_run or not extra:
+                    continue
+                for uid in extra:
+                    conn.execute(
+                        # 独立状态：不进"待确认"队列（同框重复框不是用户需要处理的东西）
+                        "UPDATE observations SET object_uid=NULL,"
+                        " identity_status='duplicate_same_frame' WHERE observation_uid=?",
+                        (uid,),
+                    )
+                cleaned += len(extra)
+        return {
+            "ok": True,
+            "dry_run": dry_run,
+            "groups": len(plan),
+            "unassigned": cleaned if not dry_run else sum(p["unassigned"] for p in plan),
+            "plan": plan[:20],
+        }
+
     def merge_objects(self, source_uid: str, target_uid: str, *, actor: str = "user") -> dict:
         if source_uid == target_uid:
             raise ValueError("不能合并同一个 Object")
@@ -1144,6 +1212,13 @@ class ObjectIdentityEngine:
             before = conn.execute(
                 "SELECT COUNT(*) AS n FROM observations WHERE object_uid=?", (source_uid,)
             ).fetchone()["n"]
+            # 同一帧冲突处理：目标已有该帧的框时，源在那一帧的框改为未归属（保留记录）
+            conn.execute(
+                "UPDATE observations SET object_uid=NULL, identity_status='rejected'"
+                " WHERE object_uid=? AND capture_id IN ("
+                "   SELECT capture_id FROM observations WHERE object_uid=?)",
+                (source_uid, target_uid),
+            )
             conn.execute("UPDATE observations SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE claims SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE object_moves SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))

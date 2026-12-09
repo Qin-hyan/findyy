@@ -444,7 +444,7 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
                     "label": r["display_name"],
                     "class_zh": r["category"],
                     "time_local": r["observed_at_utc"],
-                    "source_kind": "esp32",
+                    "source_kind": (last.get("source_kind") if isinstance(last, dict) else None) or "edge",
                     "crop_url": f"/api/v2/observations/{r['observation_uid']}/crop",
                 }
                 for r in latest_rows
@@ -641,6 +641,11 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
                 for p in pairs
             ],
         }
+
+    @router.post("/objects/cleanup-same-frame")
+    def cleanup_same_frame(dry_run: bool = Query(True), limit: int = Query(2000, ge=1, le=10000)):
+        """清理"同一物品同一帧多个框"的历史脏数据。"""
+        return runtime.identity.cleanup_same_frame_duplicates(dry_run=dry_run, limit=limit)
 
     @router.get("/objects/{object_uid}/similar")
     def object_similar(object_uid: str, limit: int = Query(10, ge=1, le=50)):

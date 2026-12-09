@@ -52,10 +52,13 @@ def network_available(timeout_s: float = 2.0) -> bool:
 class RetryService:
     """补识别服务（后台线程，可手动触发一次）。"""
 
-    def __init__(self, cfg: Any, db: Any, vision_pipeline: Any) -> None:
+    def __init__(
+        self, cfg: Any, db: Any, vision_pipeline: Any, identity_engine: Any = None
+    ) -> None:
         self.cfg = cfg
         self.db = db
         self.vision = vision_pipeline
+        self.identity = identity_engine
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.attempts = 0
@@ -79,15 +82,28 @@ class RetryService:
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT id FROM captures"
-                " WHERE processing_status IN ('failed')"
-                "    OR (processing_status = 'v2_queued')"
+                " WHERE (processing_status IN ('failed') OR processing_status = 'v2_queued')"
+                "   AND file_path IS NOT NULL AND file_path != ''"
                 " ORDER BY id ASC LIMIT ?",
                 (int(limit),),
             ).fetchall()
         return [int(r["id"]) for r in rows]
 
+    def _drop_cleaned_images(self) -> int:
+        """把"图片已被存储策略清理"的帧标记为 skipped，避免它们永久占着补识别队列。"""
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                "UPDATE captures SET processing_status='skipped', skip_reason='image_cleaned'"
+                " WHERE processing_status IN ('failed','v2_queued')"
+                "   AND (file_path IS NULL OR file_path='')"
+            )
+            return int(cur.rowcount or 0)
+
     def run(self, *, max_n: int | None = None, force: bool = False) -> dict[str, Any]:
         max_n = max(1, int(max_n or self.max_per_run))
+        cleaned = self._drop_cleaned_images()
+        if cleaned:
+            log.info("补识别：跳过 %s 帧（图片已被清理）", cleaned)
         ids = self.due_captures(max_n)
         if not ids:
             result = {"ok": True, "due": 0, "processed": 0, "succeeded": 0}
@@ -124,7 +140,38 @@ class RetryService:
         self.last_result = result
         if processed:
             log.info("补识别：处理 %s 帧，成功 %s", processed, succeeded)
+        # 待确认过多时自动收敛（用户要求"零操作"：不该把误检堆给用户点）
+        try:
+            converged = self.converge_pending()
+            if converged:
+                result["converged"] = converged
+        except Exception:  # noqa: BLE001
+            log.warning("待确认自动收敛失败", exc_info=True)
         return result
+
+    # ------------------------------------------------------------------
+    def converge_pending(self, *, threshold: int = 80) -> dict[str, Any] | None:
+        """待确认超过阈值时自动收敛：先清"肯定不是物品"，再同类归并。"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) c FROM observations WHERE object_uid IS NULL"
+                " AND identity_status IN ('unresolved','candidate','rejected')"
+            ).fetchone()
+        pending = int(row["c"] if row else 0)
+        if pending < threshold or self.identity is None:
+            return None
+        dismissed = self.identity.dismiss_non_objects(limit=500)
+        grouped = self.identity.group_identical_pending(min_group=2, limit=500)
+        log.info(
+            "待确认自动收敛：清理 %s、归并 %s 组",
+            dismissed.get("dismissed"),
+            grouped.get("objects_created"),
+        )
+        return {
+            "pending_before": pending,
+            "dismissed": dismissed.get("dismissed"),
+            "groups_created": grouped.get("objects_created"),
+        }
 
     # ------------------------------------------------------------------
     def status(self) -> dict[str, Any]:
@@ -149,12 +196,17 @@ class RetryService:
         self._stop.clear()
 
         def loop() -> None:
-            # 启动后先等一个周期，避免和应用启动/首帧识别抢资源
-            while not self._stop.wait(max(30.0, interval)):
+            # 首轮只等 20 秒：之前等满一个周期（300s），服务频繁重启时永远跑不到首轮，
+            # 表现为 due 一直堆积、last_run_at 永远是 null。
+            if self._stop.wait(20.0):
+                return
+            while True:
                 try:
                     self.run()
                 except Exception:  # noqa: BLE001
                     pass
+                if self._stop.wait(interval):
+                    return
 
         self._thread = threading.Thread(target=loop, name="retry", daemon=True)
         self._thread.start()
