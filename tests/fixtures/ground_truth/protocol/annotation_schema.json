@@ -1,0 +1,393 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://findy.local/schema/ground_truth_session.schema.json",
+  "title": "Findy 真实复杂桌面 Ground Truth session 标注（annotations/<session_id>.json）",
+  "description": "真实复杂桌面 Ground Truth 的 session 级标注。视频 session 用 events[] 记录事件级 GT，照片 session 用 frames[] 记录帧级可见物品且 events[] 必须为空。禁止绝对路径、图像字节与缩略图字段。当前数据集为空（BLOCKED / AWAITING USER DATA），本 schema 只是结构约定，不代表已有数据。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "session_id",
+    "camera",
+    "scene",
+    "lighting",
+    "captured_at",
+    "annotator",
+    "verified",
+    "label_version",
+    "objects",
+    "events"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^gt_(desk_dense|desk_cables|desk_drawer|desk_zone)_(day|night_lamp|backlit|mixed)_(imx219|usb)_\\d{8}_t\\d{2}$",
+      "description": "gt_<scene>_<lighting>_<camera>_<yyyymmdd>_t<NN>；必须与 manifest.csv 一致"
+    },
+    "camera": {
+      "type": "string",
+      "enum": ["imx219", "usb"]
+    },
+    "scene": {
+      "type": "string",
+      "enum": ["desk_dense", "desk_cables", "desk_drawer", "desk_zone"]
+    },
+    "lighting": {
+      "type": "string",
+      "enum": ["day", "night_lamp", "backlit", "mixed", "unknown"]
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "采集时间，UTC ISO8601，例如 2026-12-01T09:30:12Z"
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0,
+      "description": "视频时长（秒）；照片 session 填 0 或省略。视频应 120–300 秒"
+    },
+    "resolution": {
+      "type": "string",
+      "pattern": "^\\d{3,5}x\\d{3,5}$",
+      "description": "例如 1920x1080；须与 manifest.csv 一致"
+    },
+    "fps": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "恒定帧率，例如 30；低于 15 不用于 Event Latency 结论"
+    },
+    "annotator": {
+      "type": "string",
+      "minLength": 1,
+      "description": "human / ai_assisted / 具名标注者；AI 初标必须为 ai_assisted 且 verified=false"
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "只有双人标注 + 仲裁通过才为 true；单标、AI 初标必须为 false"
+    },
+    "label_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "每次保存递增；初始为 1"
+    },
+    "objects": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/object" },
+      "description": "本 session 出现的物理实例字典；events[].object_id 非空时必须在此登记"
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/event" },
+      "description": "事件级 GT，按 timestamp 升序；照片 session 必须为空数组"
+    },
+    "frames": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/frame" },
+      "description": "可选采样帧级标注（检测/遮挡 GT）；照片 session 建议每张照片一项，视频按 30–60 秒采样"
+    },
+    "notes": {
+      "type": "string",
+      "description": "session 级说明，例如机位编号、异常、重拍原因"
+    }
+  },
+  "definitions": {
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "object_category", "object_category_en"],
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$",
+          "description": "物理实例稳定 ID，例如 keys_desk_01；仅 session 内唯一，禁止跨 session 复用"
+        },
+        "object_category": {
+          "type": "string",
+          "minLength": 1,
+          "description": "中文类别，优先来自 config/objects.yaml"
+        },
+        "object_category_en": {
+          "type": "string",
+          "minLength": 1,
+          "description": "英文类别，与中文类别对应"
+        },
+        "custom_class": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 表示词表外的自定义类别，不参与自动检测词表指标"
+        },
+        "aliases": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "别名，例如 [门钥匙, 车钥匙]"
+        },
+        "description": {
+          "type": "string",
+          "description": "外观/位置补充说明，例如“黑色无线耳机，左耳盒有划痕”"
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "frame_id",
+        "timestamp",
+        "object_id",
+        "object_category",
+        "bbox",
+        "visibility_state",
+        "occlusion_level",
+        "position_description",
+        "event_type",
+        "confidence",
+        "annotator_notes"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "pattern": "^evt_[a-z0-9_]{2,40}$",
+          "description": "session 内唯一，例如 evt_0007"
+        },
+        "frame_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "description": "视频帧 ID（f000123，0 起帧号）或照片文件 stem"
+        },
+        "timestamp": {
+          "type": "number",
+          "minimum": 0,
+          "description": "相对录制起点的秒（0 起，精度 0.001）；照片为 0"
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$",
+          "description": "可选辅助字段，便于与系统日志对齐"
+        },
+        "object_id": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$",
+          "description": "物理实例 ID；irrelevant_motion / lighting_change 必须为 null，其余事件必须非 null"
+        },
+        "object_category": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "中文类别；非物品事件为 null"
+        },
+        "bbox": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number" },
+              "description": "[x1,y1,x2,y2] 像素坐标，取事件首次可判定帧的最后可见位置"
+            },
+            { "type": "null" }
+          ],
+          "description": "物品事件必须为 4 元数组；非物品事件为 null"
+        },
+        "visibility_state": {
+          "type": "string",
+          "enum": ["visible", "partially_visible", "occluded", "out_of_frame", "unknown"]
+        },
+        "occlusion_level": {
+          "type": "integer",
+          "enum": [0, 1, 2, 3],
+          "description": "0=无遮挡 1=轻度(70%–99% 可见) 2=部分(30%–69%) 3=重度(1%–29%)；非物品事件为 0"
+        },
+        "position_description": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "桌面分区 + 相对位置，中文自由文本；非物品事件为 null"
+        },
+        "event_type": {
+          "type": "string",
+          "enum": [
+            "object_appeared",
+            "object_left",
+            "object_moved",
+            "object_occluded",
+            "object_reappeared",
+            "no_change",
+            "irrelevant_motion",
+            "lighting_change"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "标注者对该事件的判断置信度（不是模型分数）"
+        },
+        "annotator_notes": {
+          "type": "string",
+          "description": "可空字符串；记录遮挡物、歧义、不确定原因"
+        },
+        "previous_visibility_state": {
+          "type": "string",
+          "enum": ["visible", "partially_visible", "occluded", "out_of_frame"],
+          "description": "object_occluded / object_reappeared 必填"
+        },
+        "related_event_id": {
+          "type": ["string", "null"],
+          "pattern": "^evt_[a-z0-9_]{2,40}$",
+          "description": "可选，关联事件，例如“该移动导致另一物品被遮挡”"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "event_type": { "enum": ["irrelevant_motion", "lighting_change"] } },
+            "required": ["event_type"]
+          },
+          "then": {
+            "properties": {
+              "object_id": { "type": "null" },
+              "object_category": { "type": "null" },
+              "bbox": { "type": "null" },
+              "position_description": { "type": "null" },
+              "occlusion_level": { "const": 0 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event_type": {
+                "enum": [
+                  "object_appeared",
+                  "object_left",
+                  "object_moved",
+                  "object_occluded",
+                  "object_reappeared",
+                  "no_change"
+                ]
+              }
+            },
+            "required": ["event_type"]
+          },
+          "then": {
+            "required": ["object_id", "object_category", "bbox", "position_description"],
+            "properties": {
+              "object_id": { "type": "string" },
+              "object_category": { "type": "string" },
+              "bbox": { "type": "array" },
+              "position_description": { "type": "string" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "event_type": { "enum": ["object_occluded", "object_reappeared"] } },
+            "required": ["event_type"]
+          },
+          "then": {
+            "required": ["previous_visibility_state"]
+          }
+        }
+      ]
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame_id", "timestamp", "visible_objects"],
+      "properties": {
+        "frame_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        },
+        "timestamp": {
+          "type": "number",
+          "minimum": 0
+        },
+        "timestamp_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "visible_objects": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/visible_object" }
+        },
+        "annotator_notes": {
+          "type": "string"
+        }
+      }
+    },
+    "visible_object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "bbox", "visibility_state", "occlusion_level"],
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,7}$"
+        },
+        "bbox": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "type": "number" },
+          "description": "[x1,y1,x2,y2] 像素坐标；几何约束由校验脚本结合素材宽高校验"
+        },
+        "visibility_state": {
+          "type": "string",
+          "enum": ["visible", "partially_visible", "occluded", "out_of_frame", "unknown"]
+        },
+        "occlusion_level": {
+          "type": "integer",
+          "enum": [0, 1, 2, 3]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "not": { "required": ["duration_s"] } },
+          {
+            "properties": { "duration_s": { "const": 0 } },
+            "required": ["duration_s"]
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "events": { "maxItems": 0 }
+        },
+        "description": "照片 session：events[] 必须为空数组（静态照片不能产生动态事件 GT）"
+      }
+    },
+    {
+      "if": {
+        "properties": { "duration_s": { "exclusiveMinimum": 0 } },
+        "required": ["duration_s"]
+      },
+      "then": {
+        "properties": {
+          "events": { "minItems": 1 }
+        },
+        "description": "视频 session：events[] 至少 1 条"
+      }
+    }
+  ],
+  "x-validation-rules": [
+    "events[].event_id 在 session 内唯一；frames[].frame_id 在 session 内唯一。",
+    "events[].object_id 非 null 时，必须能在 objects[] 中找到同 object_id 的条目。",
+    "objects[].object_id 不得重复；照片 session 的 frames[] 建议覆盖全部照片且 frame_id 等于照片文件 stem。",
+    "bbox 必须满足 0 <= x1 < x2 <= width、0 <= y1 < y2 <= height；width/height 来自 manifest 对应素材，本 schema 不重复约束。",
+    "object_occluded 与 object_reappeared 必须填写 previous_visibility_state，并满足协议第 6 节状态机。",
+    "timestamp 必须与 frame_id 对应帧时间一致（误差不超过 1 帧）；照片 timestamp 为 0。",
+    "confidence 低于协议 C_min 的 GT 事件仍保留在文件中，但评估时按协议第 8 节过滤并单独计数。",
+    "文件内禁止出现绝对路径（Windows 盘符 / UNC / 以 / 开头）与图像内容字段（base64、jpeg_bytes、thumbnail 等）。"
+  ]
+}

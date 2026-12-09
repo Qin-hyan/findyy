@@ -16,7 +16,11 @@ capture:
   # ESP32 专用隐私遮罩（归一化 [x1,y1,x2,y2]，可多条）；在质量/检测/入库前涂黑。
   # 例：[[0.0,0.72,0.30,1.0]] 遮住左下角手/手机。默认不启用。
   privacy_masks: []
-  interval_seconds: 60
+  # 持续采集默认 5 秒；模型处理在独立队列，不阻塞这里
+  interval_seconds: 5
+  # 安装即用：真实摄像头在线后自动观察；replay 永不自动启动。
+  auto_observe: true
+  auto_observe_retry_seconds: 15
   esp32:
     base_url: "http://192.168.1.50"
     timeout_seconds: 8
@@ -30,7 +34,7 @@ capture:
 
 detector:
   backend: owlv2
-  # 本地模型目录（先运行 tools/download_models.py 下载），也可改成 HuggingFace 仓库 id
+  # 生产职责：OPTIONAL。连续观察不再把 OWLv2 作为上云前置；手动本地对照仍可按需加载。
   model: models/owlv2-base
   score_threshold: 0.12
   nms_iou: 0.4
@@ -39,9 +43,72 @@ detector:
 
 embedder:
   backend: dinov2
+  # 生产职责：OPTIONAL。DINOv2 继续用于手动本地身份对照，但不是连续观察的强制依赖。
   model: models/dinov2-small
   image_size: 224
   device: cpu
+
+privacy:
+  enabled: true
+  fail_closed: true
+  detect_faces: true
+  detect_people: true
+  detect_screens: true
+  sources: [esp32, webcam]
+  mask_padding: 0.02
+  # 旧链路兼容字段；v8 新链路默认不长期保留原图。
+  store_original: true
+  retain_original: false
+  original_retention_days: 0
+  screen_min_area_ratio: 0.015
+  # 可选的本地 YOLO ONNX：person/cell phone/laptop/tv；模型缺失时回退 HOG/矩形启发式
+  use_yolo: true
+  yolo_model: models/privacy_yolo26s.onnx
+  yolo_confidence: 0.35
+
+superres:
+  enabled: true
+  min_edge: 1000
+  blur_threshold: 100
+  max_scale: 2
+  jpeg_quality: 92
+
+architecture:
+  enabled: true
+  auto_migrate: false
+  # 新前端使用 /api/v2；旧写接口只保留回归开关。
+  legacy_api_enabled: false
+  v2_vision_enabled: true
+
+vision:
+  primary: vlm
+  # 默认不自动产生云端费用；用户在设置/环境变量显式开启后才自动调用 VLM。
+  auto_vlm_enabled: false
+  vlm_min_interval_seconds: 60
+  scene_change_threshold: 0.12
+  detector_mode: optional
+  embedder_mode: optional
+  vlm_max_detections: 40
+  vlm_timeout_seconds: 90
+  mock_vlm: false
+  # 真实 DINOv2 分数分布校准：>=0.72 且 margin 足够才直接归入已有物品；
+  # 低于 0.72 视为新物品；仅“分数够高但 top-2 太接近”才进入身份待确认。
+  vlm_accept_threshold: 0.72
+  vlm_uncertain_threshold: 0.72
+  vlm_match_margin: 0.04
+  # v8：VLM 整图上传必须显式授权（设置页/环境变量/请求参数）。
+  v2_cloud_upload_authorized: false
+  v2_auto_link_existing: true
+  v2_unknown_confidence: 0.45
+  v2_candidate_threshold: 0.62
+  v2_auto_link_threshold: 0.82
+  v2_match_margin: 0.08
+
+processing:
+  workers: 1
+  max_queue: 200
+  max_attempts: 2
+  history_concurrency: 1
 
 matching:
   accept_threshold: 0.82
@@ -73,6 +140,12 @@ matching:
   # 位置不变性：外观极强且 top-2 有间距时，区域变化不把同一物品打进灰区
   strong_reid_embedding: 0.94
   strong_reid_min_score: 0.72
+  # 用户认领后的历史回溯：以 DINOv2 为主；中置信度只给候选，不自动合并。
+  history_auto_score: 0.86
+  history_auto_embedding: 0.84
+  history_candidate_score: 0.70
+  history_match_margin: 0.04
+  history_max_links: 100
 
 quality:
   # 抓拍质量门控：只把"疑似全遮挡/黑帧"和低分辨率判为不可用并跳过推理，
