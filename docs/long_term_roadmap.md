@@ -47,12 +47,12 @@
 | 0 仓库与技术基线 | ✅ 完成（2026-11-16） | 真实技术现状报告、4 份专项审计、分支/忽略规则、任务队列、契约修复 F1 |
 | 1 数据集与视觉评估 | 进行中（基建完成，GT 待人工） | 数据集目录/清单/标注/划分/评估脚本可重复运行（27 测试）；真实 12 张图 6 张 AI 初标、0 张人工 verified；精度指标 NOT_VERIFIED |
 | 2 ESP32 视觉与身份记忆升级 | 核心完成（身份 v2 + 质量门控），问题 A 剩余待做 | 身份 v2 回归：new_tracks_on_known 4→2、笔记本 4→2 track（`docs/audit/identity_v2_results.md`）；质量门控真实 12 张验证（`docs/audit/quality_gate.md`）；ROI/分块/多尺度/超分仍未做 |
-| 3 ESP32 持续运行与可靠性 | 未开始（阻塞：设备未上电） | 固件审计给出 P0–P2 清单（画质/退避/自恢复/并发/boot_id/长稳） |
+| 3 ESP32 持续运行与可靠性 | **10 分钟 soak/重启 PASS；30–60min/断网未验证** | 8/8 + 20/20 soak、seq 单调、中位 1.02/1.32s；硬复位后自启动/联网、seq 归零；工具 `tools/esp32_soak.py` |
 | 4 云端架构与服务 | 骨架 + 本地→云端观测桥完成；真机/网页未接 | `cloud/` 41 测试；`findy/cloud_sync.py` 10 测试（真实 cloud 集成、默认关闭、只传元数据） |
 | 5 物品档案、日志与网页体验 | P0 + 首页长期记忆 + 物品日志 + 存储设置完成；IA 重构未做 | 来源横幅/去假控件/待确认/首页今天/质量徽标/长期记忆卡片/日志 CRUD/`/settings`；浏览器 38/38 |
 | 7 位置记忆循环存储（新增） | B/C 完成，真实长期运行未验证 | FIFO 额度/淘汰/保护/统计（7 tests）；长期移动事件与 300 天间隔（7 tests）；用户日志（6 tests）；迁移 v2→v5 实测 |
 | 8 国内 VLM API（新增） | Adapter + 离线测试完成；真实 Benchmark 未验证 | `findy/vlm/` 4 家 Provider、29 离线测试、dry-run；无 Key/授权 → 真实调用 NOT VERIFIED；多图 pair 任务未实现 |
-| 6 系统集成与演示验收 | 未开始 | 依赖阶段 2/3/4/5 |
+| 6 系统集成与演示验收 | **真机→本地→网页短链路 PASS；云端链路未验证** | 固件烧录、OV2640、NTP、HTTP、真实检测/身份/网页；回放不计入 |
 
 ## 3. 本阶段研发任务队列
 
@@ -106,12 +106,19 @@
 - [x] T7-5 用户主动登记物品档案（名称/类别/描述/照片；2 tests；浏览器 3 项）
 - [x] T7-6 本地备份/恢复（SQLite 在线备份 + 用户日志/照片/位置样本；5 tests；设置页按钮）
 - [x] T7-7 物品档案编辑/归档/恢复（PATCH/DELETE/restore；3 tests；浏览器 3 项）
+- [x] T7-8 疑似重复档案审计 + 用户确认合并（3 对真机候选；2 tests；浏览器 3 项；不自动合并）
 - [x] T6-1 真机短时联调（ESP32-S3-EYE + OV2640；3 抓拍/26 检测/12 matched/13 new/1 pending；网页“真机”）
 - [x] T7-5 DB 迁移 v2→v5（副本实测，旧数据保留；回滚=恢复备份）
 - [x] T8-1 国内 VLM Provider Adapter（Qwen/Doubao/Ernie/GLM；统一 JSON schema；29 离线测试）
 - [x] T8-2 Benchmark 工具 dry-run（默认拒绝整图、无 Key 标 NOT_VERIFIED、费用 null）
 - [ ] T8-3 真实 API Benchmark（阻塞：API Key/充值/图像上传授权；需补多图 pair 任务）
-- [ ] T8-4 根据真实 benchmark 给出质量/速度/费用与性价比推荐（当前不做虚假排名）
+- [x] T8-4 根据真实 benchmark 给出质量/速度/费用与性价比推荐（当前不做虚假排名）
+- [x] T9-1 Android 手机采集页（浏览器、系统相机/相册、压缩上传、暂停/退出；13/13 模拟验收）
+- [x] T9-2 统一观测协议 `source_type=android` + `device_id` + `captures.device_id`（2 tests）
+- [x] T9-6 本地设备登记清单（`devices` 表 + API；仅登记、非认证；3 tests）
+- [ ] T9-3 真实 Android 手机型号/Android 版本/相机能力核实（P0，当前 NOT VERIFIED）
+- [ ] T9-4 真实手机拍摄/上传验收 + ESP32 vs Android 同条件对照
+- [ ] T9-5 后台定时采集/功耗（P2；需原生 App，当前不实现）
 
 ## 4. 硬件与模型职责边界（长期约束）
 

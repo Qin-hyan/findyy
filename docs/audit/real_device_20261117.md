@@ -32,6 +32,13 @@
 2. 小物品检测置信度低（钥匙 0.20，手表 0.33–0.38），区域/颜色先验导致同类不同物品分数接近。
 3. 过曝环境降低外观区分度；尚未做真实 GT，Precision/Recall/Recall@1 仍 **NOT VERIFIED**。
 
+## 本轮新增：疑似重复审计（只提示，不自动合并）
+
+用真实 DB 运行 `findy.duplicates.find_duplicate_candidates`，得到 3 对候选：
+键盘 5/7（0.6062，medium）、鼠标 11/8（0.5877，medium）、手表 9/2（0.5345，low）。
+证据 `docs/evidence/real_duplicates_20261117.json`；用户可在物品库“疑似重复档案”面板确认合并，
+合并走既有 `/api/tracks/merge`。浏览器隔离验收 48/48 PASS。
+
 ## 未验证
 
 - 长时间稳定运行、断网重连、设备重启后的 seq/身份连续性（本轮只 ~3 分钟）。
@@ -39,7 +46,43 @@
 - 真机取景长期固定、遮挡/夜间/同款多件等场景。
 - 身份匹配精度（无人工 GT；只有 matched/pending 行为证据）。
 
+## 小目标保护（2026-11-17 01:00，已用真机验证）
+
+- 新增 `matching.small_object_area_ratio=0.02` + `small_object_uncertain_threshold=0.50`：
+  小面积目标本会 new、best_score ≥0.50 时改判灰区挂起（不新建档案、不自动合并）。
+- 第 5 次真机抓拍（7 个检测）：**4 matched / 2 ambiguous / 1 new**；手表、耳机进入 pending，
+  不再新建手表/钥匙档案。仍有一件“黑色手机”新建（track 21，0.668），属于类别外观差异，
+  留给用户确认/合并。tracks 20→21，pending 2→4。
+- 这是真实设备验证，不是回放；但仍无人工 GT，无法给出 duplicate rate 的统计置信度。
+
+## 稳定性 / 重启（2026-11-17 01:05，短时）
+
+- 采集/传输 soak（短）：**8/8 成功，0 错误**，seq 6→13 单调；端到端中位 **1.02 s**，最大 4.03 s；
+  默认**不保存图像**（隐私）。
+- 采集/传输 soak（约 10 分钟）：**20/20 成功，0 错误**，seq 4→24 单调（设备内部跳过 seq 9，未导致失败），
+  中位 **1.32 s**，最大 **4.21 s**；仍不保存图像。见 `docs/evidence/esp32_soak_20261117.json`。
+- 硬复位（esptool 触发 RTS reset）：设备自动重启，17 s 后 `/api/status` 显示 Wi‑Fi 已连接（RSSI −29），
+  `captures` 计数器归零；重启后抓拍 **2/2 成功**，seq 从 **1** 重新开始。说明固件开机自启动正常，
+  但 **seq 会复位**（服务端不能把 seq 当全局唯一键）。
+- 重启后再次跑 pipeline：4 次抓拍共 40 检测 / 20 tracks；最新帧 6 matched / 7 new / 1 ambiguous；
+  大物品（鼠标、键盘、笔记本）仍能匹配，小物品（手表、钥匙、钱包）继续新建。
+- **长稳 30–60 分钟、Wi‑Fi 断开/恢复、云端链路仍未验证**。
+
 ## 复现
+
+```powershell
+# soak（不保存图像，避免私人画面落盘）
+.\.venv314\Scripts\python.exe -X utf8 tools\esp32_soak.py --url http://<device-ip> --cycles 8 --interval 15
+# 硬复位后检查
+esptool.py -p COM10 chip_id
+```
+
+## 真机取景说明
+
+- 第一次抓拍（00:35:36）大部分为暗背景，仅左下角有物品；第二次（00:36:04）已对准桌面。
+  原始照片含私人桌面/人物，只保存在本机 `.tmp_store/device_check/`，未提交、未上传。
+
+## 复现（旧小节保留）
 
 ```powershell
 # 设备在线后（IP 会变；用 /api/status 的 wifi.ip 或串口日志确认）

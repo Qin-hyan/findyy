@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS captures (
   image_bytes     INTEGER NOT NULL,
   sha256          TEXT,
   source_ref      TEXT,
-  source_kind     TEXT,                          -- esp32 | replay | upload | webcam | unknown（数据来源凭据）
+  source_kind     TEXT,                          -- esp32 | replay | upload | android | webcam | unknown（数据来源凭据）
+  device_id       TEXT,                          -- 采集设备标识（Android device_id / ESP32 等）
   detections_count INTEGER NOT NULL DEFAULT 0,
   status          TEXT NOT NULL DEFAULT 'ok',
   detect_ms       INTEGER,                       -- OWLv2 检测耗时（毫秒）
@@ -308,3 +309,15 @@ CREATE TABLE IF NOT EXISTS memory_storage_config (
 );
 
 PRAGMA user_version = 5;
+
+-- 采集设备登记（本地清单；不是认证）
+CREATE TABLE IF NOT EXISTS devices (
+  id             INTEGER PRIMARY KEY,
+  device_id      TEXT NOT NULL UNIQUE,
+  label          TEXT,
+  source_type    TEXT NOT NULL,                 -- android | esp32 | upload | webcam
+  created_at_utc TEXT NOT NULL,
+  last_seen_utc  TEXT,
+  status         TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_utc DESC);

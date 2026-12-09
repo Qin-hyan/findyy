@@ -6,6 +6,7 @@ from findy.matcher import (
     combined_score,
     cosine_similarity,
     decide,
+    decide_with_small_object_protection,
     pick_best,
     recency_score,
     zone_prior,
@@ -90,3 +91,33 @@ def test_pick_best_three_states():
 
     none = pick_best([])
     assert none.status == "new" and none.best_score == 0.0
+
+
+def _small_decision(**kwargs):
+    base = dict(
+        best_score=0.0,
+        second_score=None,
+        accept_threshold=0.82,
+        uncertain_threshold=0.70,
+        margin=0.04,
+        area_ratio=0.01,
+        small_area_ratio=0.02,
+        small_uncertain_threshold=0.50,
+    )
+    base.update(kwargs)
+    return decide_with_small_object_protection(**base)
+
+
+def test_small_object_protection_turns_new_into_pending():
+    # 小面积 + 0.56 分：正常是 new，小目标保护改为 ambiguous（不新建档案）
+    assert _small_decision(best_score=0.56, second_score=None) == "ambiguous"
+
+
+def test_small_object_protection_keeps_large_objects_and_low_scores():
+    # 大面积不触发保护
+    assert _small_decision(best_score=0.56, area_ratio=0.10) == "new"
+    # 分数太低仍视为新物品
+    assert _small_decision(best_score=0.40) == "new"
+    # 已达到 uncertain/accept 时按正常三态
+    assert _small_decision(best_score=0.75) == "ambiguous"
+    assert _small_decision(best_score=0.90) == "matched"

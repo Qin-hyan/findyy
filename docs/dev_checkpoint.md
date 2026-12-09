@@ -2,11 +2,14 @@
 
 > 用途：上下文压缩、API 高峰暂停、异常退出或阶段切换时恢复研发。每次更新必须写清“下一步具体命令”。
 
-- 最近更新时间：2026-11-17 00:45（Asia/Shanghai；当前非高峰，08:00 前可继续；08:00–12:00 不工作）
-- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验**；**阶段 3 真机在线（短时）**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 + 长期记忆 + 物品日志 + 存储设置 + 用户建档 + 备份**；**阶段 6 真机短链路已跑通（3 抓拍/26 检测/网页展示），长稳/断网/云端未验证**
+- 最近更新时间：2026-11-17 15:21（Asia/Shanghai；**14:00–18:00 高峰，停止高成本研发**；18:00 后恢复）
+- 当前阶段：真机 ESP32 短时链路、10 分钟 soak、Android 真机拍摄/上传/暂停恢复已完成；同条件对照、云端真实链路、GT/VLM 仍待验证
+- 当前阶段：**阶段 0 完成**；**阶段 1 数据集基建完成**（人工 GT 未完成）；**阶段 2 身份 v3 + 质量门控 + ROI 实验 + 小目标保护**；**阶段 3 真机 10 分钟 soak/重启 PASS**；**阶段 4 云端骨架 + 元数据同步桥**；**阶段 5 网页 + 记忆 + 日志 + 设置 + 建档 + 备份 + 疑似重复**；**阶段 6 真机短链路 PASS；新增 Android 手机采集端（页面/协议 PASS，真实手机 NOT VERIFIED）**
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
+  - `566b810` test(android): 真机 HJC-AN90 实拍/上传 + 真机暂停恢复
+  - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
   - `c84cc72` docs: 用户建档检查点 + 41/41 浏览器
@@ -74,10 +77,11 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **233 passed**（新增本地备份 5 项） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **246 passed**（Android 协议/页面 3 + 设备登记 3） |
+| 手机页面（模拟） | Android 412×915 Chromium | **19/19 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时钟差/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
-| 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640，3 次抓拍 | **PASS（短时）**：26 检测 / 12 matched / 13 new / 1 pending；网页显示“真机”；长稳/断网/云端 NOT VERIFIED（见 `docs/audit/real_device_20261117.md`） |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **45/45 PASS**（长期记忆/日志 CRUD/存储设置/登记物品/备份/档案编辑归档） |
+| 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
 | VLM dry-run | `python -m findy.vlm.benchmark --dry-run` | 0 请求、cost=null、4 家 DISABLED、全部 NOT_VERIFIED |
@@ -145,7 +149,31 @@ git log --oneline -12
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
 
-## 10. 2026-11-17 增量：循环位置记忆 / 长期移动事件 / 用户日志 / VLM Adapter
+## 12. 2026-11-17 15:21 高峰暂停点
+
+- 按用户约定 14:00–18:00 不启动高成本任务；本轮只做状态核对与检查点，不再跑模型/长测。
+- Android 真机验收已完成：HONOR HJC-AN90 / Android 10；实拍 2064×4608 / 2.90MB / 8 检测 / 9.70s；
+  `source_type=android`、device_id、时间同步、真机页面暂停恢复均 PASS（详见 §11 与 `docs/audit/android_real_20261117.md`）。
+- 恢复后优先级：
+  1. ESP32 vs Android **同条件对照**（需 ESP32 在线；当前测试时 ESP32 离线）；
+  2. ~~真机页面“上传到 Findy”按钮链路~~（已完成，capture #2）；
+  3. 云端真机链路（需用户明确云同步授权/地址）；
+  4. 网页 IA 重构、人工 GT、VLM 真实 Benchmark（仍需 Key/授权）。
+- 恢复命令：`.\.venv314\Scripts\python.exe -m pytest tests -q`；真机 Android 页面用 `adb reverse tcp:8766 tcp:8766` + `http://127.0.0.1:8766/mobile`。
+- 上下文：本轮已把结论落文档；下一轮先判断上下文比例，超过阈值且与下一任务关系不大时先压缩（检查点已足够恢复）。
+
+- P0 已确认：**HONOR HJC-AN90**，Android **10**/SDK 29，后置+前置/自动对焦/闪光灯/full level。
+- 真实拍摄：后置 **2064×4608**，2,896,242 B，15:07:17；仅拉取本次新照片，未浏览相册/文件。
+- 真实上传：`POST /api/observe`，`source_type=android`、`device_id=HONOR-HJC-AN90-real`、时间同步；
+  8 检测（笔/笔记本/耳机/钥匙/钱包/键盘×2/鼠标），检测 8.08s，总 9.70s，质量 usable（过曝 1.9%）。
+- 真机页面：通过 `adb reverse tcp:8766` 打开 `http://127.0.0.1:8766/mobile`；安全上下文、时钟差 0s、设备登记成功；
+  **真机暂停/恢复 PASS**；**真机页面“上传到 Findy”按钮 PASS**（capture #2：1200×1600/231KB、6 检测、6.83s）。
+- 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；浏览器相机权限仅用于拍摄；原始照片与截图只在 `.tmp_store/android_device/`。
+- 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
+- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
+- 测试：全量 246 passed；模拟手机页面 19/19；分支 `dev/esp32-mainline`，未 push。
+
+## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM
 
 ### 已完成（代码+测试）
 - **位置学习 FIFO 存储（阶段 B）**：`position_samples`、`memory_storage_config`；额度用户可设（默认 256MB，实测单样本 ≈7KB）；FIFO 只淘汰未保护样本及 `data/memory_fifo/` 下自有 ROI 副本；单条超额保留并报 over_quota；统计基于当前保留样本。测试 7 项。
@@ -153,17 +181,23 @@ git log --oneline -12
 - **用户日志（阶段 E 后端）**：`user_logs` 文字/图片/编辑/软删除/硬删除；绝对路径不暴露；FIFO 永不清理。测试 6 项。
 - **API**：`/api/memory/storage`、`/api/memory/events(/long-term)`、`/api/memory/stats`、`/api/objects/{id}/logs` CRUD；物品详情含 move_events/logs/memory_stats。API 测试 4 项。
 - **网页**：首页长期记忆卡片、物品详情位置变化+用户日志（创建/编辑/删除）、`/settings` 存储设置页、物品库“登记一件物品”（名称/类别/描述/照片）、本地备份按钮；浏览器验收 42/42 PASS（隔离实例；截图 `docs/evidence/memory/`）。
+- **Android 手机采集端（2026-11-17 新增）**：`/mobile` 浏览器采集页（系统相机/相册、压缩、客户端质量检查、手动上传、暂停/恢复/退出），
+  统一 `POST /api/observe` 支持 `source_type=android` + `device_id`，`captures.device_id` 入库；网页来源徽标“手机”；
+  本地 `devices` 登记清单（仅登记、非认证）。3+3 项测试 + 19/19 模拟手机页面验收；
+  **真机 HONOR HJC-AN90 / Android 10 实拍与上传 PASS（2026-11-17 15:07）**；后台/定时采集未实现，不伪造。
+  设计见 `docs/design/android_capture.md`；真机记录见 `docs/audit/android_real_20261117.md`。
 - **本地备份**：`findy/backup.py`（SQLite 在线备份 + 用户日志/建档照片/位置样本；manifest+sha256；恢复前安全备份；CLI create/list/verify/restore）；`POST /api/backup`、`GET /api/backup/list`；测试 5 项；文档 `docs/design/backup_restore.md`。
 - **VLM Adapter（阶段 D）**：`findy/vlm/` 4 家 Provider + 统一 JSON schema/校验/重试/预算；离线测试 32 项（含 pair 3 项）；多图 pair（`image_bytes_b` + `pair_benchmark.py`）已离线实现；benchmark/pair dry-run 不发请求。真实 API **NOT VERIFIED（无 Key/充值/图像上传授权）**。
 - **迁移**：旧库副本 v2→v5 实测通过，旧数据保留；回滚=恢复备份。
 - 文档：`docs/design/position_memory.md`、`docs/audit/position_memory_impl.md`、`docs/audit/memory_web_ui.md`、`docs/design/vlm_provider_adapter.md`、`docs/benchmarks/vlm_benchmark_report.md`。
 
 ### 未完成 / 下一步（按优先级）
-1. **真实 ESP32 长稳/断网/重启/云端**：真机已在线，下一步做 30–60 分钟长稳、Wi‑Fi 重连、重启后 seq/身份连续性；再开 cloud.enabled 做真机→云端→网页链路。
-2. **同一物品重复建档缺陷**：3 帧产生 13 个档案（手表/鼠标/钥匙重复），需基于真机图像调匹配阈值/会话/区域先验；不能再靠回放调参。
-3. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字，不做虚假排名。
-4. **人工 GT**：0 张 verified；检测/身份精度只能 NOT VERIFIED。
-5. 网页 IA 重构、档案编辑/归档（API/UI 已实现，待补浏览器验收）、日志云同步。
+1. **Android 真机剩余项**：真机已确认 HJC-AN90/Android 10，拍摄+上传+暂停恢复 PASS；仍待 ESP32 同条件对照（测试时 ESP32 离线）、真机页面“上传”按钮链路、前置分辨率、后台采集。
+2. **真实 ESP32 长稳/断网/云端**：已有 10 分钟 soak/重启证据；下一步 30–60 分钟长稳、Wi‑Fi 重连、cloud 真机链路。
+3. **同一物品重复建档缺陷**：小目标保护已把部分 new 转为 pending；仍需 GT/会话级关联，不能用回放调参。
+4. **真实 VLM Benchmark 阻塞**：需 API Key、充值、**独立图像上传授权**；无 Key 前不产生真实延迟/费用/质量数字。
+5. **人工 GT**：0 张 verified；检测/身份精度只能 NOT VERIFIED。
+6. 网页 IA 重构、日志云同步。
 
 ### 本轮验证命令
 ```powershell

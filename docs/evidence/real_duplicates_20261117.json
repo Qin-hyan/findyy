@@ -1,0 +1,93 @@
+{
+  "source": "real ESP32 captures 2026-11-17",
+  "pairs": [
+    {
+      "score": 0.6062,
+      "embedding_similarity": 0.4713,
+      "color_similarity": 0.9768,
+      "bbox_iou": 0.0316,
+      "class_id": 14,
+      "class_zh": "键盘",
+      "a": {
+        "track_id": 5,
+        "label": "天蓝键盘",
+        "class_zh": "键盘",
+        "sightings": 3,
+        "last_seen_utc": "2026-11-16T16:37:54Z",
+        "last_local": "2026-11-17 00:37:54",
+        "crop_url": "/api/detections/23/crop",
+        "user_created": false
+      },
+      "b": {
+        "track_id": 7,
+        "label": "天蓝键盘",
+        "class_zh": "键盘",
+        "sightings": 3,
+        "last_seen_utc": "2026-11-16T16:37:54Z",
+        "last_local": "2026-11-17 00:37:54",
+        "crop_url": "/api/detections/25/crop",
+        "user_created": false
+      },
+      "level": "medium"
+    },
+    {
+      "score": 0.5877,
+      "embedding_similarity": 0.371,
+      "color_similarity": 0.6535,
+      "bbox_iou": 0.6993,
+      "class_id": 13,
+      "class_zh": "鼠标",
+      "a": {
+        "track_id": 11,
+        "label": "天蓝鼠标",
+        "class_zh": "鼠标",
+        "sightings": 2,
+        "last_seen_utc": "2026-11-16T16:37:54Z",
+        "last_local": "2026-11-17 00:37:54",
+        "crop_url": "/api/detections/26/crop",
+        "user_created": false
+      },
+      "b": {
+        "track_id": 8,
+        "label": "红色鼠标",
+        "class_zh": "鼠标",
+        "sightings": 1,
+        "last_seen_utc": "2026-11-16T16:36:21Z",
+        "last_local": "2026-11-17 00:36:21",
+        "crop_url": "/api/detections/8/crop",
+        "user_created": false
+      },
+      "level": "medium"
+    },
+    {
+      "score": 0.5345,
+      "embedding_similarity": 0.471,
+      "color_similarity": 0.9654,
+      "bbox_iou": 0.0,
+      "class_id": 17,
+      "class_zh": "手表",
+      "a": {
+        "track_id": 9,
+        "label": "红色手表",
+        "class_zh": "手表",
+        "sightings": 1,
+        "last_seen_utc": "2026-11-16T16:37:06Z",
+        "last_local": "2026-11-17 00:37:06",
+        "crop_url": "/api/detections/10/crop",
+        "user_created": false
+      },
+      "b": {
+        "track_id": 2,
+        "label": "红色手表",
+        "class_zh": "手表",
+        "sightings": 1,
+        "last_seen_utc": "2026-11-16T16:36:21Z",
+        "last_local": "2026-11-17 00:36:21",
+        "crop_url": "/api/detections/2/crop",
+        "user_created": false
+      },
+      "level": "low"
+    }
+  ],
+  "auto_merge": false
+}

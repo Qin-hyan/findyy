@@ -136,6 +136,34 @@ def decide_with_margin(
     return "matched"
 
 
+def decide_with_small_object_protection(
+    best_score: float,
+    second_score: float | None,
+    *,
+    accept_threshold: float,
+    uncertain_threshold: float,
+    margin: float,
+    area_ratio: float,
+    small_area_ratio: float,
+    small_uncertain_threshold: float,
+) -> str:
+    """三态判定的小目标保护：小面积、中等分数时挂起而不是新建档案。
+
+    只影响“本会 new”的样本；不会把 ambiguous/matched 降级，也不会自动合并。
+    目的：减少小物品（手表/钥匙/鼠标）因外观特征弱而反复新建档案。
+    """
+    status = decide_with_margin(
+        best_score, second_score, accept_threshold, uncertain_threshold, margin
+    )
+    if (
+        status == "new"
+        and area_ratio <= small_area_ratio
+        and best_score >= small_uncertain_threshold
+    ):
+        return "ambiguous"
+    return status
+
+
 def pick_best(
     scored: list[tuple[int, float, str]],
     accept_threshold: float = 0.82,
