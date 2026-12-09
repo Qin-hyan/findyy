@@ -31,6 +31,45 @@ class MemoryEventTracker:
     def _log_window_days(self) -> float:
         return float(self.cfg.memory.log_link_window_days) if self.cfg else 14.0
 
+    def _confirm_observations(self) -> int:
+        return max(1, int(self.cfg.memory.move_confirm_observations)) if self.cfg else 2
+
+    def _confirm_seconds(self) -> float:
+        return max(0.0, float(self.cfg.memory.move_confirm_min_seconds)) if self.cfg else 10.0
+
+    def _debounce_seconds(self) -> float:
+        return max(0.0, float(self.cfg.memory.move_debounce_seconds)) if self.cfg else 10.0
+
+    def _has_moves(self, object_id: int) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM memory_events WHERE object_id=? LIMIT 1", (int(object_id),)
+            ).fetchone()
+        return row is not None
+
+    def _restore_lifecycle_if_needed(
+        self,
+        track: dict,
+        *,
+        object_id: int,
+        detection_id: int | None,
+        capture_id: int | None,
+        observed_at_utc: str,
+        confidence: float | None,
+    ) -> None:
+        if track.get("lifecycle_status") != "INACTIVE":
+            return
+        # 延迟导入避免循环依赖；只记录事实，不修改首次观察与历史。
+        from .lifecycle import LifecycleManager
+
+        LifecycleManager(self.db, self.cfg).mark_reappeared(
+            object_id=object_id,
+            detection_id=detection_id,
+            capture_id=capture_id,
+            observed_at_utc=observed_at_utc,
+            confidence=confidence,
+        )
+
     def on_confirmed_observation(
         self,
         *,
@@ -42,9 +81,10 @@ class MemoryEventTracker:
         observed_at_utc: str | None,
         confidence: float | None = None,
     ) -> dict[str, Any] | None:
-        """记录一次“已确认”的观测；位置变化时创建移动事件。
+        """记录一次“已确认”的观测；稳定位置变化时创建移动事件。
 
-        返回新建事件的 dict；不满足条件（时间异常/同位置/重复）返回 None。
+        同位置/框抖动/短时误检不会产生移动事件；新语义位置需连续命中
+        ``move_confirm_observations`` 次且间隔 ``move_confirm_min_seconds``。
         """
         if not observed_at_utc:
             # 时间不可信：只更新证据引用不生成事件，避免用接收时间冒充观测时间
@@ -62,21 +102,95 @@ class MemoryEventTracker:
         if last_seen is not None and observed < last_seen:
             return None  # 时间异常/乱序：不生成事件
 
+        self._restore_lifecycle_if_needed(
+            track,
+            object_id=int(object_id),
+            detection_id=detection_id,
+            capture_id=capture_id,
+            observed_at_utc=observed_at_utc,
+            confidence=confidence,
+        )
+
         last_region = track.get("last_confirmed_region_id")
-        if last_region is None and track.get("last_seen_location") is None:
+        last_location = track.get("last_seen_location")
+        if last_region is None and last_location is None:
             # 首次确认：建立 baseline，不算“移动”
             self._update_seen(object_id, detection_id, region_id, region_name, observed_at_utc)
-            return None
-        if region_id is not None and last_region is not None and int(region_id) == int(last_region):
-            self._update_seen(object_id, detection_id, region_id, region_name, observed_at_utc)
-            return None
-        if region_id is None and region_name is not None and region_name == track.get("last_seen_location"):
-            self._update_seen(object_id, detection_id, region_id, region_name, observed_at_utc)
-            return None
-        if region_id is None and region_name is None:
-            self._update_seen(object_id, detection_id, region_id, region_name, observed_at_utc)
+            self._set_movement_status(object_id, "NEVER_MOVED")
+            self._clear_candidate(object_id)
             return None
 
+        same_location = (
+            (region_id is not None and last_region is not None and int(region_id) == int(last_region))
+            or (
+                region_name is not None
+                and last_location is not None
+                and region_name == last_location
+            )
+            or (region_id is None and region_name is None)
+        )
+        if same_location:
+            self._update_seen(object_id, detection_id, region_id, region_name, observed_at_utc)
+            self._clear_candidate(object_id)
+            self._set_movement_status(
+                object_id, "MOVED_STABLE" if self._has_moves(object_id) else "NEVER_MOVED"
+            )
+            return None
+
+        # 新语义位置：先进入 MOVING，连续命中且满足最小间隔后才落移动事件。
+        same_candidate = (
+            (region_id is not None and track.get("move_candidate_region_id") is not None
+             and int(region_id) == int(track["move_candidate_region_id"]))
+            or (
+                region_id is None
+                and region_name is not None
+                and track.get("move_candidate_region_name") == region_name
+            )
+        )
+        hits = int(track.get("move_candidate_hits") or 0) + 1 if same_candidate else 1
+        since = (
+            parse_iso(track.get("move_candidate_since_utc"))
+            if same_candidate
+            else observed
+        ) or observed
+        elapsed = (observed - since).total_seconds()
+        if (
+            hits < self._confirm_observations()
+            or elapsed < self._confirm_seconds()
+        ):
+            self._set_candidate(object_id, region_id, region_name, since, hits, detection_id)
+            self._update_seen_time_only(
+                object_id, detection_id, region_id, region_name, observed_at_utc
+            )
+            self._set_movement_status(object_id, "MOVING")
+            return None
+
+        # 稳定确认：创建移动事件。from 使用最后一次确认位置，不被 MOVING 候选污染。
+        return self._create_move_event(
+            track=track,
+            object_id=int(object_id),
+            detection_id=detection_id,
+            capture_id=capture_id,
+            region_id=region_id,
+            region_name=region_name,
+            observed_at_utc=observed_at_utc,
+            observed=observed,
+            confidence=confidence,
+        )
+
+    def _create_move_event(
+        self,
+        *,
+        track: dict,
+        object_id: int,
+        detection_id: int | None,
+        capture_id: int | None,
+        region_id: int | None,
+        region_name: str | None,
+        observed_at_utc: str,
+        observed: Any,
+        confidence: float | None,
+    ) -> dict[str, Any] | None:
         previous = self._previous_move(object_id)
         previous_at = parse_iso(previous["moved_at_utc"]) if previous else None
         gap_days = None
@@ -120,7 +234,11 @@ class MemoryEventTracker:
                 "UPDATE tracks SET last_confirmed_seen_at=?, last_seen_location=?,"
                 " last_seen_evidence_id=?, last_confirmed_region_id=?,"
                 " last_confirmed_move_at=?, last_confirmed_move_location=?,"
-                " last_confirmed_move_event_id=? WHERE id=?",
+                " last_confirmed_move_event_id=?, movement_status='MOVED_STABLE',"
+                " move_candidate_region_id=NULL, move_candidate_region_name=NULL,"
+                " move_candidate_since_utc=NULL, move_candidate_hits=0,"
+                " move_candidate_first_detection_id=NULL "
+                " WHERE id=?",
                 (
                     observed_at_utc,
                     region_name,
@@ -133,6 +251,41 @@ class MemoryEventTracker:
                 ),
             )
         return self.get_event(event_id)
+
+    def _set_movement_status(self, object_id: int, status: str) -> None:
+        if status not in {"NEVER_MOVED", "MOVED_STABLE", "MOVING", "UNKNOWN"}:
+            return
+        with self.db.connect() as conn:
+            conn.execute("UPDATE tracks SET movement_status=? WHERE id=?", (status, int(object_id)))
+
+    def _set_candidate(
+        self,
+        object_id: int,
+        region_id: int | None,
+        region_name: str | None,
+        since: Any,
+        hits: int,
+        detection_id: int | None,
+    ) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET move_candidate_region_id=?, move_candidate_region_name=?,"
+                " move_candidate_since_utc=?, move_candidate_hits=?,"
+                " move_candidate_first_detection_id=? WHERE id=?",
+                (
+                    region_id, region_name, to_iso(since), int(hits),
+                    detection_id, int(object_id),
+                ),
+            )
+
+    def _clear_candidate(self, object_id: int) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET move_candidate_region_id=NULL, move_candidate_region_name=NULL,"
+                " move_candidate_since_utc=NULL, move_candidate_hits=0,"
+                " move_candidate_first_detection_id=NULL WHERE id=?",
+                (int(object_id),),
+            )
 
     def _update_seen(
         self,
@@ -151,6 +304,22 @@ class MemoryEventTracker:
                 " last_confirmed_region_id=COALESCE(?, last_confirmed_region_id)"
                 " WHERE id=?",
                 (seen_at, region_name, detection_id, region_id, int(object_id)),
+            )
+
+    def _update_seen_time_only(
+        self,
+        object_id: int,
+        detection_id: int | None,
+        region_id: int | None,
+        region_name: str | None,
+        seen_at: str,
+    ) -> None:
+        """MOVING 期间只更新“最后看到”，不把候选位置冒充最后确认位置。"""
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET last_confirmed_seen_at=?, last_seen_evidence_id=?"
+                " WHERE id=?",
+                (seen_at, detection_id, int(object_id)),
             )
 
     def _previous_move(self, object_id: int) -> dict | None:

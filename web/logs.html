@@ -8,9 +8,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>物品日志 · Findy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261116-9" />
-  <link rel="stylesheet" href="/static/main.css?v=20261116-9" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
 </head>
 <body class="app-main" data-page="logs">
   <header class="app-header">
@@ -21,10 +21,10 @@
       <nav class="app-nav" aria-label="主导航">
         <a href="/" data-nav="home">首页</a>
         <a href="/observe" data-nav="observe">最近观察</a>
-        <a href="/search" data-nav="search">找找物品</a>
         <a href="/items" data-nav="items">我的物品</a>
-        <a href="/timeline" data-nav="timeline">观察时间线</a>
-        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs" class="is-active" aria-current="page">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
       </nav>
     </div>
   </header>
@@ -44,18 +44,30 @@
 
     <section class="logs-list" id="logs-list" aria-live="polite"></section>
     <p class="empty-note" id="logs-empty" hidden>还没有用户日志；在“我的物品 → 物品详情”里可以记录</p>
+
+    <section class="logs-system wm-enter" style="--enter-delay: 120ms" aria-label="系统自动观察事件">
+      <div class="section-head section-head-spaced">
+        <h2>系统观察事件</h2>
+        <span class="muted small" id="system-events-count">正在读取…</span>
+      </div>
+      <div id="system-events"></div>
+    </section>
   </main>
 
   <footer class="app-footer">
     <p>Findy · 本地运行 · 图像与查询不上传 · 识别结果仅供参考</p>
   </footer>
 
+  <script src="/static/app.js?v=20261127-revert1"></script>
   <script>
     const listEl = document.getElementById("logs-list");
     const emptyEl = document.getElementById("logs-empty");
     const filterEl = document.getElementById("logs-filter");
     const countEl = document.getElementById("logs-count");
+    const systemEl = document.getElementById("system-events");
+    const systemCountEl = document.getElementById("system-events-count");
     let allLogs = [];
+    let allEvents = [];
 
     function escapeHtml(value) {
       return String(value == null ? "" : value)
@@ -87,7 +99,7 @@
         .map((log) => `<article class="log-card">
           ${log.image_url ? `<img class="log-thumb" src="${escapeHtml(log.image_url)}" alt="日志图片" loading="lazy" />` : ""}
           <div class="log-copy">
-            <a class="log-object" href="/items?track=${log.object_id}">${escapeHtml(log.object_label || "物品")}</a>
+            <a class="log-object" href="/items?uid=${encodeURIComponent(log.object_uid || log.object_id)}">${escapeHtml(log.object_label || "物品")}</a>
             ${log.title ? `<strong class="log-title">${escapeHtml(log.title)}</strong>` : ""}
             <p class="log-body">${escapeHtml(log.body || "")}</p>
             <span class="log-time">${escapeHtml(localTime(log.created_at_utc))}${log.is_pinned ? " · 固定" : ""}</span>
@@ -95,14 +107,36 @@
           </div>
         </article>`)
         .join("");
+      const eventRows = allEvents.filter((event) => {
+        if (!q) return true;
+        return [event.object_label, event.title, event.body, event.event_type]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
+      if (systemCountEl) systemCountEl.textContent = `共 ${eventRows.length} 条系统事件`;
+      if (systemEl) {
+        systemEl.innerHTML = eventRows.length
+          ? eventRows.map((event) => `<article class="system-event-card">
+              <span class="system-event-badge">系统</span>
+              <div class="system-event-copy">
+                <a class="log-object" href="/items?uid=${encodeURIComponent(event.object_uid || event.object_id)}">${escapeHtml(event.object_label || "物品")}</a>
+                <strong class="log-title">${escapeHtml(event.title || event.event_type)}</strong>
+                <p class="log-body">${escapeHtml(event.body || "")}</p>
+                <span class="log-time">${escapeHtml(localTime(event.created_at_utc))} · ${escapeHtml(event.event_type || "")}</span>
+              </div>
+              ${event.image_url ? `<img class="log-thumb" src="${escapeHtml(event.image_url)}" alt="系统事件截图" loading="lazy" data-fallback-class="log-thumb" data-fallback-text="无图" />` : ""}
+            </article>`).join("")
+          : '<p class="empty-note">还没有系统观察事件；连续采集或抓拍后会出现在这里</p>';
+      }
     }
 
     async function load() {
       try {
-        const resp = await fetch("/api/logs?limit=200", { cache: "no-store" });
+        const resp = await fetch("/api/logs/stream?limit=200", { cache: "no-store" });
         const data = await resp.json();
         if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || "读取失败");
-        allLogs = data.logs || [];
+        allLogs = data.user_logs || [];
+        allEvents = data.system_events || [];
         render();
       } catch (err) {
         countEl.textContent = "读取失败";

@@ -13,9 +13,9 @@
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <title>Findy · 记住你的物品</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/main.css?v=20261109-3" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261116-9" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
 </head>
 <body class="app-main home-page" data-page="home">
   <header class="app-header">
@@ -26,10 +26,10 @@
       <nav class="app-nav" aria-label="主导航">
         <a href="/" data-nav="home" class="is-active" aria-current="page">首页</a>
         <a href="/observe" data-nav="observe">最近观察</a>
-        <a href="/search" data-nav="search">找找物品</a>
         <a href="/items" data-nav="items">我的物品</a>
-        <a href="/timeline" data-nav="timeline">观察时间线</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
         <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
       </nav>
       <div class="app-header-actions">
         <span class="avatar" aria-hidden="true">
@@ -60,6 +60,31 @@
       <div class="hero-dots" role="group" aria-label="背景切换">
         <button class="hero-dot is-active" type="button" data-hero-dot="0" aria-label="显示单品场景" aria-pressed="true"></button>
         <button class="hero-dot" type="button" data-hero-dot="1" aria-label="显示生态场景" aria-pressed="false"></button>
+      </div>
+    </section>
+
+    <section class="home-system wm-enter" id="home-system" style="--enter-delay: 100ms" aria-label="系统状态">
+      <div class="home-system-head">
+        <div>
+          <h2>系统状态</h2>
+          <p class="home-system-note" id="home-system-note"></p>
+        </div>
+        <span class="filter-pill" id="home-system-badge">读取中</span>
+      </div>
+      <div class="home-system-grid">
+        <div class="home-system-cell"><span>设备</span><strong id="home-camera-state">—</strong></div>
+        <div class="home-system-cell"><span>最近观察</span><strong id="home-last-observation">—</strong><img class="home-last-thumb" id="home-last-thumb" alt="最近观察缩略图" hidden /></div>
+        <div class="home-system-cell"><span>身份待确认</span><strong id="home-pending-count">—</strong></div>
+      </div>
+      <p class="home-device-hint" id="home-device-hint"></p>
+      <div class="home-system-actions">
+        <a class="pending-btn is-primary" href="/observe">立即观察</a>
+        <a class="pending-btn" href="/unknown">待确认</a>
+        <a class="pending-btn" href="/items">我的物品</a>
+      </div>
+      <div class="home-system-foot">
+        <span id="home-memory-state">物品记忆读取中…</span>
+        <a href="/unknown">处理待确认身份 →</a>
       </div>
     </section>
 
@@ -94,6 +119,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261118-1"></script>
+  <script src="/static/app.js?v=20261127-revert1"></script>
 </body>
 </html>

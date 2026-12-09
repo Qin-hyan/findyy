@@ -23,7 +23,7 @@ Android 真机采集/页面上传/暂停恢复也已完成；但“同一物品�
 
 | 能力 | 证据 |
 |---|---|
-| ESP32 真机采集/传输 | 800×600，多次真实抓拍；10 分钟 soak 20/20、0 错误，中位 1.32s |
+| ESP32 真机采集/传输 | 800×600，多次真实抓拍；10 分钟 soak 20/20；**30 分钟 soak 180/180 PASS（19:53，seq 连续）** |
 | ESP32 重启 | 硬复位后自动启动、Wi‑Fi 恢复、seq 归零；重启后抓拍成功 |
 | ESP32→本地→网页 | `/observe` 显示“真实设备采集 · ESP32-S3-EYE”，真机检测/档案/证据 |
 | Android 真机拍摄/上传 | HJC-AN90，2064×4608；`source_type=android`、device_id、时间同步；8 检测 |
@@ -44,12 +44,13 @@ Android 真机采集/页面上传/暂停恢复也已完成；但“同一物品�
 3. **ESP32 vs Android 严格同角度对照未完成**：只做了同桌面 1 分钟内、不同机位的近同时对照，
    不能判定谁识别更好。
 4. 实时相机（页面 getUserMedia）真机点击未出现预览 → NOT VERIFIED。
-5. **ESP32 30 分钟 soak FAIL**：40/180 成功，140 次 connection refused；设备仍 ping 通、
-   uptime 无重启迹象，但 Wi‑Fi `disconnect_count=4785`。见 `docs/audit/esp32_soak30_20261118.md`。
+5. **ESP32 长稳：早期 FAIL、晚间复测 PASS**：00:56 为 40/180、140 次 connection refused；
+   19:53 同协议复测 **180/180、0 错误、seq 43–222 连续**。未做根因隔离，不能断言永久修复；
+   60 分钟、断网/重启恢复仍未验证。见 `docs/audit/esp32_soak30_evening.md`。
 
 ## NOT VERIFIED
 
-- 30–60 分钟长稳、Wi‑Fi 断开/恢复、断网重连、长期运行容量/备份演练（**30 分钟已实测 FAIL**）
+- 60 分钟长稳、Wi‑Fi 断开/恢复、断网重连、长期运行容量/备份演练（30 分钟：早期 FAIL、晚间 PASS）
 - 云端真实链路（设备→云→网页）：`cloud.enabled=false`，且用户未给出云同步授权/地址
 - 用户日志云同步（默认不上传图片/日志）
 - 人工 GT / Precision/Recall/mAP / Recall@1 / IDF1

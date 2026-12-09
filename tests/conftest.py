@@ -61,6 +61,9 @@ def config(tmp_path):
     cfg.embedder.backend = "hash"
     cfg.capture.source = "replay"
     cfg.capture.replay.dir = str(tmp_path / "frames")
+    # 旧用例按“单次确认即移动”的历史语义验证接口；生产配置默认需要 2 次。
+    cfg.memory.move_confirm_observations = 1
+    cfg.memory.move_confirm_min_seconds = 0
     return cfg
 
 
@@ -116,6 +119,9 @@ embedder:
 matching:
   accept_threshold: 0.82
   uncertain_threshold: 0.70
+memory:
+  move_confirm_observations: 1
+  move_confirm_min_seconds: 0
 files:
   objects: "{CATALOG_PATH.as_posix()}"
   zones: "{ZONES_PATH.as_posix()}"

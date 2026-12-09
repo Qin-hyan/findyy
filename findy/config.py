@@ -40,6 +40,40 @@ class WebcamConfig:
     device_index: int = 0
     width: int = 1280
     height: int = 720
+    warmup_frames: int = 5
+    jpeg_quality: int = 92
+
+
+@dataclass
+class Esp32SerialConfig:
+    """M2 真实硬件链路：本机 USB 摄像头 → ESP32-S3 串口本地隐私处理。
+
+    摄像头经 ffmpeg DirectShow 采集（本机 OpenCV 在 Python 3.14 下无法打开设备），
+    原始帧只在内存中，必须经 ESP32 固定区域遮挡并校验通过后才允许入库/上传。
+    """
+
+    port: str = "COM10"
+    baud: int = 115200
+    camera_device: str = "1080P USB Camera"
+    # daemon = tools/camera_daemon.py (OpenCV under Python 3.11, reliable here)
+    # ffmpeg = one ffmpeg DirectShow stream (kept as a fallback)
+    camera_backend: str = "daemon"
+    camera_index: int = 1
+    daemon_url: str = "http://127.0.0.1:8791"
+    width: int = 1280
+    height: int = 720
+    fps: int = 3
+    ffmpeg_path: str = ""
+    timeout_seconds: float = 40.0
+
+
+@dataclass
+class RecordingConfig:
+    """连续拍图（只存帧，不跑模型）的默认参数。"""
+
+    interval_seconds: float = 2.0
+    max_frames: int = 300
+    enabled: bool = False
 
 
 @dataclass
@@ -49,15 +83,127 @@ class ReplayConfig:
 
 
 @dataclass
+class CadenceConfig:
+    """自适应观察节奏：夜间低频 / 日常中频 / 画面变化时高频。
+
+    画面变化由本机摄像头守护进程以帧差法在 RAM 中实时检测（3 fps），
+    一旦检测到运动就进入高频窗口；高频窗口内只做低频 VLM 提交，避免云端
+    费用与队列积压，但本地运动追踪保持高频。
+    """
+
+    enabled: bool = True
+    night_start_hour: int = 0          # 夜间区间 [start, end)
+    night_end_hour: int = 7
+    night_interval_seconds: float = 120.0
+    day_interval_seconds: float = 0.0  # 0 = 使用 capture.interval_seconds
+    motion_threshold: float = 0.01     # 变化像素占比阈值
+    motion_interval_seconds: float = 5.0   # 高频窗口内的本地采集间隔
+    motion_hold_seconds: float = 15.0      # 运动停止后保持高频的时长
+    motion_commit_seconds: float = 15.0    # 高频窗口内提交 VLM 的最小间隔
+    poll_seconds: float = 1.0              # 运动轮询间隔
+
+
+@dataclass
 class CaptureConfig:
     source: str = "replay"
-    interval_seconds: float = 60.0
+    interval_seconds: float = 5.0
+    auto_observe: bool = True          # 安装即用：真实摄像头在线后自动观察
+    auto_observe_retry_seconds: float = 15.0
     esp32: Esp32Config = field(default_factory=Esp32Config)
     webcam: WebcamConfig = field(default_factory=WebcamConfig)
+    esp32_serial: Esp32SerialConfig = field(default_factory=Esp32SerialConfig)
+    cadence: CadenceConfig = field(default_factory=CadenceConfig)
     replay: ReplayConfig = field(default_factory=ReplayConfig)
     # 本地隐私遮罩：仅对 ESP32 帧生效，归一化 [x1,y1,x2,y2]；遮罩区域在
     # 质量评估/检测/入库之前直接涂黑，避免手/人体进入存储和模型。
     privacy_masks: list[list[float]] = field(default_factory=list)
+
+
+@dataclass
+class PrivacyConfig:
+    """本地隐私门：检测人物/屏幕并纯黑遮挡；失败关闭，绝不把原图交给 VLM。"""
+
+    enabled: bool = True
+    fail_closed: bool = True
+    detect_faces: bool = True
+    detect_people: bool = True
+    detect_screens: bool = True
+    # On a bright desk the generic COCO detector confidently mistakes the lit
+    # surface for a laptop/TV. Keep person/face/phone masking, but require an
+    # explicit opt-in for laptop/TV classes (fixed device regions cover known screens).
+    detect_laptop_screens: bool = True
+    detect_tv_screens: bool = True
+    sources: list[str] = field(default_factory=lambda: ["esp32", "webcam"])
+    mask_padding: float = 0.02
+    min_face_size: int = 24
+    screen_min_area_ratio: float = 0.015
+    screen_max_area_ratio: float = 0.45
+    screen_brightness: float = 0.68
+    # 旧链路的兼容字段；v8 Capture Engine 使用 retain_original。
+    store_original: bool = True
+    # v8 默认不长期保留原始未打码图。需要审计时才显式开启。
+    retain_original: bool = False
+    original_retention_days: int = 0  # 0 = 不保留；>0 = 到期清理
+    use_yolo: bool = True
+    yolo_model: str = "models/privacy_yolo26s.onnx"
+    yolo_confidence: float = 0.35
+
+
+@dataclass
+class SuperresConfig:
+    """真实 FSRCNN x2 超分；仅在图像质量需要时触发。"""
+
+    enabled: bool = True
+    min_edge: int = 1000
+    blur_threshold: float = 100.0
+    max_scale: int = 2
+    jpeg_quality: int = 92
+
+
+@dataclass
+class VisionConfig:
+    """模型职责：VLM 主识别；OWLv2/DINOv2 可选，不阻塞采集。"""
+
+    primary: str = "vlm"
+    auto_vlm_enabled: bool = False  # 需用户显式启用，避免持续云费用
+    vlm_min_interval_seconds: float = 60.0
+    scene_change_threshold: float = 0.12
+    detector_mode: str = "optional"   # active | optional | shadow | deprecated
+    embedder_mode: str = "optional"   # active | optional | shadow | deprecated
+    vlm_max_detections: int = 40
+    vlm_timeout_seconds: float = 90.0
+    mock_vlm: bool = False
+    vlm_accept_threshold: float = 0.72
+    vlm_uncertain_threshold: float = 0.72
+    vlm_match_margin: float = 0.04
+    # v8：纯 VLM + Observation 身份候选参数。禁止用视觉相似度直接创建 Object。
+    v2_unknown_confidence: float = 0.45
+    v2_candidate_threshold: float = 0.62
+    v2_auto_link_threshold: float = 0.82
+    v2_match_margin: float = 0.08
+    v2_max_candidates: int = 3
+    v2_auto_link_existing: bool = True
+    v2_cloud_upload_authorized: bool = False
+
+
+@dataclass
+class ArchitectureConfig:
+    """v8 架构开关；默认启用新链路，旧链路仅作为兼容/回归。"""
+
+    enabled: bool = True
+    auto_migrate: bool = False
+    # 新前端只使用 /api/v2；旧写接口默认关闭，保留回归开关。
+    # 默认 True 仅为既有测试/旧部署兼容；正式 v8 配置应显式设为 False。
+    legacy_api_enabled: bool = True
+    v2_vision_enabled: bool = True
+
+
+@dataclass
+class ProcessingConfig:
+    workers: int = 1
+    max_queue: int = 200
+    max_attempts: int = 2
+    history_concurrency: int = 1
 
 
 @dataclass
@@ -123,6 +269,16 @@ class MatchingConfig:
     recency_tau_hours: float = 24.0
     prototype_alpha: float = 0.2
     spatial_bonus: float = 0.15
+    # 位置变化后的重识别：外观极强且 top-2 有足够间距时，不被区域先验拖入灰区。
+    # 这是对“同一物品换位置”必要的位置不变性保护，不代替外观证据。
+    strong_reid_embedding: float = 0.94
+    strong_reid_min_score: float = 0.72
+    # 历史回溯（用户认领后）：视觉为主，文本只作辅助；中置信度不自动合并。
+    history_auto_score: float = 0.86
+    history_auto_embedding: float = 0.84
+    history_candidate_score: float = 0.70
+    history_match_margin: float = 0.04
+    history_max_links: int = 100
 
 
 @dataclass
@@ -151,6 +307,26 @@ class MemoryConfig:
     log_link_window_days: float = 14.0
     fifo_enabled: bool = True
     record_observations: bool = True  # 关闭时 pipeline 不写位置样本/移动事件（测试/隔离用）
+    # 语义位置变化需要连续命中同一新位置才确认，避免单帧误检/摄像头抖动制造移动事件。
+    move_confirm_observations: int = 2
+    move_confirm_min_seconds: float = 10.0
+    # 同一位置的短暂重复观测不重复创建移动事件；该窗口只影响去抖，不删除历史。
+    move_debounce_seconds: float = 10.0
+
+
+@dataclass
+class LifecycleConfig:
+    """物品失效判定：时间阈值 + 有效观察机会 + 覆盖度，三者同时满足。"""
+
+    inactive_days: float = 7.0
+    min_valid_opportunities: int = 12
+    min_coverage_days: float = 5.0
+    max_opportunity_gap_hours: float = 36.0
+    # replay 是演示数据，不能作为物品失效/恢复的真实观察证据。
+    valid_sources: list[str] = field(
+        default_factory=lambda: ["esp32", "webcam", "android", "upload"]
+    )
+    refresh_on_read: bool = True
 
 
 @dataclass
@@ -163,12 +339,19 @@ class FilesConfig:
 class Config:
     app: AppConfig = field(default_factory=AppConfig)
     capture: CaptureConfig = field(default_factory=CaptureConfig)
+    recording: RecordingConfig = field(default_factory=RecordingConfig)
+    privacy: PrivacyConfig = field(default_factory=PrivacyConfig)
+    superres: SuperresConfig = field(default_factory=SuperresConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    architecture: ArchitectureConfig = field(default_factory=ArchitectureConfig)
+    processing: ProcessingConfig = field(default_factory=ProcessingConfig)
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     matching: MatchingConfig = field(default_factory=MatchingConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    lifecycle: LifecycleConfig = field(default_factory=LifecycleConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -228,6 +411,41 @@ class Config:
             "cloud_include_replay": self.cloud.include_replay,
             "cloud_include_logs": self.cloud.include_logs,
             "db_path": str(self.db_path),
+            "privacy": {
+                "enabled": self.privacy.enabled,
+                "fail_closed": self.privacy.fail_closed,
+                "sources": self.privacy.sources,
+            },
+            "superres": {
+                "enabled": self.superres.enabled,
+                "min_edge": self.superres.min_edge,
+            },
+            "vision": {
+                "primary": self.vision.primary,
+                "auto_vlm_enabled": self.vision.auto_vlm_enabled,
+                "detector_mode": self.vision.detector_mode,
+                "embedder_mode": self.vision.embedder_mode,
+                "vlm_min_interval_seconds": self.vision.vlm_min_interval_seconds,
+                "scene_change_threshold": self.vision.scene_change_threshold,
+                "v2_auto_link_existing": self.vision.v2_auto_link_existing,
+                "v2_cloud_upload_authorized": self.vision.v2_cloud_upload_authorized,
+            },
+            "architecture": {
+                "enabled": self.architecture.enabled,
+                "legacy_api_enabled": self.architecture.legacy_api_enabled,
+                "v2_vision_enabled": self.architecture.v2_vision_enabled,
+                "auto_migrate": self.architecture.auto_migrate,
+            },
+            "processing": {
+                "workers": self.processing.workers,
+                "max_queue": self.processing.max_queue,
+            },
+            "lifecycle": {
+                "inactive_days": self.lifecycle.inactive_days,
+                "min_valid_opportunities": self.lifecycle.min_valid_opportunities,
+                "min_coverage_days": self.lifecycle.min_coverage_days,
+                "max_opportunity_gap_hours": self.lifecycle.max_opportunity_gap_hours,
+            },
         }
 
 
@@ -302,16 +520,22 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     cfg = Config(
         app=_from_dict(AppConfig, merged.get("app", {})),
         capture=_from_dict(CaptureConfig, merged.get("capture", {})),
+        privacy=_from_dict(PrivacyConfig, merged.get("privacy", {})),
+        superres=_from_dict(SuperresConfig, merged.get("superres", {})),
+        vision=_from_dict(VisionConfig, merged.get("vision", {})),
+        architecture=_from_dict(ArchitectureConfig, merged.get("architecture", {})),
+        processing=_from_dict(ProcessingConfig, merged.get("processing", {})),
         detector=_from_dict(DetectorConfig, merged.get("detector", {})),
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),
         matching=_from_dict(MatchingConfig, merged.get("matching", {})),
         quality=_from_dict(QualityConfig, merged.get("quality", {})),
         cloud=_from_dict(CloudConfig, merged.get("cloud", {})),
         memory=_from_dict(MemoryConfig, merged.get("memory", {})),
+        lifecycle=_from_dict(LifecycleConfig, merged.get("lifecycle", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )
-    if cfg.capture.source not in {"esp32", "webcam", "replay"}:
+    if cfg.capture.source not in {"esp32", "webcam", "replay", "esp32_serial"}:
         raise ValueError(f"未知采集源: {cfg.capture.source}")
     # 少量环境变量覆盖（便于部署与测试，不需要改动配置文件）
     if os.environ.get("FINDY_CAPTURE_SOURCE"):
@@ -346,4 +570,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         cfg.cloud.user_token = os.environ["FINDY_CLOUD_USER_TOKEN"]
     if os.environ.get("FINDY_CLOUD_INCLUDE_LOGS"):
         cfg.cloud.include_logs = os.environ["FINDY_CLOUD_INCLUDE_LOGS"].strip().lower() in {"1", "true", "yes", "on"}
+    if os.environ.get("FINDY_V8_MIGRATE"):
+        cfg.architecture.auto_migrate = os.environ["FINDY_V8_MIGRATE"].strip().lower() in {"1", "true", "yes", "on"}
+    if os.environ.get("FINDY_V2_CLOUD_AUTH"):
+        cfg.vision.v2_cloud_upload_authorized = os.environ["FINDY_V2_CLOUD_AUTH"].strip().lower() in {"1", "true", "yes", "on"}
     return cfg

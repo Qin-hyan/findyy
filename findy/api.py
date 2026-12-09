@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -38,12 +38,19 @@ from .db import Database
 from .detector import MockDetector, Owlv2Detector
 from .devices import DeviceRegistry
 from .duplicates import find_duplicate_candidates
-from .embedder import create_embedder
+from .embedder import HashEmbedder, create_embedder
 from .imaging import color_features
 from .memory_events import MemoryEventTracker
+from .lifecycle import LifecycleManager
 from .pipeline import FindyPipeline
+from .continuous import ContinuousObservationService
+from .history_lab import HistoryLab
+from .identity import IdentityService
 from .position_memory import PositionMemoryStore
-from . import vlm_capture, vlm_ui
+from .recorder import FrameRecorder
+from .refactor.api import build_v2_router
+from .refactor.runtime import V8Runtime
+from . import long_status, unknowns, vlm_capture, vlm_ui
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
@@ -106,6 +113,22 @@ class MemoryStorageRequest(BaseModel):
     max_storage_bytes: int
 
 
+class HistoryBatchRequest(BaseModel):
+    name: str = "历史图片预览"
+    time_from: str | None = None
+    time_to: str | None = None
+    limit: int = Field(default=20, ge=1, le=2000)
+    concurrency: int = Field(default=1, ge=1, le=4)
+    mode: Literal["preview", "mock_vlm", "cloud_vlm"] = "preview"
+    authorize_cloud: bool = False
+
+
+class VisionSettingsRequest(BaseModel):
+    auto_vlm_enabled: bool | None = None
+    vlm_min_interval_seconds: float | None = Field(default=None, ge=0, le=3600)
+    scene_change_threshold: float | None = Field(default=None, ge=0, le=1)
+
+
 class ObjectUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -118,6 +141,32 @@ class DeviceRegisterRequest(BaseModel):
     source_type: str = "android"
 
 
+class UnknownUpdateRequest(BaseModel):
+    name: str | None = None
+    log: str | None = None
+    object_id: int | None = None
+    backfill: bool = True
+
+
+class IdentityClaimRequest(BaseModel):
+    pending_link_id: int | None = None
+    detection_id: int | None = None
+    name: str | None = Field(default=None, max_length=60)
+    object_id: int | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    log: str | None = Field(default=None, max_length=2000)
+    backfill: bool = True
+
+
+class IdentitySplitRequest(BaseModel):
+    detection_ids: list[int] = Field(..., min_length=1, max_length=200)
+    label: str | None = Field(default=None, max_length=60)
+
+
+class ObservePauseRequest(BaseModel):
+    paused: bool
+
+
 class LogUpdateRequest(BaseModel):
     title: str | None = None
     body: str | None = None
@@ -128,11 +177,29 @@ class LogUpdateRequest(BaseModel):
 def create_app(config_path: str | None = None) -> FastAPI:
     cfg = load_config(config_path)
     cfg.ensure_dirs()
+    vision_runtime_path = Path(cfg.data_dir) / "vision_runtime.json"
+    if vision_runtime_path.exists():
+        try:
+            runtime = json.loads(vision_runtime_path.read_text(encoding="utf-8"))
+            if isinstance(runtime, dict):
+                if "auto_vlm_enabled" in runtime:
+                    cfg.vision.auto_vlm_enabled = bool(runtime["auto_vlm_enabled"])
+                if "vlm_min_interval_seconds" in runtime:
+                    cfg.vision.vlm_min_interval_seconds = max(0.0, float(runtime["vlm_min_interval_seconds"]))
+                if "scene_change_threshold" in runtime:
+                    cfg.vision.scene_change_threshold = min(1.0, max(0.0, float(runtime["scene_change_threshold"])))
+        except (OSError, ValueError, TypeError):
+            log.exception("读取 vision_runtime.json 失败，使用配置默认值")
     catalog = load_catalog(cfg.objects_file)
     regions = load_regions(cfg.zones_file)
     db = Database(cfg.db_path)
 
-    if cfg.detector.backend == "mock":
+    if not cfg.architecture.legacy_api_enabled:
+        # v8 正式运行路径不初始化 OWLv2/DINOv2，也不加载任何权重。
+        # 旧 API 仍保留读接口，但写入口在下方统一返回 410。
+        detector = MockDetector(catalog, [])
+        embedder = HashEmbedder()
+    elif cfg.detector.backend == "mock":
         annotations = None
         raw_annotations = os.environ.get("FINDY_MOCK_ANNOTATIONS")
         if raw_annotations:
@@ -145,18 +212,43 @@ def create_app(config_path: str | None = None) -> FastAPI:
         detector = Owlv2Detector(cfg.detector, catalog, REPO_ROOT)
     else:
         raise ValueError(f"未知检测后端: {cfg.detector.backend}")
-    embedder = create_embedder(cfg.embedder, REPO_ROOT)
+    embedder = create_embedder(cfg.embedder, REPO_ROOT) if cfg.architecture.legacy_api_enabled else HashEmbedder()
 
     pipeline = FindyPipeline(cfg, db, catalog, detector, embedder, regions)
     pipeline.initialize()
     service = AutoCaptureService(pipeline, cfg.capture.interval_seconds)
+    continuous = ContinuousObservationService(pipeline, cfg, catalog)
+    identity_service = IdentityService(pipeline, cfg)
+    history_lab = HistoryLab(cfg, db)
+    # 历史手动抓拍链路仍保留；持续观察走 continuous（采集/处理解耦）。
     recorder = AcceptanceRecorder(db, cfg)
+    frame_recorder = FrameRecorder(cfg)
     cloud_sync = CloudSyncClient(cfg, db)
     memory_events = MemoryEventTracker(db, cfg)
     position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
+    lifecycle = LifecycleManager(db, cfg)
     user_logs = UserLogStore(db, cfg.data_dir, cfg)
     backups = BackupManager(cfg.db_path, cfg.data_dir, keep=5)
     devices = DeviceRegistry(db)
+    v8 = (
+        V8Runtime(cfg, db, regions=regions, camera_id=pipeline.camera_id)
+        if cfg.architecture.enabled else None
+    )
+    # M2 真实硬件链路：USB 摄像头 + ESP32-S3 串口本地隐私处理（进程内单例）。
+    device_link = None
+    if cfg.architecture.enabled or cfg.capture.source == "esp32_serial":
+        from .serial_bridge import get_device_link
+
+        device_link = get_device_link(
+            port=cfg.capture.esp32_serial.port,
+            ffmpeg_path=cfg.capture.esp32_serial.ffmpeg_path or None,
+            data_dir=cfg.data_dir,
+            camera_backend=cfg.capture.esp32_serial.camera_backend,
+            camera_index=cfg.capture.esp32_serial.camera_index,
+            daemon_url=cfg.capture.esp32_serial.daemon_url,
+        )
+        if device_link.upload_authorized:
+            cfg.vision.v2_cloud_upload_authorized = True
     # 自动采集循环：先写验收事件，再尽力同步到云端（失败不影响采集）
     def _on_capture_result(result, elapsed_ms: int) -> None:
         try:
@@ -177,28 +269,199 @@ def create_app(config_path: str | None = None) -> FastAPI:
     }
 
     app = FastAPI(title="Findy 物品记忆助手", version="0.1.0")
+
+    @app.middleware("http")
+    async def _legacy_write_middleware(request, call_next):
+        if not bool(getattr(cfg.architecture, "legacy_api_enabled", True)):
+            path = request.url.path
+            write_prefixes = (
+                "/api/capture",
+                "/api/observe",
+                "/api/identity/",
+                "/api/record/analyze-latest",
+                "/api/service/start",
+                "/api/observe/pause",
+            )
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and path.startswith(write_prefixes):
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "error": "旧写接口已停用",
+                        "detail": "请使用 /api/v2 的 Capture/Observation/Object 接口",
+                    },
+                    status_code=410,
+                )
+        return await call_next(request)
+
     app.state.cfg = cfg
     app.state.catalog = catalog
     app.state.regions = regions
     app.state.db = db
     app.state.pipeline = pipeline
     app.state.service = service
+    app.state.continuous = continuous
+    app.state.identity = identity_service
     app.state.recorder = recorder
     app.state.original_capture = original_capture
     app.state.last_probe = None
     app.state.warmup_done = threading.Event()
     app.state.warmup_error = None
+    app.state.auto_observe_stop = threading.Event()
+    app.state.auto_start_error = None
+    app.state.device_online = False
+    app.state.v8 = v8
+    app.state.device_link = device_link
+    if v8 is not None:
+        app.include_router(build_v2_router(v8, device_link))
+
+
+
+    @app.on_event("shutdown")
+    def _shutdown_device_link() -> None:
+        if device_link is not None:
+            try:
+                device_link.stop_camera()
+                device_link.close()
+            except Exception:
+                log.exception("关闭串口硬件链路失败")
+
+    def _legacy_write_allowed() -> None:
+        if not bool(getattr(cfg.architecture, "legacy_api_enabled", False)):
+            raise HTTPException(
+                status_code=410,
+                detail="旧写接口已停用；请使用 /api/v2 的 Capture/Observation/Object 接口",
+            )
+
+    def _camera_error(message: str | None) -> bool:
+        text = str(message or "").lower()
+        return any(
+            token in text
+            for token in ("无法连接设备", "抓拍失败", "connection", "timed out", "timeout")
+        )
 
     def _warmup() -> None:
         try:
             pipeline.warmup()
         finally:
             app.state.warmup_done.set()
+        if (
+            cfg.architecture.legacy_api_enabled
+            and cfg.capture.source in {"esp32", "webcam", "esp32_serial"}
+            and db.meta_get("identity.visual_rebuild_at") is None
+        ):
+            try:
+                result = identity_service.rebuild_missing_visuals(limit=500)
+                log.info("首次身份特征修复: %s", result)
+            except Exception:
+                log.exception("首次身份特征修复失败（不影响采集）")
+
+    def _auto_observe_loop() -> None:
+        """安装即用：真实摄像头在线后自动进入观察；replay 永不冒充自动观察。"""
+        if not bool(getattr(cfg.capture, "auto_observe", True)):
+            if v8 is not None:
+                v8.service.state = "STOPPED"
+            continuous.state.state = "STOPPED"
+            continuous.state.degraded_reason = "自动观察已在配置中关闭"
+            return
+        if v8 is not None and not cfg.architecture.legacy_api_enabled:
+            if cfg.capture.source not in {"esp32", "webcam", "esp32_serial"}:
+                v8.service.state = "STOPPED"
+                return
+            retry = max(3.0, float(getattr(cfg.capture, "auto_observe_retry_seconds", 15.0)))
+            while not app.state.auto_observe_stop.is_set():
+                if db.meta_get("observe.paused", "0") == "1":
+                    v8.service.pause()
+                    return
+                try:
+                    source = v8.service.source()
+                    probe = getattr(source, "probe", None)
+                    if callable(probe):
+                        app.state.last_probe = probe()
+                    app.state.device_online = True
+                    app.state.auto_start_error = None
+                    result = v8.service.start()
+                    if result.get("started") or result.get("service", {}).get("running"):
+                        return
+                except Exception as exc:
+                    app.state.device_online = False
+                    app.state.auto_start_error = str(exc)
+                    v8.service.state = "WAITING_DEVICE"
+                    log.warning("v8 自动观察等待设备: %s", exc)
+                app.state.auto_observe_stop.wait(retry)
+            return
+        if cfg.capture.source not in {"esp32", "webcam", "esp32_serial"}:
+            continuous.state.state = "STOPPED"
+            continuous.state.degraded_reason = "当前为回放/非真实采集源，不会自动启动"
+            return
+        if db.meta_get("observe.paused", "0") == "1":
+            continuous.state.state = "PAUSED"
+            continuous.state.degraded_reason = "用户已暂停观察；不会继续采集"
+            return
+        retry = max(3.0, float(getattr(cfg.capture, "auto_observe_retry_seconds", 15.0)))
+        while not app.state.auto_observe_stop.is_set():
+            if db.meta_get("observe.paused", "0") == "1":
+                continuous.state.state = "PAUSED"
+                continuous.state.degraded_reason = "用户已暂停观察；不会继续采集"
+                return
+            try:
+                source = continuous.source()
+                probe = getattr(source, "probe", None)
+                if callable(probe):
+                    app.state.last_probe = probe()
+                app.state.device_online = True
+                app.state.auto_start_error = None
+                result = continuous.start()
+                if result.get("started") or result.get("service", {}).get("running"):
+                    return
+            except Exception as exc:
+                app.state.device_online = False
+                app.state.auto_start_error = str(exc)
+                continuous.state.state = "WAITING_DEVICE"
+                continuous.state.degraded_reason = f"等待摄像头连接：{exc}"
+                log.warning("自动观察等待设备: %s", exc)
+            app.state.auto_observe_stop.wait(retry)
 
     @app.on_event("startup")
     def _startup() -> None:
         threading.Thread(target=_warmup, name="findy-model-warmup", daemon=True).start()
         THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            db.recover_capture_tasks()
+            continuous.restore_latest_task()
+            if cfg.architecture.legacy_api_enabled:
+                continuous.worker.start()
+        except Exception:
+            log.exception("恢复连续观察处理队列失败")
+        if v8 is not None:
+            try:
+                v8.start_worker()
+            except Exception:
+                log.exception("启动 v8 视觉处理队列失败")
+        threading.Thread(
+            target=_auto_observe_loop, name="findy-auto-observe-supervisor", daemon=True
+        ).start()
+
+    @app.on_event("shutdown")
+    def _shutdown() -> None:
+        try:
+            app.state.auto_observe_stop.set()
+        except Exception:
+            pass
+        try:
+            if cfg.architecture.legacy_api_enabled:
+                continuous.stop()
+                continuous.worker.stop()
+        except Exception:
+            log.exception("停止旧连续观察失败")
+        try:
+            if v8 is not None:
+                v8.stop()
+        except Exception:
+            log.exception("停止 v8 运行时失败")
+        try:
+            history_lab.stop()
+        except Exception:
+            log.exception("停止历史实验室失败")
 
     # ---------------- 页面与静态资源 ----------------
     if (WEB_DIR / "static").exists():
@@ -252,15 +515,25 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.get("/search")
     def search_page():
-        return _static_page("search.html", "找找物品")
+        # 独立搜索页已合并到 /items；保留重定向以兼容旧书签
+        return RedirectResponse(url="/items", status_code=307)
 
     @app.get("/items")
     def items_page():
         return _static_page("items.html", "我的物品")
 
+    @app.get("/unknown")
+    def unknown_page():
+        return _static_page("unknown.html", "待认物品")
+
+    @app.get("/experiments")
+    def experiments_page():
+        return RedirectResponse(url="/workbench", status_code=307)
+
     @app.get("/timeline")
     def timeline_page():
-        return _static_page("timeline.html", "观察时间线")
+        # 观察时间线已并入“最近观察”的物品移动记录，保留旧书签兼容。
+        return RedirectResponse(url="/observe", status_code=307)
 
     @app.get("/settings")
     def settings_page():
@@ -274,9 +547,19 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def logs_page():
         return _static_page("logs.html", "物品日志")
 
+    @app.get("/lab")
+    def history_lab_page():
+        return _static_page("lab.html", "历史图片实验室")
+
     @app.get("/vlm-config")
     def vlm_config_page():
         return _static_page("vlm_config.html", "VLM 模型接入")
+
+    @app.get("/api/cameras")
+    def cameras(max_index: int = 5):
+        from .sources import list_cameras
+
+        return {"ok": True, "cameras": list_cameras(max(0, min(max_index, 10)))}
 
     @app.get("/api/vlm/providers")
     def vlm_providers():
@@ -330,6 +613,36 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "db": db.ping(), "time": to_iso(utc_now())}
+
+    @app.get("/api/vision/settings")
+    def vision_settings():
+        return {
+            "ok": True,
+            "settings": {
+                "auto_vlm_enabled": cfg.vision.auto_vlm_enabled,
+                "vlm_min_interval_seconds": cfg.vision.vlm_min_interval_seconds,
+                "scene_change_threshold": cfg.vision.scene_change_threshold,
+                "provider_configured": vlm_capture._pick(cfg) is not None,
+            },
+        }
+
+    @app.put("/api/vision/settings")
+    def update_vision_settings(req: VisionSettingsRequest):
+        if req.auto_vlm_enabled is not None:
+            if req.auto_vlm_enabled and vlm_capture._pick(cfg) is None:
+                raise HTTPException(status_code=409, detail="未配置可用的 VLM Provider，不能启用自动 VLM")
+            cfg.vision.auto_vlm_enabled = bool(req.auto_vlm_enabled)
+        if req.vlm_min_interval_seconds is not None:
+            cfg.vision.vlm_min_interval_seconds = float(req.vlm_min_interval_seconds)
+        if req.scene_change_threshold is not None:
+            cfg.vision.scene_change_threshold = float(req.scene_change_threshold)
+        payload = {
+            "auto_vlm_enabled": cfg.vision.auto_vlm_enabled,
+            "vlm_min_interval_seconds": cfg.vision.vlm_min_interval_seconds,
+            "scene_change_threshold": cfg.vision.scene_change_threshold,
+        }
+        vision_runtime_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "settings": payload}
 
     @app.get("/api/summary/today")
     def summary_today():
@@ -396,21 +709,63 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "config": cfg.public_dict(),
             "pipeline": pipe,
             "identity": {
-                "pending_links": (pipe.get("stats") or {}).get("pending_links", 0),
+                "pending_links": (
+                    (v8.status().get("pending") if v8 is not None else None)
+                    or (pipe.get("stats") or {}).get("pending_links", 0)
+                ),
                 "duplicate_suspects": db.duplicate_track_suspects(
                     float(cfg.matching.duplicate_suspect_threshold)
                 ),
                 "match_margin": cfg.matching.match_margin,
                 "class_groups": cfg.matching.class_groups,
+                "multi_view": True,
+                "strong_reid": {
+                    "embedding_min": cfg.matching.strong_reid_embedding,
+                    "score_min": cfg.matching.strong_reid_min_score,
+                },
             },
-            "service": service.state.to_dict(),
+            "lifecycle": {
+                "config": cfg.public_dict().get("lifecycle"),
+                "last_opportunity": db.last_opportunity(cfg.lifecycle.valid_sources),
+            },
+            "service": continuous.status(),
+            "v8": v8.status() if v8 is not None else None,
+            "observe": {
+                "auto_observe": bool(getattr(cfg.capture, "auto_observe", True)),
+                "paused": db.meta_get("observe.paused", "0") == "1",
+                "device_online": bool(app.state.device_online)
+                and not _camera_error(continuous.state.last_error),
+                "auto_start_error": app.state.auto_start_error,
+                "state": continuous.state.state,
+            },
+            "vision": {
+                "primary": cfg.vision.primary,
+                "auto_vlm_enabled": cfg.vision.auto_vlm_enabled,
+                "detector_mode": cfg.vision.detector_mode,
+                "embedder_mode": cfg.vision.embedder_mode,
+                "privacy": cfg.public_dict().get("privacy"),
+                "superres": cfg.public_dict().get("superres"),
+                "processing": db.processing_stats(),
+                "models": [
+                    {
+                        "name": "VLM",
+                        "role": "ACTIVE",
+                        "enabled": cfg.vision.auto_vlm_enabled,
+                        "detail": cfg.vision.primary,
+                    },
+                    {"name": "OWLv2", "role": cfg.vision.detector_mode.upper(), "detail": "本地可选检测/对照"},
+                    {"name": "DINOv2", "role": cfg.vision.embedder_mode.upper(), "detail": "可选视觉特征"},
+                    {"name": "Privacy", "role": "ACTIVE" if cfg.privacy.enabled else "DISABLED", "detail": "YOLO person/phone + Haar/HOG 回退"},
+                    {"name": "FSRCNN", "role": "ACTIVE" if cfg.superres.enabled else "DISABLED", "detail": "x2 真实超分"},
+                ],
+            },
             "source": {
                 "type": cfg.capture.source,
                 "configured_type": original_capture["source"],
                 "runtime_override": runtime_override,
                 "esp32_url": cfg.capture.esp32.base_url if cfg.capture.source == "esp32" else None,
                 "configured_esp32_url": original_capture["esp32_url"],
-                "replay_remaining": _replay_remaining(service),
+                "replay_remaining": _replay_remaining(continuous),
                 "provenance": (pipe.get("stats") or {}).get("captures_by_source") or {},
             },
             "device": {
@@ -433,8 +788,29 @@ def create_app(config_path: str | None = None) -> FastAPI:
         }
 
     # ---------------- 抓拍 ----------------
+    @app.post("/api/captures/{capture_id}/process")
+    def reprocess_capture(capture_id: int):
+        _legacy_write_allowed()
+        row = db.get_capture(capture_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="抓拍不存在")
+        if row.get("privacy_status") != "passed":
+            raise HTTPException(status_code=409, detail="该帧未通过隐私门，禁止进入 VLM")
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE processing_jobs SET status='queued', error=NULL, skip_reason=NULL,"
+                " finished_at_utc=NULL WHERE capture_id=? AND status IN ('done','failed','skipped')",
+                (capture_id,),
+            )
+        db.update_capture_processing(capture_id, processing_status="queued", skip_reason=None)
+        db.enqueue_processing(capture_id, row.get("task_id"))
+        if not (continuous.worker._thread and continuous.worker._thread.is_alive()):
+            continuous.worker.start()
+        return {"ok": True, "capture_id": capture_id, "queued": True}
+
     @app.post("/api/captures/{capture_id}/cloud-analyze")
     def cloud_analyze_capture(capture_id: int):
+        _legacy_write_allowed()
         try:
             return {"ok": False, **vlm_capture.analyze_capture(db, cfg, capture_id)}
         except Exception as exc:
@@ -444,8 +820,121 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 status_code=500,
             )
 
+    @app.post("/api/capture/vlm")
+    def capture_vlm():
+        """旧手动快速路径；v8 前端使用 /api/v2/captures。"""
+        _legacy_write_allowed()
+        started = time.perf_counter()
+        try:
+            frame = continuous.source().capture()
+        except SourceError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=503)
+        except Exception as exc:
+            return JSONResponse(
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status_code=503
+            )
+        stored = continuous.store.capture(frame.jpeg, frame.meta, enqueue=False)
+        if not stored.get("ok"):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": "隐私门未通过，已拒绝上传",
+                    "capture_id": stored.get("capture_id"),
+                    "privacy": stored.get("privacy"),
+                },
+                status_code=409,
+            )
+        capture_id = int(stored["capture_id"])
+        row = db.get_capture(capture_id) or {}
+        prepared = continuous.processor.prepare_for_recognition(row)
+        if not prepared.get("ok"):
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": prepared.get("error") or "增强图隐私校验失败",
+                    "capture_id": capture_id,
+                    "stage": prepared.get("stage"),
+                    "superres": prepared.get("superres"),
+                },
+                status_code=409,
+            )
+        image_bytes = prepared["bytes"]
+        image = prepared["image"]
+        vlm = vlm_capture.analyze_bytes(image_bytes, cfg, capture_id=capture_id)
+        db.add_vlm_observation(
+            {
+                "capture_id": capture_id,
+                "provider": vlm.get("provider"),
+                "model_id": vlm.get("model_id"),
+                "status": "ok" if vlm.get("ok") else "error",
+                "detections_json": json.dumps(vlm.get("detections") or [], ensure_ascii=False),
+                "latency_ms": vlm.get("latency_ms"),
+                "cost_cny": vlm.get("cost_cny"),
+                "error": vlm.get("error"),
+                "raw_text": vlm.get("raw_text"),
+                "created_at_utc": utc_now_iso(),
+            }
+        )
+        warnings: list[str] = []
+        detections: list[dict] = []
+        ingest = None
+        if vlm.get("ok"):
+            ingest = continuous.processor.ingestor.ingest(
+                capture_id=capture_id,
+                image=image,
+                vlm_result=vlm,
+                provider=vlm.get("provider"),
+                model_id=vlm.get("model_id"),
+            )
+            detections = ingest.to_dict()["detections"]
+            db.update_capture_processing(
+                capture_id,
+                processing_status="done",
+                status="ok",
+                processing_finished_at_utc=utc_now_iso(),
+                vlm_provider=vlm.get("provider"),
+                vlm_model=vlm.get("model_id"),
+                detections_count=len(detections),
+                skip_reason=None,
+            )
+            db.record_opportunity(
+                camera_id=int(row["camera_id"]),
+                capture_id=capture_id,
+                observed_at_utc=row.get("captured_at_utc"),
+                source_kind=str(row.get("source_kind") or "unknown"),
+                valid=str(row.get("source_kind") or "") in set(cfg.lifecycle.valid_sources),
+            )
+        else:
+            warnings.append(vlm.get("error") or "VLM 识别未完成；抓拍已保存")
+            db.update_capture_processing(
+                capture_id,
+                processing_status="failed",
+                processing_error=vlm.get("error"),
+                processing_finished_at_utc=utc_now_iso(),
+            )
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        return {
+            "ok": True,
+            "capture_id": capture_id,
+            "duplicate": False,
+            "capture": pipeline._capture_view(db.get_capture(capture_id) or {}, []),
+            "detections": detections,
+            "warnings": warnings,
+            "superres": prepared.get("superres"),
+            "vlm": {
+                "ok": bool(vlm.get("ok")),
+                "provider": vlm.get("provider"),
+                "model_id": vlm.get("model_id"),
+                "latency_ms": vlm.get("latency_ms"),
+                "error": vlm.get("error"),
+                "detections": detections,
+            },
+            "elapsed_ms": elapsed_ms,
+        }
+
     @app.post("/api/capture")
     def capture():
+        _legacy_write_allowed()
         started = time.perf_counter()
         result = service.capture_once()
         elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -481,6 +970,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         source_type: str = Form("upload"),
         device_id: str | None = Form(None),
     ):
+        _legacy_write_allowed()
         data = await file.read()
         if not data:
             raise HTTPException(status_code=400, detail="上传文件为空")
@@ -518,6 +1008,255 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 log.exception("云端同步失败")
                 payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return payload
+
+    # ---------------- 待认物品 ----------------
+    # ---------------- 待认物品（身份挂起） ----------------
+    @app.get("/api/unknown")
+    def list_unknown():
+        items = identity_service.pending_items(limit=100)
+        return {
+            "ok": True,
+            "items": items,
+            "count": len(items),
+            "source": "identity_pending_links",
+        }
+
+    @app.get("/api/identity/pending")
+    def identity_pending(limit: int = 100):
+        items = identity_service.pending_items(limit=max(1, min(int(limit), 500)))
+        return {"ok": True, "items": items, "count": len(items)}
+
+    def _claim_response(req: IdentityClaimRequest) -> dict:
+        try:
+            result = identity_service.claim(
+                pending_id=req.pending_link_id,
+                detection_id=req.detection_id,
+                name=req.name,
+                object_id=req.object_id,
+                description=req.description,
+                backfill=bool(req.backfill),
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if req.log:
+            try:
+                log_row = user_logs.create(
+                    object_id=int(result["object_id"]),
+                    body=req.log,
+                    title=result.get("name"),
+                )
+                result["log_id"] = log_row.get("id")
+            except Exception as exc:
+                result.setdefault("warnings", []).append(f"日志保存失败：{exc}")
+        return result
+
+    @app.post("/api/identity/claim")
+    def identity_claim(req: IdentityClaimRequest):
+        _legacy_write_allowed()
+        return _claim_response(req)
+
+    @app.post("/api/identity/claims/{claim_id}/undo")
+    def identity_undo(claim_id: str):
+        try:
+            return identity_service.undo_claim(claim_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/identity/objects/{object_id}/split")
+    def identity_split(object_id: int, req: IdentitySplitRequest):
+        try:
+            return identity_service.split(object_id, req.detection_ids, req.label)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/identity/rebuild-visuals")
+    def identity_rebuild_visuals(limit: int = 500):
+        """开发/迁移入口：为旧 VLM 观测补 DINOv2 特征并重算物品原型。"""
+        return identity_service.rebuild_missing_visuals(limit=max(1, min(int(limit), 2000)))
+
+    @app.post("/api/identity/reconcile-pending")
+    def identity_reconcile_pending(threshold: float = 0.72, limit: int = 300):
+        """开发/迁移入口：低分挂起观测落成新物品，并回溯同一物品的历史观察。"""
+        return identity_service.reconcile_low_confidence_pending(
+            threshold=max(0.0, min(float(threshold), 1.0)),
+            limit=max(1, min(int(limit), 1000)),
+        )
+
+    @app.get("/api/identity/claims/{claim_id}")
+    def identity_claim_detail(claim_id: str):
+        rows = db.track_events_for_claim(claim_id)
+        if not rows:
+            raise HTTPException(status_code=404, detail="认领记录不存在")
+        return {"ok": True, "claim_id": claim_id, "events": rows}
+
+    @app.patch("/api/unknown/{candidate_id}")
+    def update_unknown(candidate_id: str, req: UnknownUpdateRequest):
+        """兼容旧前端的“确认”动作；必须走身份认领，而不是只改显示名。"""
+        if not candidate_id.startswith("p-"):
+            raise HTTPException(
+                status_code=410,
+                detail="旧版独立候选已弃用；请刷新页面，从身份待确认记录中认领",
+            )
+        try:
+            pending_id = int(candidate_id[2:])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="候选 ID 非法") from exc
+        return _claim_response(
+            IdentityClaimRequest(
+                pending_link_id=pending_id,
+                name=req.name,
+                object_id=req.object_id,
+                log=req.log,
+                backfill=bool(req.backfill),
+            )
+        )
+
+    def _pending_detection(candidate_id: str) -> tuple[dict, dict]:
+        if not candidate_id.startswith("p-"):
+            raise HTTPException(status_code=410, detail="旧版独立候选已弃用，请刷新页面")
+        try:
+            pending_id = int(candidate_id[2:])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="候选 ID 非法") from exc
+        pending = db.get_pending_link(pending_id)
+        if pending is None or pending["status"] != "pending":
+            raise HTTPException(status_code=404, detail="待认物品不存在或已处理")
+        det = db.get_detection(int(pending["detection_id"]))
+        if det is None:
+            raise HTTPException(status_code=404, detail="观测记录不存在")
+        return pending, det
+
+    @app.post("/api/unknown/{candidate_id}/photo")
+    async def upload_unknown_photo(candidate_id: str, image: UploadFile = File(...)):
+        _pending_detection(candidate_id)
+        raw = await image.read()
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片不能超过 10MB")
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(io.BytesIO(raw)) as im:
+                im = im.convert("RGB")
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=92)
+                raw = buf.getvalue()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"不是有效图片: {exc}") from exc
+        unknowns.PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+        path = unknowns.PHOTO_DIR / f"{candidate_id}.jpg"
+        path.write_bytes(raw)
+        return {"ok": True, "candidate_id": candidate_id, "photo_url": f"/api/unknown/{candidate_id}/photo"}
+
+    @app.get("/api/unknown/{candidate_id}/image")
+    def unknown_image(candidate_id: str):
+        _, det = _pending_detection(candidate_id)
+        row = db.get_capture(int(det["capture_id"])) or {}
+        path = _capture_image_path(row, enhanced=True)
+        if path is None:
+            raise HTTPException(status_code=404, detail="抓拍图不可用")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/unknown/{candidate_id}/crop")
+    def unknown_crop(candidate_id: str):
+        _, det = _pending_detection(candidate_id)
+        data = _enhanced_crop_bytes(det)
+        if data is None:
+            raise HTTPException(status_code=404, detail="裁剪图不可用")
+        return Response(content=data, media_type="image/jpeg")
+
+    @app.get("/api/unknown/{candidate_id}/photo")
+    def unknown_photo(candidate_id: str):
+        path = unknowns.PHOTO_DIR / f"{candidate_id}.jpg"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="物品照片不存在")
+        return FileResponse(path, media_type="image/jpeg")
+
+    # ---------------- 48h 连续观察状态 ----------------
+    @app.get("/api/long-observe")
+    def long_observe_status():
+        return long_status.summary()
+
+    @app.get("/api/long-observe/latest-image")
+    def long_observe_latest_image():
+        path = long_status.latest_image()
+        if path is None:
+            raise HTTPException(status_code=404, detail="还没有连续观察帧")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # ---------------- 历史图片实验室 ----------------
+    @app.get("/api/history/stats")
+    def history_stats():
+        return {"ok": True, "stats": history_lab.scan().to_dict()}
+
+    @app.get("/api/history/batches")
+    def history_batches(limit: int = 20):
+        return {"ok": True, "batches": history_lab.list_batches(max(1, min(limit, 100)))}
+
+    @app.post("/api/history/batches")
+    def create_history_batch(req: HistoryBatchRequest):
+        try:
+            batch = history_lab.create_batch(
+                name=req.name,
+                time_from=req.time_from,
+                time_to=req.time_to,
+                limit=req.limit,
+                concurrency=req.concurrency,
+                mode=req.mode,
+                authorize_cloud=req.authorize_cloud,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        history_lab.resume(int(batch["id"]))
+        return {"ok": True, "batch": history_lab.batch(int(batch["id"]))}
+
+    @app.get("/api/history/batches/{batch_id}")
+    def history_batch_detail(batch_id: int):
+        batch = history_lab.batch(batch_id)
+        if batch is None:
+            raise HTTPException(status_code=404, detail="历史批次不存在")
+        return {"ok": True, "batch": batch}
+
+    @app.post("/api/history/batches/{batch_id}/pause")
+    def pause_history_batch(batch_id: int):
+        batch = history_lab.pause(batch_id)
+        if batch is None:
+            raise HTTPException(status_code=404, detail="历史批次不存在")
+        return {"ok": True, "batch": batch}
+
+    @app.post("/api/history/batches/{batch_id}/resume")
+    def resume_history_batch(batch_id: int):
+        batch = history_lab.resume(batch_id)
+        if batch is None:
+            raise HTTPException(status_code=404, detail="历史批次不存在")
+        return {"ok": True, "batch": batch}
+
+    @app.get("/api/history/items/{item_id}/image")
+    def history_item_image(item_id: int, kind: str = "privacy"):
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM history_batch_items WHERE id=?", (item_id,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="历史项不存在")
+        try:
+            payload = json.loads(row["result_json"] or "{}")
+        except ValueError:
+            payload = {}
+        key = {"original": "original_image", "privacy": "privacy_image", "enhanced": "enhanced_image"}.get(
+            kind, "privacy_image"
+        )
+        path = Path(str(payload.get(key) or ""))
+        if kind == "original" and not str(payload.get(key) or ""):
+            path = Path(str(row["source_path"]))
+        if not str(path) or not path.is_file():
+            raise HTTPException(status_code=404, detail="图像不存在")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     # ---------------- 查询 ----------------
     @app.post("/api/query")
@@ -742,6 +1481,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 out[-1]["description"] = track.get("description")
                 out[-1]["cover_url"] = _cover_url(track)
                 out[-1]["user_created"] = bool(track.get("user_created"))
+                out[-1]["object_uid"] = track.get("object_uid")
+                out[-1]["lifecycle_status"] = track.get("lifecycle_status") or "ACTIVE"
+                out[-1]["movement_status"] = track.get("movement_status") or "UNKNOWN"
         return {"ok": True, "objects": out}
 
     @app.get("/api/tracks/{track_id}")
@@ -765,7 +1507,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "source_kind": d.get("source_kind") or "unknown",
                 "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
                 "image_url": f"/api/captures/{d['capture_id']}/image",
-                "crop_url": f"/api/detections/{d['id']}/crop",
+                "crop_url": f"/api/detections/{d['id']}/crop?enhanced=1",
                 "candidates": db.link_candidates(d["id"]),
                 "track_events": db.track_events(int(d["track_id"]), limit=20)
                 if d.get("track_id")
@@ -796,6 +1538,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "last_confirmed_move_at": track.get("last_confirmed_move_at"),
                 "last_confirmed_move_location": track.get("last_confirmed_move_location"),
                 "last_confirmed_move_event_id": track.get("last_confirmed_move_event_id"),
+                "object_uid": track.get("object_uid"),
+                "lifecycle_status": track.get("lifecycle_status") or "ACTIVE",
+                "movement_status": track.get("movement_status") or "UNKNOWN",
+                "first_observation": (lifecycle.object_history(track_id, move_limit=1) or {}).get("first_observation"),
+                "lifecycle_events": db.lifecycle_events(track_id, limit=20),
+                "habit_stats": lifecycle.habit_stats(track_id),
+                "ai_inferences": lifecycle.ai_inferences(track_id),
                 "memory_stats": position_memory.stats(track_id),
                 "move_events": [
                     _event_public(e) for e in memory_events.list_events(object_id=track_id, limit=20)
@@ -829,7 +1578,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         det_id = item.get("evidence_detection_id")
         cap_id = item.get("evidence_capture_id")
         if det_id:
-            item["crop_url"] = f"/api/detections/{int(det_id)}/crop"
+            item["crop_url"] = f"/api/detections/{int(det_id)}/crop?enhanced=1"
         if cap_id:
             item["image_url"] = f"/api/captures/{int(cap_id)}/image"
         item.pop("evidence_crop_path", None)
@@ -863,6 +1612,89 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/backup/list")
     def list_backups():
         return {"ok": True, "backups": backups.list(), "keep": backups.keep}
+
+    @app.get("/api/observe/items")
+    def observe_items(limit: int = 100, move_limit: int = 3):
+        """最近观察页下方：按物品身份归类的首见/最后观察/移动记录。"""
+        data = lifecycle.grouped_objects(
+            move_limit=max(1, min(move_limit, 50)),
+            limit=max(1, min(limit, 500)),
+        )
+        return {"ok": True, **data}
+
+    @app.get("/api/objects/{object_id}/movements")
+    def object_movements(object_id: int, move_limit: int = 50):
+        data = lifecycle.object_history(object_id, move_limit=max(1, min(move_limit, 500)))
+        if data is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {"ok": True, **data}
+
+    @app.get("/api/objects/{object_id}/habits")
+    def object_habits(object_id: int):
+        if db.get_track(object_id) is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {
+            "ok": True,
+            "habits": lifecycle.habit_stats(object_id),
+            "ai_inferences": lifecycle.ai_inferences(object_id),
+            "note": "AI 推断单独保存，不冒充最后一次真实观察",
+        }
+
+    @app.get("/api/diagnostics/consistency")
+    def diagnostics_consistency():
+        """统计口径诊断：不拼数字，直接读取各表真实状态。"""
+        with db.connect() as conn:
+            last_cap = conn.execute(
+                "SELECT id, captured_at_utc, detections_count, status, privacy_status,"
+                " processing_status FROM captures ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            legacy_recorded = conn.execute(
+                "SELECT COUNT(*) AS n FROM captures WHERE status='recorded'"
+            ).fetchone()["n"]
+            system_events = conn.execute("SELECT COUNT(*) AS n FROM track_events").fetchone()["n"]
+            user_logs_count = conn.execute(
+                "SELECT COUNT(*) AS n FROM user_logs WHERE deleted_at_utc IS NULL"
+            ).fetchone()["n"]
+        grouped = lifecycle.grouped_objects(move_limit=3, limit=500)
+        return {
+            "ok": True,
+            "latest_capture": dict(last_cap) if last_cap else None,
+            "object_groups": len(grouped["items"]),
+            "pending_identity": grouped["pending_identity_count"],
+            "system_events": int(system_events),
+            "user_logs": int(user_logs_count),
+            "capture_only_frames": int(legacy_recorded),
+            "notes": [
+                "最近观察顶部是最后一张 capture，可能是 capture-only 帧，所以 detections_count=0 是真实状态",
+                "下方物品记录按 Object ID 聚合，来自历史已识别 detection，不代表最新一帧",
+                "物品日志把用户日志和系统观察事件分开读取，数量不同不是前端丢失",
+            ],
+        }
+
+    @app.get("/api/lifecycle/status")
+    def lifecycle_status():
+        rows = []
+        for track in db.list_tracks(status="active", limit=500):
+            rows.append(
+                {
+                    "object_id": track["id"],
+                    "object_uid": track.get("object_uid"),
+                    "label": track.get("label") or track.get("name_zh"),
+                    "lifecycle_status": track.get("lifecycle_status") or "ACTIVE",
+                    "movement_status": track.get("movement_status") or "UNKNOWN",
+                    "evidence": lifecycle.evidence_for(track),
+                }
+            )
+        return {
+            "ok": True,
+            "config": cfg.public_dict().get("lifecycle"),
+            "last_opportunity": db.last_opportunity(cfg.lifecycle.valid_sources),
+            "objects": rows,
+        }
+
+    @app.post("/api/lifecycle/refresh")
+    def lifecycle_refresh():
+        return {"ok": True, **lifecycle.refresh()}
 
     @app.get("/api/memory/storage")
     def memory_storage():
@@ -984,6 +1816,108 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "logs": user_logs.list_all(limit=max(1, min(limit, 500))),
         }
 
+    @app.get("/api/logs/stream")
+    def logs_stream(limit: int = 100):
+        """用户日志 + 系统观察事件分开返回；系统事件不冒充用户日志。"""
+        limit = max(1, min(limit, 300))
+        users = user_logs.list_all(limit=limit)
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT e.id, e.kind, e.track_id, e.detection_id, e.capture_id, e.score,"
+                " e.created_at_utc, t.label, oc.name_zh"
+                " FROM track_events e LEFT JOIN tracks t ON t.id=e.track_id"
+                " LEFT JOIN object_classes oc ON oc.id=t.class_id"
+                " ORDER BY e.id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            life = conn.execute(
+                "SELECT l.id, l.kind, l.object_id, l.event_at_utc, l.to_status,"
+                " l.evidence_capture_id, t.label, oc.name_zh"
+                " FROM lifecycle_events l LEFT JOIN tracks t ON t.id=l.object_id"
+                " LEFT JOIN object_classes oc ON oc.id=t.class_id"
+                " ORDER BY l.id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            v8_events = conn.execute(
+                "SELECT e.*, ob.display_name AS object_label"
+                " FROM identity_events e LEFT JOIN objects ob ON ob.object_uid=e.object_uid"
+                " ORDER BY e.id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        events = []
+        for r in rows:
+            events.append(
+                {
+                    "id": f"track-{r['id']}",
+                    "kind": "system",
+                    "event_type": r["kind"],
+                    "object_id": r["track_id"],
+                    "object_label": r["label"] or r["name_zh"] or "物品",
+                    "title": {
+                        "created": "首次建立物品身份",
+                        "matched": "再次观察到物品",
+                        "pending": "身份待确认",
+                        "link_confirmed": "确认历史挂起观测",
+                        "merged": "合并重复身份",
+                        "edited": "编辑物品档案",
+                        "archived": "归档物品",
+                        "restored": "恢复物品档案",
+                    }.get(r["kind"], f"系统事件：{r['kind']}"),
+                    "body": f"关联检测 #{r['detection_id']}" if r["detection_id"] else "",
+                    "created_at_utc": r["created_at_utc"],
+                    "capture_id": r["capture_id"],
+                    "image_url": f"/api/captures/{r['capture_id']}/image" if r["capture_id"] else None,
+                }
+            )
+        for r in life:
+            events.append(
+                {
+                    "id": f"life-{r['id']}",
+                    "kind": "system",
+                    "event_type": r["kind"],
+                    "object_id": r["object_id"],
+                    "object_label": r["label"] or r["name_zh"] or "物品",
+                    "title": "物品失效" if r["kind"] == "became_inactive" else "失效物品重新出现",
+                    "body": f"状态：{r['to_status']}",
+                    "created_at_utc": r["event_at_utc"],
+                    "capture_id": r["evidence_capture_id"],
+                    "image_url": f"/api/captures/{r['evidence_capture_id']}/image" if r["evidence_capture_id"] else None,
+                }
+            )
+        for r in v8_events:
+            events.append(
+                {
+                    "id": f"v8-{r['event_uid']}",
+                    "kind": "system",
+                    "event_type": r["event_type"],
+                    "object_id": r["object_uid"],
+                    "object_label": r["object_label"] or r["object_uid"] or "物品",
+                    "title": {
+                        "object_created": "创建正式 Object",
+                        "observation_auto_linked": "观察自动关联已有 Object",
+                        "history_backfill_linked": "历史观察回溯关联",
+                        "identity_candidate_accepted": "接受身份候选",
+                        "identity_candidate_rejected": "拒绝身份候选",
+                        "objects_merged": "合并 Object",
+                        "object_split": "拆分 Object",
+                        "claim_undone": "撤销认领",
+                        "observation_reassigned": "Observation 重新归属",
+                        "object_edited": "编辑 Object",
+                    }.get(r["event_type"], f"v8 身份事件：{r['event_type']}"),
+                    "body": f"Observation {r['observation_uid'] or ''}".strip(),
+                    "created_at_utc": r["created_at_utc"],
+                    "capture_id": None,
+                    "image_url": None,
+                }
+            )
+        events.sort(key=lambda e: str(e.get("created_at_utc") or ""), reverse=True)
+        return {
+            "ok": True,
+            "user_logs": users,
+            "system_events": events[:limit],
+            "note": "系统事件由本机观察链自动生成；用户日志由用户主动创建",
+        }
+
     @app.get("/api/logs/{log_id}")
     def get_user_log(log_id: int):
         log = user_logs.get(log_id)
@@ -1040,7 +1974,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "captured_at_local": row.get("captured_at_local"),
             "confidence": det.get("conf"),
             "bbox_norm": [float(v) for v in str(det.get("bbox_norm") or "0,0,1,1").split(",")],
-            "crop_url": f"/api/detections/{row['detection_id']}/crop",
+            "crop_url": f"/api/detections/{row['detection_id']}/crop?enhanced=1",
             "image_url": f"/api/captures/{row['capture_id']}/image",
             "candidates": db.link_candidates(int(row["detection_id"])),
         }
@@ -1065,8 +1999,25 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 det.get("region_id"),
                 bbox_norm=det.get("bbox_norm"),
             )
+            pipeline._remember_view(
+                track_id,
+                emb,
+                hist,
+                detection_id=int(det["id"]),
+                bbox_norm=det.get("bbox_norm"),
+                region_id=det.get("region_id"),
+                observed_at_utc=det.get("captured_at_utc"),
+            )
         db.attach_detection(
             int(det["id"]), track_id, float(det.get("link_score") or 0.0), method, "manual"
+        )
+        db.set_first_observation(
+            track_id,
+            capture_id=int(det["capture_id"]),
+            detection_id=int(det["id"]),
+            region_id=det.get("region_id"),
+            region_name=det.get("region_name"),
+            bbox_norm=det.get("bbox_norm"),
         )
 
     @app.get("/api/links/pending")
@@ -1153,6 +2104,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 region_id=det.get("region_id"),
                 bbox_norm=det.get("bbox_norm"),
                 user_confirmed=True,
+                first_region_name=det.get("region_name"),
+            )
+            db.set_first_observation(
+                new_track_id,
+                capture_id=int(det["capture_id"]),
+                detection_id=int(det["id"]),
+                region_id=det.get("region_id"),
+                region_name=det.get("region_name"),
+                bbox_norm=det.get("bbox_norm"),
+            )
+            db.add_track_view(
+                new_track_id,
+                emb,
+                hist,
+                detection_id=int(det["id"]),
+                bbox_norm=det.get("bbox_norm"),
+                region_id=det.get("region_id"),
+                observed_at_utc=det.get("captured_at_utc"),
             )
             db.attach_detection(
                 int(det["id"]),
@@ -1225,6 +2194,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "detect_ms": r.get("detect_ms"),
                     "process_ms": r.get("process_ms"),
                     "detect_error": r.get("detect_error"),
+                    "task_id": r.get("task_id"),
+                    "privacy_status": r.get("privacy_status"),
+                    "processing_status": r.get("processing_status"),
+                    "skip_reason": r.get("skip_reason"),
+                    "enhanced_path": bool(r.get("enhanced_path")),
                 }
                 for r in rows
             ],
@@ -1236,8 +2210,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
         if row is None:
             raise HTTPException(status_code=404, detail="抓拍不存在")
         dets = db.detections_for_capture(capture_id)
+        with db.connect() as conn:
+            last_rec = conn.execute(
+                "SELECT id, captured_at_local, captured_at_utc, detections_count"
+                " FROM captures WHERE detections_count > 0 ORDER BY id DESC LIMIT 1"
+            ).fetchone()
         return {
             "ok": True,
+            "last_recognized": dict(last_rec) if last_rec else None,
             "capture": {
                 "id": row["id"],
                 "captured_at_utc": row.get("captured_at_utc"),
@@ -1256,15 +2236,32 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "process_ms": row.get("process_ms"),
                 "detect_error": row.get("detect_error"),
                 "quality": _quality_from_row(row),
+                "task_id": row.get("task_id"),
+                "privacy_status": row.get("privacy_status"),
+                "privacy": _quality_from_row({"quality_json": row.get("privacy_json")}),
+                "superres": _quality_from_row({"quality_json": row.get("superres_json")}),
+                "processing_status": row.get("processing_status"),
+                "processing_error": row.get("processing_error"),
+                "skip_reason": row.get("skip_reason"),
+                "phash": row.get("phash"),
+                "scene_change_score": row.get("scene_change_score"),
+                "vlm_provider": row.get("vlm_provider"),
+                "vlm_model": row.get("vlm_model"),
+                "vlm_observations": db.vlm_observations(capture_id, limit=5),
                 "image_url": f"/api/captures/{capture_id}/image",
                 "thumbnail_url": f"/api/captures/{capture_id}/image?thumb=1",
+                "enhanced_image_url": f"/api/captures/{capture_id}/image?enhanced=1" if row.get("enhanced_path") else None,
+                "enhanced_path": bool(row.get("enhanced_path")),
+                "superres": _quality_from_row({"quality_json": row.get("superres_json")}),
             },
             "detections": [
                 {
                     "detection_id": d["id"],
                     "track_id": d.get("track_id"),
+                    "object_uid": d.get("object_uid"),
                     "pending_link_id": (db.pending_link_for_detection(int(d["id"])) or {}).get("id"),
-                    "class_zh": d.get("name_zh"),
+                    "class_zh": d.get("track_label") or d.get("name_zh"),
+                    "category": d.get("name_zh"),
                     "confidence": d.get("conf"),
                     "bbox_norm": [float(v) for v in str(d.get("bbox_norm") or "0,0,1,1").split(",")],
                     "region": d.get("region_name"),
@@ -1273,7 +2270,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
                     "link_method": d.get("link_method"),
                     "candidates": db.link_candidates(int(d["id"])),
                     "source_kind": d.get("source_kind") or "unknown",
-                    "crop_url": f"/api/detections/{d['id']}/crop",
+                    "crop_url": f"/api/detections/{d['id']}/crop?enhanced=1",
+                    "original_crop_url": f"/api/detections/{d['id']}/crop",
                 }
                 for d in dets
             ],
@@ -1290,18 +2288,74 @@ def create_app(config_path: str | None = None) -> FastAPI:
         except (TypeError, ValueError):
             return None
 
+    def _capture_image_path(row: dict, *, enhanced: bool = False) -> Path | None:
+        candidates = []
+        if enhanced and row.get("enhanced_path"):
+            candidates.append(row["enhanced_path"])
+        if row.get("file_path"):
+            candidates.append(row["file_path"])
+        for raw in candidates:
+            path = Path(str(raw))
+            if not path.is_absolute():
+                path = REPO_ROOT / path
+            if path.exists():
+                return path
+        return None
+
+    def _enhanced_crop_bytes(det: dict) -> bytes | None:
+        """按归一化 bbox 从增强图重新裁剪；原图仍由 original_path 保留。"""
+        row = db.get_capture(int(det["capture_id"])) if det.get("capture_id") else None
+        if row is None:
+            return None
+        path = _capture_image_path(row, enhanced=True)
+        if path is None:
+            return None
+        try:
+            from PIL import Image as PILImage
+
+            bbox = [float(v) for v in str(det.get("bbox_norm") or "0,0,1,1").split(",")]
+            if len(bbox) != 4 or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+                return None
+            with PILImage.open(path) as im:
+                im = im.convert("RGB")
+                w, h = im.size
+                left = max(0, int(bbox[0] * w))
+                top = max(0, int(bbox[1] * h))
+                right = min(w, max(left + 1, int(bbox[2] * w)))
+                bottom = min(h, max(top + 1, int(bbox[3] * h)))
+                crop = im.crop((left, top, right, bottom))
+                # 小目标在整图 2x 后仍可能只有一百多像素；展示层再做 ROI 2x，
+                # 仅提升可读性，不改变识别已使用的整图增强证据。
+                from .superres import enhance_if_needed
+
+                for _ in range(2):
+                    if max(crop.size) >= 480:
+                        break
+                    buf = io.BytesIO()
+                    crop.save(buf, format="JPEG", quality=94)
+                    data, _meta = enhance_if_needed(
+                        buf.getvalue(), enabled=True, min_edge=1000,
+                        quality_flags=[], max_scale=2,
+                    )
+                    with PILImage.open(io.BytesIO(data)) as up:
+                        crop = up.convert("RGB")
+                buf = io.BytesIO()
+                crop.save(buf, format="JPEG", quality=92)
+                return buf.getvalue()
+        except Exception:
+            log.exception("增强图裁剪失败")
+            return None
+
     @app.get("/api/captures/{capture_id}/image")
-    def capture_image(capture_id: int, thumb: int = 0):
+    def capture_image(capture_id: int, thumb: int = 0, enhanced: int = 0):
         row = db.get_capture(capture_id)
         if row is None:
             raise HTTPException(status_code=404, detail="抓拍不存在")
-        path = Path(row["file_path"])
-        if not path.is_absolute():
-            path = REPO_ROOT / path
-        if not path.exists():
+        path = _capture_image_path(row, enhanced=bool(enhanced))
+        if path is None:
             raise HTTPException(status_code=404, detail="图像文件已被清理")
         if thumb:
-            cache = THUMB_DIR / f"{capture_id}.jpg"
+            cache = THUMB_DIR / f"{capture_id}{'_enhanced' if enhanced else ''}.jpg"
             if not cache.exists():
                 try:
                     from PIL import Image
@@ -1316,12 +2370,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return FileResponse(path, media_type="image/jpeg")
 
     @app.get("/api/detections/{detection_id}/crop")
-    def detection_crop(detection_id: int):
-        with db.connect() as conn:
-            row = conn.execute("SELECT crop_path FROM detections WHERE id=?", (detection_id,)).fetchone()
-        if row is None or not row["crop_path"]:
+    def detection_crop(detection_id: int, enhanced: int = 0):
+        det = db.get_detection(int(detection_id))
+        if det is None:
             raise HTTPException(status_code=404, detail="裁剪图不存在")
-        path = Path(row["crop_path"])
+        if enhanced:
+            data = _enhanced_crop_bytes(det)
+            if data:
+                return Response(content=data, media_type="image/jpeg")
+        path = Path(str(det.get("crop_path") or ""))
         if not path.is_absolute():
             path = REPO_ROOT / path
         if not path.exists():
@@ -1329,25 +2386,132 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return FileResponse(path, media_type="image/jpeg")
 
     # ---------------- 自动采集控制 ----------------
+    @app.post("/api/record/start")
+    def record_start(interval_seconds: float | None = None, max_frames: int | None = None):
+        started = frame_recorder.start(interval_seconds=interval_seconds, max_frames=max_frames)
+        return {"ok": True, "started": started, "status": frame_recorder.state.to_dict()}
+
+    @app.post("/api/record/stop")
+    def record_stop():
+        stopped = frame_recorder.stop()
+        return {"ok": True, "stopped": stopped, "status": frame_recorder.state.to_dict()}
+
+    @app.get("/api/record/status")
+    def record_status():
+        latest = frame_recorder.latest()
+        return {
+            "ok": True,
+            "status": frame_recorder.state.to_dict(),
+            "latest": latest,
+            "recent": frame_recorder.recent(),
+        }
+
+    @app.get("/api/record/latest/image")
+    def record_latest_image():
+        latest = frame_recorder.latest()
+        if not latest:
+            raise HTTPException(status_code=404, detail="还没有录制帧")
+        path = Path(latest["file"])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="录制帧文件不存在")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/record/analyze-latest")
+    def record_analyze_latest():
+        _legacy_write_allowed()
+        latest = frame_recorder.latest()
+        if not latest:
+            raise HTTPException(status_code=404, detail="还没有录制帧")
+        path = Path(latest["file"])
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="录制帧文件不存在")
+        meta_dict = (latest.get("meta") or {}).copy()
+        try:
+            meta = CaptureMeta(**meta_dict)
+        except TypeError as exc:
+            raise HTTPException(status_code=500, detail=f"录制元数据损坏: {exc}") from exc
+        result = pipeline.observe(path.read_bytes(), meta)
+        return result.to_dict()
+
     @app.post("/api/service/start")
     def service_start():
+        _legacy_write_allowed()
         if cfg.capture.source == "replay":
-            service.source()
-        started = service.start()
+            try:
+                continuous.source()
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=str(exc))
+        db.meta_set("observe.paused", "0")
+        result = continuous.start()
+        app.state.auto_start_error = None
         try:
-            recorder.record_service("service_start", service.state.to_dict())
+            recorder.record_service("service_start", result["service"])
         except Exception:
             log.exception("写入自动采集启动验收事件失败")
-        return {"ok": True, "started": started, "service": service.state.to_dict()}
+        return {"ok": True, "started": result["started"], "service": result["service"]}
+
+    @app.post("/api/service/pause")
+    def service_pause():
+        result = continuous.pause()
+        try:
+            recorder.record_service("service_pause", result["service"])
+        except Exception:
+            log.exception("写入暂停观察验收事件失败")
+        return {"ok": True, "paused": True, "service": result["service"]}
+
+    @app.post("/api/service/resume")
+    def service_resume():
+        db.meta_set("observe.paused", "0")
+        result = continuous.resume()
+        app.state.auto_start_error = None
+        try:
+            recorder.record_service("service_start", result["service"])
+        except Exception:
+            log.exception("写入恢复观察验收事件失败")
+        return {"ok": True, "started": result["started"], "service": result["service"]}
+
+    @app.post("/api/observe/pause")
+    def observe_pause(req: ObservePauseRequest):
+        _legacy_write_allowed()
+        if req.paused:
+            result = continuous.pause()
+        else:
+            db.meta_set("observe.paused", "0")
+            result = continuous.resume()
+        return {"ok": True, "paused": bool(req.paused), "service": result["service"]}
 
     @app.post("/api/service/stop")
     def service_stop():
-        stopped = service.stop()
+        result = continuous.stop()
         try:
-            recorder.record_service("service_stop", service.state.to_dict())
+            recorder.record_service("service_stop", result["service"])
         except Exception:
             log.exception("写入自动采集停止验收事件失败")
-        return {"ok": True, "stopped": stopped, "service": service.state.to_dict()}
+        return {"ok": True, "stopped": result["stopped"], "service": result["service"]}
+
+    @app.get("/api/service/status")
+    def service_status():
+        return {"ok": True, "service": continuous.status()}
+
+    @app.get("/api/tasks/latest")
+    def latest_task():
+        task = db.latest_capture_task()
+        return {"ok": True, "task": task, "service": continuous.status()}
+
+    @app.get("/api/tasks/{task_id}")
+    def task_detail(task_id: str):
+        task = db.get_capture_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        return {
+            "ok": True,
+            "task": task,
+            "captures": db.captures_for_task(task_id, limit=50),
+        }
 
     # ---------------- 真实设备探测 / 会话级切换 ----------------
     def _probe_device(url: str) -> dict:
@@ -1362,6 +2526,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "error": error,
         }
         app.state.last_probe = current
+        if bool(ok):
+            app.state.device_online = True
+            app.state.auto_start_error = None
+        else:
+            app.state.device_online = False
+            app.state.auto_start_error = error
         return current
 
     @app.post("/api/device/probe")
@@ -1414,7 +2584,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.post("/api/device/connect")
     def device_connect(req: ConnectRequest):
-        if service.state.running:
+        if continuous.state.state in {"STARTING","RUNNING","DEGRADED","STOPPING"}:
             raise HTTPException(status_code=409, detail="自动采集运行中，请先停止自动采集再切换设备")
         try:
             url = normalize_base_url(req.base_url)
@@ -1455,7 +2625,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
         probe = _last_probe(True, url, summary, None)
         cfg.capture.source = "esp32"
         cfg.capture.esp32.base_url = url
+        continuous.reset_source()
         service.reset_source()
+        auto_started = False
+        if (
+            bool(getattr(cfg.capture, "auto_observe", True))
+            and db.meta_get("observe.paused", "0") != "1"
+            and not continuous.status().get("running")
+        ):
+            try:
+                auto_started = bool(continuous.start().get("started"))
+            except Exception:
+                log.exception("设备连接后自动开始观察失败")
         try:
             recorder.record_probe(True, url, summary, None)
             recorder.record_connect(True, url, summary, None)
@@ -1465,6 +2646,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "ok": True,
             "probe": probe,
             "device": summary,
+            "auto_started": auto_started,
             "source": {
                 "type": cfg.capture.source,
                 "esp32_url": cfg.capture.esp32.base_url,
@@ -1479,10 +2661,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.post("/api/source/reset")
     def source_reset():
-        if service.state.running:
-            raise HTTPException(status_code=409, detail="自动采集运行中，请先停止自动采集再恢复采集源")
+        if continuous.state.state in {"STARTING", "RUNNING", "DEGRADED", "STOPPING"}:
+            continuous.stop()
         cfg.capture.source = original_capture["source"]
         cfg.capture.esp32.base_url = original_capture["esp32_url"]
+        continuous.reset_source()
         service.reset_source()
         return {
             "ok": True,
@@ -1504,7 +2687,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "embedder": pipe.get("embedder"),
             "model_errors": pipe.get("model_errors") or [],
             "db_ok": db.ping(),
-            "service": service.state.to_dict(),
+            "service": continuous.status(),
+            "observe": {
+                "auto_observe": bool(getattr(cfg.capture, "auto_observe", True)),
+                "paused": db.meta_get("observe.paused", "0") == "1",
+                "device_online": bool(app.state.device_online)
+                and not _camera_error(continuous.state.last_error),
+                "auto_start_error": app.state.auto_start_error,
+            },
             "source": {
                 "type": cfg.capture.source,
                 "configured_type": original_capture["source"],

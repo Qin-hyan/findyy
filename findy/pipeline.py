@@ -30,6 +30,7 @@ from .imaging import (
 from .matcher import (
     bbox_iou,
     combined_score,
+    cosine_similarity,
     decide_with_margin,
     decide_with_small_object_protection,
     recency_score,
@@ -162,8 +163,15 @@ class FindyPipeline:
                     self.class_group_ids[zh] = ids
 
     def warmup(self) -> None:
-        """提前加载模型；失败记录到 model_errors，由界面如实展示。"""
-        for component in (self.detector, self.embedder):
+        """提前加载本地模型；VLM 主链路不依赖它们，可选模型失败不阻塞服务。"""
+        mode = getattr(self.cfg.vision, "detector_mode", "optional") if hasattr(self.cfg, "vision") else "active"
+        embedder_mode = getattr(self.cfg.vision, "embedder_mode", "optional") if hasattr(self.cfg, "vision") else "active"
+        for component, component_mode in (
+            (self.detector, mode),
+            (self.embedder, embedder_mode),
+        ):
+            if component_mode in {"optional", "shadow", "deprecated", "disabled"}:
+                continue
             load = getattr(component, "load", None)
             if load is None:
                 continue
@@ -288,6 +296,13 @@ class FindyPipeline:
                 detect_error=None,
             )
             warnings.append("图像质量不可用（疑似完全遮挡/黑帧或分辨率不足），已跳过检测；不代表画面没有物品")
+            self._record_opportunity(
+                capture_id,
+                observed_at_utc=meta.captured_at_utc,
+                source_kind=source_kind,
+                valid=False,
+                invalid_reason="low_quality_or_occluded",
+            )
             return ObserveResult(
                 ok=True,
                 capture_id=capture_id,
@@ -318,6 +333,13 @@ class FindyPipeline:
                 process_ms=process_ms,
                 detect_error=error_text,
             )
+            self._record_opportunity(
+                capture_id,
+                observed_at_utc=meta.captured_at_utc,
+                source_kind=source_kind,
+                valid=False,
+                invalid_reason="detect_failed",
+            )
             return ObserveResult(
                 ok=False,
                 capture_id=capture_id,
@@ -340,6 +362,7 @@ class FindyPipeline:
 
         used_track_ids: set[int] = set()
         track_cache: dict[str, list[dict]] = {}
+        view_cache: dict[str, dict[int, list[dict]]] = {}
         results: list[dict] = []
         pending_count = 0
         crop_dir = self.cfg.crops_dir / str(capture_id)
@@ -360,8 +383,9 @@ class FindyPipeline:
                 # 候选池 = 同类 ∪ 可混淆类别组（类别只降权，不硬切身份候选池）
                 group_ids = self.class_group_ids.get(det.class_zh) or [class_id]
                 track_cache[det.class_zh] = self.db.active_tracks_for_classes(group_ids)
+                view_cache[det.class_zh] = self.db.track_views_for_classes(group_ids)
 
-            scored: list[tuple[int, float, str]] = []
+            scored: list[tuple[int, float, str, float]] = []
             for track in track_cache[det.class_zh]:
                 if int(track["id"]) in used_track_ids:
                     continue
@@ -377,8 +401,25 @@ class FindyPipeline:
                     if track.get("color_hist")
                     else None
                 )
-                emb_sim = float(np.clip(np.dot(proto, emb), -1.0, 1.0))
-                c_sim = color_similarity(hist, color_hist)
+                emb_sim = cosine_similarity(proto, emb)
+                view_sim = 0.0
+                view_color_sim = 0.0
+                for view in view_cache.get(det.class_zh, {}).get(int(track["id"]), []):
+                    view_emb = (
+                        np.frombuffer(view["embedding"], dtype=np.float32)
+                        if view.get("embedding")
+                        else None
+                    )
+                    view_sim = max(view_sim, cosine_similarity(view_emb, emb))
+                    view_hist = (
+                        np.frombuffer(view["color_hist"], dtype=np.float32)
+                        if view.get("color_hist")
+                        else None
+                    )
+                    view_color_sim = max(view_color_sim, color_similarity(view_hist, color_hist))
+                # 多视角身份：主原型或任一历史视图命中即可，避免角度变化导致身份断裂。
+                identity_sim = max(emb_sim, view_sim)
+                c_sim = max(color_similarity(hist, color_hist), view_color_sim)
                 z_prior = zone_prior(track.get("last_region_id"), region_id)
                 r_prior = recency_score(track.get("last_seen_utc"), self.cfg.matching.recency_tau_hours)
                 spatial = bbox_iou(
@@ -386,7 +427,7 @@ class FindyPipeline:
                     cur_bbox_norm,
                 )
                 score = combined_score(
-                    emb_sim,
+                    identity_sim,
                     c_sim,
                     z_prior,
                     r_prior,
@@ -398,12 +439,13 @@ class FindyPipeline:
                 if cross_class:
                     # 跨可混淆类别：允许匹配，但外观需要更强，避免类别抖动直接变成身份断裂
                     score = min(1.0, score * float(self.cfg.matching.cross_class_factor))
+                view_note = f"/多视角 {view_sim:.2f}" if view_sim > emb_sim else ""
                 reason = (
-                    f"外观 {emb_sim:.2f} / 颜色 {c_sim:.2f} / 空间 {spatial:.2f} / "
+                    f"外观 {emb_sim:.2f}{view_note} / 颜色 {c_sim:.2f} / 空间 {spatial:.2f} / "
                     f"区域 {'同区' if z_prior == 1.0 else ('异区' if z_prior == 0.35 else '未知')} / "
                     f"时间 {r_prior:.2f}" + (" / 跨类" if cross_class else "")
                 )
-                scored.append((int(track["id"]), score, reason))
+                scored.append((int(track["id"]), score, reason, identity_sim))
 
             ranked = sorted(scored, key=lambda x: x[1], reverse=True)
             best_id: int | None = None
@@ -425,9 +467,23 @@ class FindyPipeline:
                 if ranked
                 else "new"
             )
+            # 位置不变性保护：同一物品被移动后区域先验下降，但外观仍极强且 top-2
+            # 有足够间距时，不应仅因位置变化拆成新物品或长期挂起。
+            if (
+                status == "ambiguous"
+                and ranked
+                and ranked[0][3] >= self.cfg.matching.strong_reid_embedding
+                and best_score >= self.cfg.matching.strong_reid_min_score
+                and (
+                    second_score is None
+                    or best_score - second_score >= self.cfg.matching.match_margin
+                )
+            ):
+                status = "matched"
+                best_reason += " / 强外观重识别（位置变化）"
             candidates = [
                 {"track_id": int(tid), "score": round(float(s), 4)}
-                for tid, s, _ in ranked
+                for tid, s, _, _ in ranked
                 if s >= self.cfg.matching.uncertain_threshold
             ][:3]
 
@@ -468,6 +524,7 @@ class FindyPipeline:
                     capture_id=capture_id,
                     region_id=region_id,
                     bbox_norm=cur_bbox_text,
+                    first_region_name=region_name,
                 )
                 track_cache.setdefault(det.class_zh, []).append(self.db.get_track(new_track_id) or {})
                 used_track_ids.add(new_track_id)
@@ -495,6 +552,26 @@ class FindyPipeline:
                     "created_at_utc": received,
                 }
             )
+
+            if link_status == "new" and best_id is not None:
+                self.db.set_first_observation(
+                    int(best_id),
+                    capture_id=capture_id,
+                    detection_id=detection_id,
+                    region_id=region_id,
+                    region_name=region_name,
+                    bbox_norm=cur_bbox_text,
+                )
+            if best_id is not None:
+                self._remember_view(
+                    int(best_id),
+                    emb,
+                    color_hist,
+                    detection_id=detection_id,
+                    bbox_norm=cur_bbox_text,
+                    region_id=region_id,
+                    observed_at_utc=meta.captured_at_utc,
+                )
 
             if link_status == "ambiguous":
                 pending_count += 1
@@ -605,6 +682,17 @@ class FindyPipeline:
             process_ms=process_ms,
             detect_error=None,
         )
+        valid_sources = set(getattr(self.cfg.lifecycle, "valid_sources", []) or [])
+        opportunity_valid = bool(meta.time_synced) and source_kind in valid_sources
+        self._record_opportunity(
+            capture_id,
+            observed_at_utc=meta.captured_at_utc,
+            source_kind=source_kind,
+            valid=opportunity_valid,
+            invalid_reason=None if opportunity_valid else (
+                "time_unsynced" if not meta.time_synced else f"source_not_real:{source_kind}"
+            ),
+        )
         capture = self.db.get_capture(capture_id) or {}
         return ObserveResult(
             ok=True,
@@ -615,6 +703,64 @@ class FindyPipeline:
             warnings=warnings,
             quality=quality.to_dict() if quality else None,
         )
+
+    def _record_opportunity(
+        self,
+        capture_id: int,
+        *,
+        observed_at_utc: str | None,
+        source_kind: str,
+        valid: bool,
+        invalid_reason: str | None,
+    ) -> None:
+        try:
+            self.db.record_opportunity(
+                camera_id=self.camera_id,
+                capture_id=capture_id,
+                observed_at_utc=observed_at_utc,
+                source_kind=source_kind,
+                valid=valid,
+                invalid_reason=invalid_reason,
+            )
+        except Exception:
+            log.exception("记录有效观察机会失败（已忽略，不影响抓拍）")
+
+    def _remember_view(
+        self,
+        track_id: int,
+        embedding: np.ndarray,
+        color_hist: np.ndarray | None,
+        *,
+        detection_id: int | None,
+        bbox_norm: str | None,
+        region_id: int | None,
+        observed_at_utc: str | None,
+    ) -> None:
+        """按外观多样性保存多视角身份样本，避免同角度重复样本挤占原型。"""
+        try:
+            views = self.db.track_views(track_id, limit=12)
+            if len(views) >= 12:
+                return
+            for view in views:
+                old = (
+                    np.frombuffer(view["embedding"], dtype=np.float32)
+                    if view.get("embedding")
+                    else None
+                )
+                if cosine_similarity(old, embedding) >= 0.985:
+                    return
+            self.db.add_track_view(
+                track_id,
+                embedding,
+                color_hist,
+                detection_id=detection_id,
+                bbox_norm=bbox_norm,
+                region_id=region_id,
+                observed_at_utc=observed_at_utc,
+            )
+        except Exception:
+            # 多视角是识别增强项，不影响已确认观测入库。
+            log.exception("保存多视角身份样本失败（已忽略）")
 
     def record_confirmed_observation(
         self,
