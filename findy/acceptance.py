@@ -121,7 +121,9 @@ def summarize_device_status(status: dict) -> dict:
     wifi = _as_dict(status.get("wifi"))
     time_info = _as_dict(status.get("time"))
     camera = _as_dict(status.get("camera"))
-    stats = _as_dict(status.get("stats"))
+    # 真实固件（Findy M1，web_server.c:180）用 "captures" 返回拍摄统计；
+    # 历史测试桩/旧文档使用 "stats"。两者都接受，避免真实设备摘要静默变 null。
+    stats = _as_dict(status.get("captures") or status.get("stats"))
     return {
         "device": status.get("device"),
         "firmware": status.get("firmware"),
@@ -800,6 +802,12 @@ def evaluate_run(
             )
 
     # 5) 轨迹关联
+    # 身份碎片化提示：同一物品被拆成多条 active track 时，现有“同一 track 跨 ≥2 帧”判据
+    # 仍可能 PASS（缺陷 D6）。这里不改变 PASS 结论（没有 GT 就不能断言对错），但必须把
+    # 疑似重复轨迹作为警告暴露，避免把碎片化当成“关联通过”。
+    duplicate_suspects = db.duplicate_track_suspects(
+        float(getattr(cfg.matching, "duplicate_suspect_threshold", 0.92))
+    )
     if not relevant_captures:
         items.append(_item("track_link", NOT_VERIFIED, "本轮没有可核验的抓拍，无法验证轨迹关联。"))
     else:
@@ -855,6 +863,11 @@ def evaluate_run(
                 reason += "（首次观测为新轨迹，不计入关联分区间。）"
             if ambiguous_count:
                 reason += f"另有 {ambiguous_count} 次灰区待确认，已在轨迹详情中标注。"
+            if duplicate_suspects:
+                reason += (
+                    f"注意：本机有 {len(duplicate_suspects)} 组外观高度相似的重复轨迹，"
+                    "身份合并待人工确认（不代表身份关联精度通过）。"
+                )
             items.append(_item("track_link", PASS, reason, evidence))
         elif det_rows:
             max_frames = max((len({r["_capture_id"] for r in rows}) for rows in grouped.values()), default=0)
@@ -962,6 +975,11 @@ def evaluate_run(
     warnings: list[str] = []
     if model_errors:
         warnings.append("模型错误：" + " | ".join(model_errors))
+    if duplicate_suspects:
+        warnings.append(
+            f"检测到 {len(duplicate_suspects)} 组外观高度相似的重复轨迹（同一物品可能被拆成多条），"
+            "请在物品库中人工确认/合并；这不影响本轮 PASS/FAIL 判定，但说明身份关联完整性未达标。"
+        )
     if real and run.get("source_kind") != "esp32":
         warnings.append(
             "本轮开始时采集源不是 ESP32；只有在“设备连接 → 使用此设备采集”后抓到的帧才会进入真机结论。"

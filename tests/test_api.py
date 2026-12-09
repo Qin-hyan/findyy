@@ -112,7 +112,7 @@ def test_health_and_index(api_client):
 
 def test_main_pages_are_distinct_navigation_targets(api_client):
     pages = {
-        "/": ("home", 'id="home-product-img"'),
+        "/": ("home", 'id="home-hero"'),
         "/observe": ("observe", 'id="capture-img"'),
         "/search": ("search", 'id="query-form"'),
         "/items": ("items", 'id="objects"'),
@@ -127,6 +127,9 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
         assert f'data-page="{page}"' in response.text
         assert marker in response.text
         assert 'href="/workbench"' in response.text
+        assert 'id="header-device"' not in response.text
+        assert "本机在线" not in response.text
+        assert 'class="device-chip"' not in response.text
         assert "/static/main.css" in response.text
         for href in nav_hrefs:
             assert href in response.text
@@ -134,7 +137,7 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
     # 五个 URL 返回不同页面，而不是同一页面的隐藏区块。
     bodies = {path: api_client.get(path).text for path in pages}
     assert len({body for body in bodies.values()}) == 5
-    assert 'id="home-product-img"' not in bodies["/observe"]
+    assert 'id="home-hero"' not in bodies["/observe"]
     assert 'id="capture-img"' not in bodies["/search"]
     assert 'id="query-form"' not in bodies["/"]
     assert 'id="objects"' not in bodies["/timeline"]
@@ -142,6 +145,11 @@ def test_main_pages_are_distinct_navigation_targets(api_client):
     stylesheet = api_client.get("/static/main.css")
     assert stylesheet.status_code == 200
     assert ".app-main" in stylesheet.text
+
+    script = api_client.get("/static/app.js")
+    assert "header-device" not in script.text
+    assert "本机在线" not in script.text
+    assert "本机离线" not in script.text
 
     observe_alias = api_client.get("/observe?capture=1")
     assert observe_alias.status_code == 200
@@ -159,6 +167,13 @@ def test_observe_uses_in_frame_summary_overlay(api_client):
     assert 'class="capture-stage"' in page.text
     assert 'id="summary-panel"' in page.text
     assert 'id="summary-trigger"' in page.text
+    assert ">识别摘要</button>" in page.text
+    assert "summary-trigger-pulse" not in page.text
+    assert 'id="summary-trigger-count"' not in page.text
+    assert "summary-trigger-caret" not in page.text
+    script = api_client.get("/static/app.js")
+    assert "summary-trigger-count" not in script.text
+    assert "summary-trigger-pulse" not in script.text
     assert 'aria-expanded="false"' in page.text
     assert 'id="summary-hotzone"' in page.text
     assert 'id="stage-detections"' in page.text
@@ -185,14 +200,19 @@ def test_search_page_has_workspace_filters_and_results(api_client):
     assert 'id="filter-ranges"' in page.text
     assert "data-filter-category" in page.text
     assert "data-filter-range" in page.text
-    assert "我的耳机最后出现在哪里？" in page.text
+    assert "我的耳机在哪" in page.text
     assert 'class="page-subtitle"' not in page.text
     assert 'class="search-side"' not in page.text
     assert "可以这样问" not in page.text
     assert "example-chips" not in page.text
+    assert "最近一次本机观察" not in page.text
+    assert "search-hero-art" not in page.text
+    assert "search-hero-img" not in page.text
 
     script = api_client.get("/static/app.js")
     assert script.status_code == 200
+    assert "search-hero-img" not in script.text
+    assert "search-hero-art" not in script.text
     for token in (
         "loadSearchBase",
         "renderFilterCategories",
@@ -206,6 +226,11 @@ def test_search_page_has_workspace_filters_and_results(api_client):
     assert theme.status_code == 200
     assert ".filter-panel" in theme.text
     assert ".result" in theme.text
+    assert ".search-hero-art" not in theme.text
+    assert (
+        "body.app-main .search-bar {\n  width: 100%;\n  margin: 0 0 36px;\n}"
+        in theme.text
+    )
 
 
 def test_items_page_has_orb_gallery_and_mode_switch(api_client):
@@ -268,29 +293,60 @@ def test_items_page_has_orb_gallery_and_mode_switch(api_client):
         assert token in script.text
 
 
-def test_home_uses_product_image_and_real_capture_data(api_client):
+def test_home_has_carousel_without_content_sections(api_client):
     page = api_client.get("/")
     assert page.status_code == 200
-    assert 'id="home-product-img"' in page.text
-    assert "/static/images/findy_homepage_camera_original_proportions.png" in page.text
-    assert 'width="1672"' in page.text and 'height="941"' in page.text
-    assert 'id="home-capture-img"' in page.text
-    assert 'id="home-objects"' in page.text
-    assert 'id="home-object-count"' in page.text
-    assert 'id="home-source-state"' in page.text
-    assert 'id="home-hero-img"' not in page.text
-    assert "hero-float" not in page.text
+    assert 'id="home-hero"' in page.text
+    assert 'id="home-search-form"' in page.text
+    assert "Findy，" in page.text
+    assert "记住你的物品" in page.text
+    assert "自然界的Ctrl+F" in page.text
+    assert page.text.count("data-hero-slide") == 2
+    assert page.text.count("data-hero-dot") == 2
+    # 首页只保留 Hero 轮播与搜索，不恢复数据内容区。
+    assert "home-sections" not in page.text
+    assert "home-overview" not in page.text
+    assert 'id="home-object-count"' not in page.text
+    assert 'id="home-capture-count"' not in page.text
+    assert 'id="home-device-state"' not in page.text
+    assert 'id="home-capture-img"' not in page.text
+    assert 'id="home-objects"' not in page.text
+    assert 'id="home-capture"' not in page.text
+    assert "本机概览" not in page.text
+    assert "最近记住的物品" not in page.text
+    # 产品图作为 Hero CSS 背景，不使用独立 img 容器。
+    assert 'id="home-product-img"' not in page.text
+    assert 'src="/static/images/findy_homepage_camera_original_proportions.png"' not in page.text
+    assert 'src="/static/images/findy_homepage_ecosystem_scene.png"' not in page.text
+
+    theme = api_client.get("/static/warm.css")
+    assert theme.status_code == 200
+    assert 'url("/static/images/findy_homepage_camera_original_proportions.png")' in theme.text
+    assert 'url("/static/images/findy_homepage_ecosystem_scene.png")' in theme.text
+    assert "body.app-main .hero-slide" in theme.text
+    assert "transition: opacity 0.8s ease" in theme.text
+    assert "background-size: cover" in theme.text
 
     script = api_client.get("/static/app.js")
     assert script.status_code == 200
-    for token in ("function loadHome", "renderHomeObjects", "renderHomeCapture", "/api/objects", "/api/captures?limit=1"):
+    for token in ("async function loadHome", "initHeroCarousel", "setInterval", "6000"):
         assert token in script.text
-    # 产品图是静态产品摄影，最近观察才是真实抓拍。
-    assert "home-capture-img" in script.text
-    assert "home-product-img" not in script.text
+    assert "renderHomeObjects" not in script.text
+    assert "renderHomeCapture" not in script.text
     # 首页不使用外部图库、AI 生成图或跨站图片。
     assert "findy-tips" not in page.text
     assert not re.search(r'(?:src|href)="https?://', page.text)
+
+
+def test_main_ui_copy_has_no_chinese_full_stop(api_client):
+    for path in ("/", "/observe", "/search", "/items", "/timeline"):
+        page = api_client.get(path)
+        assert page.status_code == 200
+        assert "\u3002" not in page.text
+    script = api_client.get("/static/app.js")
+    assert script.status_code == 200
+    assert "\u3002" not in script.text
+    assert "stripPeriods" in script.text
 
 
 def test_product_and_universal_backgrounds_are_local_originals(api_client):
@@ -298,6 +354,12 @@ def test_product_and_universal_backgrounds_are_local_originals(api_client):
     assert product.status_code == 200
     assert product.headers["content-type"].startswith("image/png")
     with Image.open(io.BytesIO(product.content)) as image:
+        assert image.size == (1672, 941)
+
+    ecosystem = api_client.get("/static/images/findy_homepage_ecosystem_scene.png")
+    assert ecosystem.status_code == 200
+    assert ecosystem.headers["content-type"].startswith("image/png")
+    with Image.open(io.BytesIO(ecosystem.content)) as image:
         assert image.size == (1672, 941)
 
     universal = api_client.get("/static/images/findy-universal-background.png")
@@ -308,15 +370,21 @@ def test_product_and_universal_backgrounds_are_local_originals(api_client):
 
     theme = api_client.get("/static/warm.css")
     assert theme.status_code == 200
+    assert 'url("/static/images/findy_homepage_camera_original_proportions.png")' in theme.text
+    assert 'url("/static/images/findy_homepage_ecosystem_scene.png")' in theme.text
     assert 'url("/static/images/findy-universal-background.png")' in theme.text
     assert "body.app-main:not(.home-page)" in theme.text
-    assert "background-size: cover, cover" in theme.text
-    assert "background-repeat: no-repeat, no-repeat" in theme.text
+    assert "--app-header-height: 80px" in theme.text
+    assert "min-height: var(--app-header-height)" in theme.text
+    assert "grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr)" in theme.text
+    assert "background: #111" in theme.text
+    assert "background-size: cover" in theme.text
+    assert "background-repeat: no-repeat" in theme.text
     assert "#f6f3ec" in theme.text
 
-    # 产品图只用于首页；通用背景图只通过 warm.css 应用到其他页面。
+    # 产品图只作为首页 Hero 背景；通用背景图只通过 warm.css 应用到其他页面。
     home = api_client.get("/").text
-    assert "/static/images/findy_homepage_camera_original_proportions.png" in home
+    assert "/static/images/findy_homepage_camera_original_proportions.png" not in home
     assert "/static/images/findy-universal-background.png" not in home
     for path in ("/observe", "/search", "/items", "/timeline"):
         page = api_client.get(path).text
@@ -330,7 +398,6 @@ def test_search_and_items_expose_real_data_contracts(api_client):
     assert script.status_code == 200
     for token in (
         "evidence_crop_url",
-        "evidence_image_url",
         "openItemDetail",
         "objectSearchHref",
         "localDateLabel",
@@ -391,6 +458,8 @@ def test_timeline_is_grouped_expandable_activity_feed(api_client):
         ".timeline-day-head",
         ".timeline-events::before",
         ".timeline-event-card",
+        ".timeline-event.is-latest .timeline-event-card",
+        ".timeline-event.is-latest .timeline-thumb-wrap",
         ".timeline-detail-inner",
         ".timeline-evidence-box",
         "@keyframes findy-timeline-detail-in",
@@ -403,7 +472,7 @@ def test_warm_minimal_theme_is_isolated_from_workbench(api_client):
     for path in ("/", "/observe", "/search", "/items", "/timeline"):
         page = api_client.get(path)
         assert page.status_code == 200
-        assert 'name="theme-color" content="#F6F3EC"' in page.text
+        assert 'name="theme-color" content="#111111"' in page.text
         assert "/static/warm.css" in page.text
         assert page.text.index("/static/main.css") < page.text.index("/static/warm.css")
 
@@ -425,3 +494,102 @@ def test_warm_minimal_theme_is_isolated_from_workbench(api_client):
     assert base.status_code == 200
     assert "--bg: #070b13" in base.text
     assert "--text: #e8eefc" in base.text
+
+
+def test_brand_assets_and_manifest_are_served(api_client):
+    favicon = api_client.get("/brand/favicon.ico")
+    assert favicon.status_code == 200
+    assert favicon.headers["content-type"].startswith("image/")
+    assert len(favicon.content) > 1000
+    with Image.open(io.BytesIO(favicon.content)) as image:
+        assert {(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)} <= image.info["sizes"]
+
+    home = api_client.get("/").text
+    versioned_favicon = re.search(r'href="(/brand/favicon\.ico\?v=[^"]+)"', home)
+    assert versioned_favicon is not None
+    served_version = api_client.get(versioned_favicon.group(1))
+    assert served_version.status_code == 200
+    assert served_version.content == favicon.content
+
+    lockup = api_client.get("/brand/svg/logo-lockup.svg")
+    assert lockup.status_code == 200
+    assert lockup.headers["content-type"].startswith("image/svg+xml")
+    assert 'viewBox="0 0 159.1 52.0"' in lockup.text
+    assert 'fill="currentColor"' in lockup.text
+
+    inverse = api_client.get("/brand/svg/logo-lockup-inverse.svg")
+    assert inverse.status_code == 200
+    assert 'fill="#ffffff"' in inverse.text
+
+    icon = api_client.get("/brand/png/app-icon/findy-app-192.png")
+    assert icon.status_code == 200
+    assert icon.headers["content-type"].startswith("image/png")
+    with Image.open(io.BytesIO(icon.content)) as image:
+        assert image.size == (192, 192)
+
+    og_image = api_client.get("/brand/og-image-1200x630.png")
+    assert og_image.status_code == 200
+    with Image.open(io.BytesIO(og_image.content)) as image:
+        assert image.size == (1200, 630)
+
+    manifest = api_client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert "no-store" in manifest.headers.get("cache-control", "")
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    data = manifest.json()
+    assert data["name"] == "Findy"
+    assert data["start_url"] == "/"
+    assert data["display"] == "standalone"
+    assert data["theme_color"] == "#111111"
+    assert {item["sizes"] for item in data["icons"]} == {"192x192", "256x256", "512x512"}
+    for item in data["icons"]:
+        response = api_client.get(item["src"])
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("image/png")
+
+
+def test_pages_use_brand_head_references_and_nav_lockups(api_client):
+    app_pages = ("/", "/observe", "/search", "/items", "/timeline")
+    for path in app_pages:
+        page = api_client.get(path)
+        assert page.status_code == 200
+        assert "no-store" in page.headers.get("cache-control", "")
+        assert '<link rel="icon" href="/brand/favicon.ico?v=' in page.text
+        assert 'sizes="any" />' in page.text
+        assert (
+            '<link rel="icon" type="image/png" sizes="32x32" '
+            'href="/brand/png/app-icon/findy-app-32.png?v='
+        ) in page.text
+        assert (
+            '<link rel="apple-touch-icon" sizes="192x192" '
+            'href="/brand/png/app-icon/findy-app-192.png?v='
+        ) in page.text
+        assert '<link rel="manifest" href="/manifest.webmanifest" />' in page.text
+        assert '<meta property="og:image" content="/brand/og-image-1200x630.png" />' in page.text
+        assert (
+            '<img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" '
+            'alt="Findy" width="110" height="36" />'
+        ) in page.text
+        assert 'class="logo app-logo"' not in page.text
+        assert "app-brand-copy" not in page.text
+
+    workbench = api_client.get("/workbench")
+    assert workbench.status_code == 200
+    assert "no-store" in workbench.headers.get("cache-control", "")
+    assert '<link rel="manifest" href="/manifest.webmanifest" />' in workbench.text
+    assert '<link rel="icon" href="/brand/favicon.ico?v=' in workbench.text
+    assert (
+        '<img class="brand-logo" src="/brand/svg/logo-lockup-inverse.svg" '
+        'alt="Findy" width="110" height="36" />'
+    ) in workbench.text
+    assert "filter:" not in workbench.text
+
+    theme = api_client.get("/static/warm.css")
+    assert theme.status_code == 200
+    assert "body.app-main .app-brand-logo" in theme.text
+    assert "height: 36px" in theme.text
+
+    workbench_theme = api_client.get("/static/workbench.css")
+    assert workbench_theme.status_code == 200
+    assert ".workbench .brand-logo" in workbench_theme.text
+    assert "height: 36px" in workbench_theme.text

@@ -47,23 +47,51 @@
 - 阴影：`0 10px 30px rgba(57,49,37,.06)` 至 `0 30px 80px rgba(57,49,37,.13)`，不使用冷色/霓虹阴影。
 - 动效：统一 `findy-warm-rise`，`0.42s`，`cubic-bezier(.22,.75,.2,1)`，位移 14px；`prefers-reduced-motion` 全部关闭。
 
+### 品牌资源与图标
+- 品牌素材完整复制到 `web/public/brand/`，包含 6 个 SVG、20 个 PNG、`favicon.ico`、`og-image-1200x630.png` 与 `logo-usage.md`。
+- FastAPI 挂载 `/brand` 静态目录，并提供 `/manifest.webmanifest`；manifest 位于 `web/public/manifest.webmanifest`。
+- 所有页面统一引用 `/brand/favicon.ico`、32px app icon、192px apple-touch-icon、manifest 与 `og:image`。
+- 五个主页面导航使用 `/brand/svg/logo-lockup.svg`，显示高度 36px、宽度 110px，保持 159.1:52 原始比例。
+- 深色工作台顶栏使用 `/brand/svg/logo-lockup-inverse.svg`，不使用 CSS 滤镜、不拉伸、不改比例。
+- favicon 为 16/24/32/48/64 多尺寸松鼠图标；manifest 引用 192/256/512 三个 App 图标。
+- 所有页面的 favicon 与 apple-touch-icon 引用带 `?v=c360e51c8471` 版本参数，强制浏览器重新拉取图标，避免标签页继续显示旧 “F” 图标。
+- 页面 HTML 与 manifest 响应使用 `no-cache, no-store, must-revalidate`，避免在多个页面之间切换时继续显示旧导航或旧 favicon。
+- 主页面 CSS 与 `app.js` 引用带 `?v=20261109-3` 版本参数，确保样式和交互脚本不会被旧缓存拖住。
+
 ## 3. 页面改造
 
 ### 首页 `/`
-- 新增独立首页，原“最近观察”迁移到 `/observe`。
-- 左侧大标题、真实抓拍主视觉、自然语言搜索；右侧浮层显示最近观察。
-- 系统状态卡展示真实 `12` 件物品与当前采集源（本次为“图片回放”，不伪造在线设备）。
-- “最近记住的物品”直接取 `/api/objects` 的真实裁剪图。
-- “最近观察”取 `/api/captures?limit=1`，显示真实抓拍、ESP32 来源、时间与识别物品。
+- 首页 Hero 使用两张产品摄影背景轮播，间隔 6 秒、800ms 淡入淡出；两个圆点可手动切换。
+- 鼠标悬停暂停轮播，标题、副标题和搜索框始终固定。
+- 标题为 `Findy，记住你的物品`，副标题为 `自然界的Ctrl+F`。
+- 标题行高 1.18、字重 600、字距放松；桌面 Hero 从导航栏底部无缝开始，填满首屏剩余高度。
+- 首页导航栏底部与 Hero 背景图顶部直接相接，不再保留奶油色空白带。
+- 顶部导航整体相对整条栏居中，logo 保持左侧原位，右侧只保留用户头像。
+- 全站导航统一为首页的扁平透明样式，不再使用白色胶囊顶栏。
+- 当前页面选中项使用黑色直角方块，从页面最顶部铺到导航栏底部，文字反白；不再使用绿色铺色。
+- 首页只保留 Hero 轮播、标题和搜索，不展示本机概览、最近观察或最近物品。
+- 全站移除英文眉题；功能说明只保留必要操作提示。
+- 所有主页面与工作台文案不再使用中文句号。
+
+### 首页产品摄影与统一背景
+- 首页 Hero 使用 `web/static/images/findy_homepage_camera_original_proportions.png` 和 `web/static/images/findy_homepage_ecosystem_scene.png` 两张原图作为 CSS 背景，不使用独立 `<img>` 卡片。
+- 单品图 `background-size: cover`；生态图桌面 `120% auto`、窄屏 `140% auto` 或 `cover`，只做等比缩放与裁切，不拉伸、不压扁。
+- 左侧叠加米白渐变保证文字可读；桌面与移动端分别设置背景定位。
+- 移动端切换为上下结构，背景优先保证摄像头主体完整可见。
+- 其他四个主页面统一使用 `web/static/images/findy-universal-background.png`（同为 `1672×941`），通过 `body.app-main:not(.home-page)` 的 `background` 应用一次，不在每个页面复制图片。
+- 通用背景使用 `cover`、`no-repeat`、`fixed`，叠加 84%–94% 暖白遮罩；保持宽高比例，低视觉权重，不干扰物品照片与文字。
+- 首页与通用背景严格区分：首页不加载通用背景，其他页面不加载产品图。
 
 ### 最近观察 `/observe`
 - 保留原抓拍、自动采集、识别摘要、检测框叠加能力。
+- 识别摘要入口只保留“识别摘要”四个字，删除左侧装饰点、右侧数字与箭头。
 - 大图 + 右侧摘要卡；点击“查看识别详情”打开原有识别摘要。
 - 下方按日期分组展示最近 6 条真实抓拍；点击行切换当前观察。
 - 仍支持 `/observe?capture={id}`。
 
 ### 找找物品 `/search`
-- 顶部自然语言搜索，右侧真实抓拍图。
+- 顶部自然语言搜索；原右上角“最近一次本机观察”模块已删除，搜索区改为单列布局。
+- 搜索栏宽度拉满内容页，与下方“筛选面板 + 结果列表”整体同宽。
 - 左侧真实分类计数（由 `/api/objects` 与当前查询结果计算）。
 - 支持物品类型、最近一周/最近一个月筛选；筛选只作用于本地已返回结果。
 - 结果卡展示真实裁剪图、时间、区域、来源、关联状态和“查看详情”。
@@ -79,13 +107,16 @@
 ### 观察时间线 `/timeline`
 - 按日期分组的纵向 Activity Timeline，最新日期/记录置顶。
 - 左侧细轨 + 事件节点；最新节点使用鼠尾草绿。
+- 最新一条记录整体略放大：缩略图、卡片高度、时间字号略大于历史记录，形成视觉落点。
 - 每行：真实缩略图、准确时间、`来自 · ESP32`、识别物品、区域/识别数量、展开箭头。
 - 点击展开真实原图、检测框、识别证据和关联分；保留“打开完整观察”入口。
 - 时间线使用内容签名，轮询不重建 DOM、不重播动画；加载结束有明确状态。
 
 ## 4. 真实图片与数据来源
 
-- 首页主图、最近观察、时间线：`/api/captures/{id}/image` 或 `?thumb=1`。
+- 首页轮播背景：`/static/images/findy_homepage_camera_original_proportions.png`、`/static/images/findy_homepage_ecosystem_scene.png`，均为静态产品摄影。
+- 其他页面统一背景：`/static/images/findy-universal-background.png`，原始无摄像头背景。
+- 首页最近观察、最近观察页、时间线：`/api/captures/{id}/image` 或 `?thumb=1`。
 - 物品网格、球体、搜索结果：`/api/detections/{detection_id}/crop`。
 - 物品详情：`/api/tracks/{track_id}` 返回的检测裁剪图。
 - 所有图片均在本机 SQLite 与本地文件中；没有外链图片、没有 AI 生成图、没有图库图片。
@@ -98,15 +129,18 @@
 .\.venv314\Scripts\python.exe -m pytest -q
 node --check web\static\app.js
 D:\Anaconda3\python.exe .tmp\acceptance_fullsite.py
+D:\Anaconda3\python.exe .tmp\acceptance_brand.py
 ```
 
-- 自动化测试：**101 passed**
-- 浏览器验收：**87 项全部通过**
-- 覆盖：五个页面的真实数据、搜索筛选与空状态、物品详情弹层、时间线展开与防重播、桌面/平板/手机横向溢出、减少动态效果、工作台隔离、抓拍数量与轨迹数量不变。
+- 自动化测试：**105 passed**
+- 浏览器验收：全站 **154 项**、品牌专项 **56 项**，全部通过
+- 覆盖：五个页面的真实数据、首页双背景轮播 / 6 秒切换 / 800ms 淡入淡出 / 圆点切换 / 悬停暂停、首页 Hero 与导航零间距、全站扁平导航、选中项黑色满高块、搜索栏满宽、搜索页移除“最近一次观察”、识别摘要仅保留文字、顶栏移除“本机在线”、时间线最新记录放大、首页不显示内容区、全站无句号与英文眉题、搜索筛选与空状态、物品详情弹层、时间线展开与防重播、桌面/平板/手机横向溢出、减少动态效果、工作台隔离、抓拍数量与轨迹数量不变。
+- 品牌专项覆盖：favicon / manifest / og:image 路径、品牌文件完整复制、正片与反白 logo 使用场景、36px 显示尺寸、159.1:52 比例、SVG 1x/2x 清晰度、无滤镜、无横向溢出、无 404。
 - 验收期间未触发 `/api/capture`、`/api/observe`、`/api/service/*`、`/api/acceptance/*`。
 
 截图目录：`docs/evidence/full-site-redesign/`。
 验证明细：`docs/evidence/full-site-redesign/verification.json`。
+品牌验证明细：`docs/evidence/full-site-redesign/brand_verification.json`。
 
 ## 6. 已知限制
 

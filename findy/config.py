@@ -76,6 +76,17 @@ class EmbedderConfig:
 
 
 @dataclass
+class QualityConfig:
+    """抓拍质量门控（阶段 2 问题 A 第一步）：只跳过明确不可用的帧，其余仅提示。"""
+
+    enabled: bool = True
+    skip_unusable: bool = True
+    blur_threshold: float = 100.0
+    overexposed_ratio: float = 0.05
+    underexposed_ratio: float = 0.30
+
+
+@dataclass
 class MatchingWeights:
     embedding: float = 0.70
     color: float = 0.15
@@ -87,6 +98,16 @@ class MatchingWeights:
 class MatchingConfig:
     accept_threshold: float = 0.82
     uncertain_threshold: float = 0.70
+    # 同帧/近邻多候选时的 top1-top2 最小间距：不足则视为灰区（不强行匹配）
+    match_margin: float = 0.04
+    # 跨可混淆类别的分数折减：类别只降权、不硬切候选池
+    cross_class_factor: float = 0.92
+    # 可混淆类别组（中文类别名）：组内允许身份匹配
+    class_groups: list[list[str]] = field(
+        default_factory=lambda: [["键盘", "笔记本电脑"], ["手机", "充电器"]]
+    )
+    # 疑似重复轨迹提示阈值（仅提示，不自动合并）
+    duplicate_suspect_threshold: float = 0.92
     weights: MatchingWeights = field(default_factory=MatchingWeights)
     recency_tau_hours: float = 24.0
     prototype_alpha: float = 0.2
@@ -106,6 +127,7 @@ class Config:
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     matching: MatchingConfig = field(default_factory=MatchingConfig)
+    quality: QualityConfig = field(default_factory=QualityConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -236,6 +258,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         detector=_from_dict(DetectorConfig, merged.get("detector", {})),
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),
         matching=_from_dict(MatchingConfig, merged.get("matching", {})),
+        quality=_from_dict(QualityConfig, merged.get("quality", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )

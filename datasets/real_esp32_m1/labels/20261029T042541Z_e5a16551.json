@@ -1,0 +1,67 @@
+{
+  "annotator": "ai_assisted",
+  "captured_at": "2026-10-29T04:25:41Z",
+  "conditions": {
+    "distance": "unknown",
+    "lighting": "unknown",
+    "occlusion": "unknown"
+  },
+  "height": 600,
+  "image_id": "20261029T042541Z_e5a16551",
+  "image_sha256": "e5a165510f77cd70fb81d9c2888c498bae9130c44784aaa8c3d00af0e1e530ea",
+  "instances": [
+    {
+      "bbox_px": [
+        587.84,
+        62.43,
+        703.59,
+        221.36
+      ],
+      "class_en": "cell phone",
+      "class_zh": "手机",
+      "identity_id": "identity_track_01",
+      "instance_id": "cell_phone_track_01",
+      "occlusion": "unknown",
+      "score": 0.369627,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        0.0,
+        71.91,
+        208.3,
+        291.78
+      ],
+      "class_en": "keyboard",
+      "class_zh": "键盘",
+      "identity_id": "identity_track_02",
+      "instance_id": "keyboard_track_02",
+      "occlusion": "unknown",
+      "score": 0.646711,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        245.28,
+        292.93,
+        343.67,
+        456.11
+      ],
+      "class_en": "computer mouse",
+      "class_zh": "鼠标",
+      "identity_id": "identity_track_03",
+      "instance_id": "computer_mouse_track_03",
+      "occlusion": "unknown",
+      "score": 0.634647,
+      "source": "owlv2",
+      "truncated": false
+    }
+  ],
+  "label_version": 1,
+  "notes": "AI 辅助初标：由 Findy 验收数据库中的 OWLv2 检测结果（capture_id=1）导出，bbox 已裁剪到图像边界；待人工复核，尚未人工复核前禁止当作已验证 ground truth 使用。",
+  "schema_version": "1.0",
+  "verified": false,
+  "width": 800
+}

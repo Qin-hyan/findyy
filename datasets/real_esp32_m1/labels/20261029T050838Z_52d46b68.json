@@ -1,0 +1,67 @@
+{
+  "annotator": "ai_assisted",
+  "captured_at": "2026-10-29T05:08:38Z",
+  "conditions": {
+    "distance": "unknown",
+    "lighting": "unknown",
+    "occlusion": "unknown"
+  },
+  "height": 600,
+  "image_id": "20261029T050838Z_52d46b68",
+  "image_sha256": "52d46b68cb8e8915d30686c624dc91ca4e30451bef04f40d89d6e9fb0a2653f9",
+  "instances": [
+    {
+      "bbox_px": [
+        346.64,
+        5.45,
+        601.69,
+        530.66
+      ],
+      "class_en": "phone charger",
+      "class_zh": "充电器",
+      "identity_id": "identity_track_04",
+      "instance_id": "phone_charger_track_04",
+      "occlusion": "unknown",
+      "score": 0.443809,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        587.43,
+        61.7,
+        699.4,
+        221.14
+      ],
+      "class_en": "cell phone",
+      "class_zh": "手机",
+      "identity_id": "identity_track_01",
+      "instance_id": "cell_phone_track_01",
+      "occlusion": "unknown",
+      "score": 0.363203,
+      "source": "owlv2",
+      "truncated": false
+    },
+    {
+      "bbox_px": [
+        0.0,
+        72.11,
+        207.93,
+        291.34
+      ],
+      "class_en": "keyboard",
+      "class_zh": "键盘",
+      "identity_id": "identity_track_02",
+      "instance_id": "keyboard_track_02",
+      "occlusion": "unknown",
+      "score": 0.618647,
+      "source": "owlv2",
+      "truncated": false
+    }
+  ],
+  "label_version": 1,
+  "notes": "AI 辅助初标：由 Findy 验收数据库中的 OWLv2 检测结果（capture_id=2）导出，bbox 已裁剪到图像边界；待人工复核，尚未人工复核前禁止当作已验证 ground truth 使用。",
+  "schema_version": "1.0",
+  "verified": false,
+  "width": 800
+}
