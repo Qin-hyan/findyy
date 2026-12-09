@@ -1,0 +1,96 @@
+# Findy VLM Provider 示例配置（不含任何 API Key）。
+#
+# 使用方式：
+#   1. 在下方 model_id 填入厂商控制台当前可用的模型 ID（本仓库不写死模型 ID）；
+#   2. 把 API Key 放到环境变量，不要把 key 写进本文件；
+#   3. enabled 改为 true，或临时用 FINDY_VLM_ENABLED=qwen 启用；
+#   4. 先运行 `python -m findy.vlm.benchmark --dry-run` 校验，再真实调用。
+#
+# 价格说明：input_price_per_mtok / output_price_per_mtok 单位为“元 / 百万 token”，
+# 请以各厂商控制台当日价格为准。本文件全部留空（null），因此估算费用会输出 null，
+# 不会用任何硬编码价格伪造费用。预算字段同样默认不限制（null）。
+#
+# 候选模型（仅说明用途，不是已核实的价格/可用性承诺）：
+#   阿里云百炼：Qwen3-VL-Plus
+#   火山方舟：Doubao-Seed-2.1-Lite / Pro
+#   百度千帆：ERNIE-4.5-Turbo-VL / ERNIE-5.0 Thinking 视觉
+#   智谱：GLM-4.6V / GLM-4.6V-Flash
+
+defaults:
+  timeout_seconds: 45
+  max_retries: 2
+
+providers:
+  qwen:
+    provider: qwen
+    enabled: false
+    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    model_id: ""                 # 例：控制台中的 Qwen3-VL-Plus 模型 ID
+    api_key_env: DASHSCOPE_API_KEY
+    timeout_seconds: 45
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: null   # 以阿里云百炼控制台为准
+    output_price_per_mtok: null
+
+  doubao:
+    provider: doubao
+    enabled: false
+    base_url: "https://ark.cn-beijing.volces.com/api/v3"
+    model_id: ""                 # 例：火山方舟控制台中的 Doubao-Seed-2.1-Lite/Pro 接入点或模型 ID
+    api_key_env: ARK_API_KEY
+    timeout_seconds: 60
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: null   # 以火山方舟控制台为准
+    output_price_per_mtok: null
+
+  ernie:
+    provider: ernie
+    enabled: false
+    base_url: "https://qianfan.baidubce.com/v2"
+    model_id: ""                 # 例：千帆控制台中的 ERNIE-4.5-Turbo-VL / ERNIE-5.0 Thinking 视觉模型 ID
+    api_key_env: QIANFAN_API_KEY
+    timeout_seconds: 60
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: null   # 以百度智能云千帆控制台为准
+    output_price_per_mtok: null
+
+  # 智谱 GLM-4.6V-Flash：**免费**视觉模型（128K 上下文），适合作为"第二线路"。
+  # 免费额度有速率限制（429），失败会自动落到下一个已启用线路（见 findy/vlm/chain.py）。
+  # ⚠ 隐私：免费模型通常允许厂商用请求内容改进服务；Findy 只上传**已打码**的关键帧，
+  #   若你的隐私要求更高，请只启用付费线路（把 glm 的 role 设为 fallback 或直接 disabled）。
+  glm:
+    provider: glm
+    enabled: false
+    base_url: "https://open.bigmodel.cn/api/paas/v4"
+    model_id: "glm-4.6v-flash"   # 免费；付费高质量版为 glm-4.6v
+    api_key_env: ZHIPU_API_KEY
+    role: primary                # primary 优先、fallback 兜底（同 role 内按 priority）
+    priority: 10
+    timeout_seconds: 60
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: 0.0    # 免费模型：费用为 0（以智谱控制台为准）
+    output_price_per_mtok: 0.0
+
+  # 稳定付费线路：作为 fallback（主线路失败时接管）。
+  deepseek:
+    provider: deepseek
+    enabled: false
+    base_url: "https://api.deepseek.com"
+    model_id: "deepseek-flash"
+    role: fallback
+    priority: 10
+    api_key_env: DEEPSEEK_API_KEY
+    timeout_seconds: 60
+    max_retries: 2
+    daily_budget_cny: null
+    monthly_budget_cny: null
+    input_price_per_mtok: null
+    output_price_per_mtok: null

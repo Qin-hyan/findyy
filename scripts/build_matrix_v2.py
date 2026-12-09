@@ -6,7 +6,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.formatting.rule import ColorScaleRule, CellIsRule
 
-OUT = r"D:\Findyy\Findyy_竞品对比矩阵_2026-10.xlsx"
+OUT = r"<repo>\Findyy_竞品对比矩阵_2026-10.xlsx"
 
 NAVY = "1F3A5F"
 LIGHT = "F4F7FA"

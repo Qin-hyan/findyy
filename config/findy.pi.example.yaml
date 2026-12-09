@@ -1,0 +1,121 @@
+# Findy Raspberry Pi 5 运行配置模板（R1）
+#
+# 用法：
+#   cp config/findy.pi.example.yaml config/findy.pi.yaml   # 本地副本，*.local.yaml 规则不覆盖此名
+#   python3 -m findy.edge serve --config config/findy.pi.yaml
+#
+# 说明：
+# * 这是 **Pi 边缘侧** 配置，只驱动「采集 → 隐私 → 落盘 → 入队」；
+# * 与 config/findy.yaml 的差异：采集源改为 picamera2 / webcam(v4l2)，
+#   超分默认关闭（Pi 上收益未证实且内存开销大），云端上传默认不放行；
+# * 不含任何密钥：VLM 凭据通过 data/vlm_providers.json 或环境变量提供。
+
+app:
+  data_dir: data
+  db_path: data/findy.sqlite
+  images_dir: data/images
+  crops_dir: data/crops
+  tz: Asia/Shanghai
+  # 监听所有网卡：Windows 桌面端在另一台机器上要能访问（同一 Wi-Fi / 热点内）。
+  # 安全边界：仅用于可信局域网，API 未做鉴权，不要把 Pi 暴露到公网。
+  host: 0.0.0.0
+  port: 8765
+
+capture:
+  # picamera2 → CSI（IMX219 / NoIR V2，需先确认 rpicam-hello 能看到相机）
+  # webcam    → USB UVC（经 V4L2，Edge 侧会强制 MJPG 以拿到 1080p30）
+  # replay    → 仅回放，不自动采集
+  source: webcam
+  interval_seconds: 5
+  auto_observe: true
+  auto_observe_retry_seconds: 10
+  privacy_masks: []
+  webcam:
+    device_index: 0
+    width: 1920
+    height: 1080
+  cadence:
+    enabled: true
+    night_start_hour: 0
+    night_end_hour: 7
+    night_interval_seconds: 120
+    day_interval_seconds: 45
+    motion_threshold: 0.006
+    motion_interval_seconds: 3
+    motion_hold_seconds: 15
+    motion_commit_seconds: 15
+    poll_seconds: 1
+
+privacy:
+  enabled: true
+  fail_closed: true
+  detect_faces: true
+  detect_people: true
+  detect_screens: true
+  sources: [webcam]
+  # Pi 上默认不保留原图：原图只驻留内存，落盘一律是已打码图像。
+  store_original: false
+  retain_original: false
+  original_retention_days: 0
+  # 可选 YOLO ONNX（需手动放置 models/privacy_yolo26s.onnx）；缺失时回退 Haar/HOG
+  use_yolo: true
+  yolo_model: models/privacy_yolo26s.onnx
+  yolo_confidence: 0.35
+
+superres:
+  # Pi5 CPU 上 FSRCNN 耗时长、内存峰值高，且历史评测未见召回收益 → 默认关闭
+  enabled: false
+  min_edge: 1000
+  blur_threshold: 100
+  max_scale: 2
+  jpeg_quality: 92
+
+vision:
+  primary: vlm
+  # 默认不自动产生云端费用；需要时在设置页/环境显式开启
+  auto_vlm_enabled: false
+  # 自动识别的最大频率（秒）：同一台相机两次云端识别的最小间隔。
+  # 实测 Pi：每次识别约 7–13 秒、单帧可产出 10–15 个物体观察，
+  # 间隔太小会既烧钱又把"待认领"堆爆。默认 600 秒（10 分钟）。
+  vlm_min_interval_seconds: 600
+  # 变化区域裁剪识别：整图识别对小物体不友好（实测漏掉白色耳机盒）。
+  # 开启后先由本地变化检测找区域，裁剪放大再单独识别；每帧最多 max_regions 次调用。
+  # 实测：开启后能补出「耳机盒」（0.95），代价是每次变化多 1–3 次云端调用。
+  vlm_detail_enabled: true
+  vlm_detail_max_regions: 3
+  vlm_detail_min_crop_px: 320
+  vlm_timeout_seconds: 120
+  # 未明确授权前不上传任何图像
+  v2_cloud_upload_authorized: false
+  v2_auto_link_existing: true
+  v2_unknown_confidence: 0.45
+  v2_candidate_threshold: 0.62
+  v2_auto_link_threshold: 0.82
+  v2_match_margin: 0.08
+
+architecture:
+  enabled: true
+  legacy_api_enabled: false
+  v2_vision_enabled: true
+  auto_migrate: false
+
+quality:
+  enabled: true
+  skip_unusable: true
+
+cloud:
+  enabled: false
+
+processing:
+  workers: 1
+
+memory:
+  default_storage_bytes: 268435456
+  eviction_policy: FIFO
+# 外观嵌入（视觉指纹）：解决"翻面/改名后认成新物品"
+# 模型 MobileNetV2 ONNX（约 13MB，onnxruntime CPU；不使用 DINOv2/OWLv2）
+embedding:
+  enabled: true
+  model_path: models/mobilenet_v2.onnx
+  link_threshold: 0.82      # 跨类别也判为同一物品的余弦阈值
+  score_weight: 0.20        # 身份评分里外观占比（其余项按比例缩放）

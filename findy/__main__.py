@@ -7,6 +7,10 @@ import json
 import sys
 from pathlib import Path
 
+# 断电时最经典的损坏是 .pyc 被写残（"bad marshal data"）。
+# 运行时不再向 SD 卡写字节码：配合 systemd 里的 PYTHONDONTWRITEBYTECODE=1 双保险。
+sys.dont_write_bytecode = True
+
 from .classes import load_catalog
 from .config import REPO_ROOT, load_config
 from .db import Database

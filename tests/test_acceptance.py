@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from findy.acceptance import summarize_device_status
 from findy.config import REPO_ROOT
 from findy.db import Database
 from findy.sources import Esp32Source, SourceError
@@ -159,7 +160,9 @@ def test_device_probe_and_connect_runtime(api_client, monkeypatch):
             "wifi": {"configured": True, "connected": True, "ip": "10.0.0.5", "rssi": -42},
             "time": {"synced": True, "local": "2026-10-29 10:00:00", "utc": "2026-10-29T02:00:00Z"},
             "camera": {"ready": True, "sensor": "OV2640", "width": 800, "height": 600},
-            "stats": {"total": 3, "ok": 3, "fail": 0},
+            # 真实固件 /api/status 的键名是 captures（见 D:\Findy-Firmware\main\web_server.c），
+            # 测试夹具必须使用真实契约，避免再次掩盖字段不一致。
+            "captures": {"total": 3, "ok": 3, "fail": 0},
         }
 
     monkeypatch.setattr(Esp32Source, "probe", fake_probe)
@@ -375,3 +378,40 @@ def test_source_kind_backfill_does_not_override(tmp_path):
 
     assert db.get_capture(old_id)["source_kind"] == "replay"
     assert db.get_capture(explicit_id)["source_kind"] == "esp32"
+# ---------------------------------------------------------------------------
+# 设备状态契约回归：真实固件（Findy M1）返回 "captures"，
+# 历史夹具/旧版本文档用 "stats"。两者都必须被正确摘要，
+# 否则真实设备摘要中的 capture_stats 会静默变成 null。
+# ---------------------------------------------------------------------------
+
+def test_summarize_device_status_accepts_real_firmware_captures_key():
+    real_firmware_status = {
+        "device": "findy-m1",
+        "firmware": "0.1.0-m1",
+        "wifi": {"configured": True, "connected": True, "ip": "192.168.1.50"},
+        "time": {"synced": True, "local": "2026-10-29 10:00:00", "utc": "2026-10-29 02:00:00"},
+        "camera": {"ready": True, "sensor": "OV2640", "pid": 38, "width": 800, "height": 600},
+        "captures": {"total": 12, "ok": 11, "fail": 1, "last": {}},
+    }
+    summary = summarize_device_status(real_firmware_status)
+    assert summary["capture_stats"] == {"total": 12, "ok": 11, "fail": 1}
+    assert summary["device"] == "findy-m1"
+
+
+def test_summarize_device_status_accepts_legacy_stats_key():
+    legacy = {
+        "device": "esp32",
+        "wifi": {},
+        "time": {},
+        "camera": {},
+        "stats": {"total": 3, "ok": 3, "fail": 0},
+    }
+    assert summarize_device_status(legacy)["capture_stats"] == {"total": 3, "ok": 3, "fail": 0}
+
+
+def test_summarize_device_status_prefers_captures_over_stats():
+    both = {
+        "captures": {"total": 9, "ok": 9, "fail": 0},
+        "stats": {"total": 1, "ok": 1, "fail": 0},
+    }
+    assert summarize_device_status(both)["capture_stats"]["total"] == 9

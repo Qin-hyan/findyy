@@ -30,7 +30,8 @@ PHONE_BBOX = [180.0, 100.0, 230.0, 190.0]  # 中心 x≈0.64 → 桌面中央
 
 
 def make_image(color=(90, 110, 130), draw: list[dict] | None = None, size=(320, 240)) -> bytes:
-    im = Image.new("RGB", size, (30, 30, 34))
+    """合成“可用”测试帧：亮度足够，不会被质量门控当成遮挡/黑帧。"""
+    im = Image.new("RGB", size, (120, 120, 124))
     d = ImageDraw.Draw(im)
     for item in draw or []:
         d.rectangle(item["box"], fill=item.get("fill", color))
@@ -60,6 +61,9 @@ def config(tmp_path):
     cfg.embedder.backend = "hash"
     cfg.capture.source = "replay"
     cfg.capture.replay.dir = str(tmp_path / "frames")
+    # 旧用例按“单次确认即移动”的历史语义验证接口；生产配置默认需要 2 次。
+    cfg.memory.move_confirm_observations = 1
+    cfg.memory.move_confirm_min_seconds = 0
     return cfg
 
 
@@ -115,6 +119,20 @@ embedder:
 matching:
   accept_threshold: 0.82
   uncertain_threshold: 0.70
+vision:
+  # 测试里会连续上传多帧，关掉云端识别限流闸门（闸门本身有专门用例覆盖）
+  vlm_min_interval_seconds: 0
+retention:
+  # 单测抓拍用的是历史时间戳，开清理会把用例数据删掉
+  enabled: false
+backup:
+  enabled: false
+architecture:
+  enabled: true
+  legacy_api_enabled: true
+memory:
+  move_confirm_observations: 1
+  move_confirm_min_seconds: 0
 files:
   objects: "{CATALOG_PATH.as_posix()}"
   zones: "{ZONES_PATH.as_posix()}"

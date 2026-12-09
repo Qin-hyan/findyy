@@ -2,7 +2,7 @@
 
 - 验收日期：2026-10-28（演示数据） / 2026-10-29（真实 ESP32 硬件）
 - 验收范围：阶段一调研结论落地情况、阶段二 MVP 核心闭环、阶段三端到端与异常/安全/文档检查
-- 验收对象：本仓库 `D:\Findyy`（MVP 代码 + 配置 + 测试 + 文档）
+- 验收对象：本仓库 `<repo>`（MVP 代码 + 配置 + 测试 + 文档）
 - 关联硬件：ESP32-S3-EYE v2.2 + OV2640，Findy M1 固件独立仓库 `D:\Findy-Firmware`（其自身实机 100/100 拍摄证据见 `docs/M1_RESULTS.md`）
 
 ---
@@ -26,7 +26,7 @@
 |---|---|
 | 操作系统 | Windows 11 家庭中文版 10.0.26100 |
 | CPU / 内存 | Intel Core i7-14650HX（16 核 / 24 线程）/ 15.7 GB |
-| Python | 3.14.3（`D:\python\python1` 为基础，`D:\Findyy\.venv314` 继承其 torch 等站点包） |
+| Python | 3.14.3（`<python-dir>` 为基础，`<repo>\.venv314` 继承其 torch 等站点包） |
 | 关键依赖 | torch 2.10.0+cpu、transformers 5.2.0、fastapi 0.115.6、uvicorn 0.41.0、pydantic 2.12.5、httpx 0.28.1、pytest 8.3.4、pillow 11.3.0、numpy 2.4.2、PyYAML 6.0.3、jinja2 3.1.6、python-multipart 0.0.20、tzdata 2026.5 |
 | 检测模型 | OWLv2 `google/owlv2-base-patch16-ensemble`（本地 591.2 MB safetensors） |
 | 实例特征 | DINOv2 `facebook/dinov2-small`（84.2 MB） |
@@ -208,7 +208,7 @@
 ## 12. 复现命令
 
 ```powershell
-cd D:\Findyy
+cd <repo>
 .\.venv\Scripts\Activate.ps1          # 或使用你本机可用的 Python 3.11+ 环境
 python -m pip install -r requirements.txt
 python tools\download_models.py       # OWLv2 + DINOv2

@@ -1,0 +1,47 @@
+{
+  "schema": "findy.protected_media_marker/v1",
+  "applied_at_utc": "2026-11-27T12:43:14Z",
+  "scope": "data/originals — historical unredacted frames (legacy privacy.store_original=true era)",
+  "scheme": "A_readonly_seal",
+  "files": 5944,
+  "bytes": 535900904,
+  "hash_verification": {
+    "manifest": "docs/privacy/historical_media_backup_manifest.csv",
+    "rows": 5944,
+    "sha256_all_match": true
+  },
+  "acl": {
+    "mode": "windows_icacls_deny",
+    "principal": "<本机用户>",
+    "deny_rights": [
+      "WD",
+      "AD",
+      "DE",
+      "DC"
+    ],
+    "applied": true,
+    "objects_processed": 5949,
+    "rollback": "icacls \"D:\\Findyy\\data\\originals\" /remove:d \"<本机用户>\" /T"
+  },
+  "backup": {
+    "path": "D:\\Findy_R0_protection\\20261127T1935\\privacy_originals",
+    "files": 5944,
+    "bytes": 535900904,
+    "sha256_verified": true
+  },
+  "encrypted": false,
+  "notes": [
+    "read-only seal + backup + runtime guard != encryption",
+    "no file was moved/renamed/deleted/re-encoded",
+    "database paths unchanged (5,934 rows untouched)"
+  ],
+  "runtime_guard": {
+    "module": "findy/privacy_guard.py",
+    "wired_into": "findy/refactor/capture.py::prepare_for_vision",
+    "behaviour": "upload-path attempt on protected original fails with stage=privacy_guard"
+  },
+  "upload_path_audit": {
+    "reads_original_path": false,
+    "config_risk": "privacy.store_original=true still exists in config/findy.yaml (legacy chain); enabling it would now fail with PermissionError by design"
+  }
+}

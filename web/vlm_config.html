@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=20261208-dedupe2" sizes="any" />
+  <title>VLM 模型接入 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/main.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261208-dedupe2" />
+  <style>
+    .vlm-grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-top:18px; }
+    .vlm-card { border:1px solid var(--site-line); border-radius:16px; background:#fff; padding:16px; }
+    .vlm-card h2 { margin:0 0 4px; font-size:1.05rem; }
+    .vlm-card .hint { color:#6b6f66; font-size:0.78rem; margin:4px 0 10px; }
+    .vlm-field { display:grid; gap:4px; margin:9px 0; font-size:0.82rem; }
+    .vlm-field input, .vlm-field select { padding:8px 10px; border:1px solid var(--site-line); border-radius:10px; font:inherit; background:#fff; }
+    .vlm-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+    .vlm-status { margin-top:10px; padding:10px; border-radius:10px; background:#f6f5ef; font-size:0.78rem; white-space:pre-wrap; word-break:break-word; }
+    .vlm-status.ok { background:#eef7ea; }
+    .vlm-status.err { background:#fdf0ed; color:#8a3b2a; }
+    .vlm-note { background:#fff7e6; border:1px solid #f0d39b; padding:12px; border-radius:12px; font-size:0.85rem; }
+  </style>
+</head>
+<body class="app-main" data-page="vlm-config">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/order-cards" data-nav="order-cards">秩序卡</a>
+        <a href="/enroll" data-nav="enroll">录入物品</a>
+        <a href="/voice" data-nav="voice">语音问答</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+      <div class="app-header-actions"><a class="button ghost" href="/settings">返回设置</a></div>
+    </div>
+  </header>
+
+  <main class="app-page" style="max-width:1200px">
+    <header class="page-heading">
+      <div>
+        <h1>VLM 模型接入</h1>
+        <p class="muted">填入厂商的 base URL、模型 ID 和 API Key；保存后逐个测试连通性与 JSON 输出。</p>
+      </div>
+    </header>
+
+    <div class="vlm-note">
+      <strong>本地配置，不上传 key：</strong>配置写在 <code>data/vlm_providers.json</code>（已 gitignore），
+      GET 接口只返回“是否已填 key”，不回显 key。测试会向对应厂商上传一张 <strong>96×96 的测试图</strong>；
+      不会使用你的桌面照片。保存后点“测试”才会发起真实请求。
+    </div>
+
+    <div class="vlm-grid" id="vlm-grid"></div>
+  </main>
+
+  <footer class="app-footer"><p>Findy · 本地运行 · VLM Key 只留本机</p></footer>
+
+  <script>
+    const grid = document.getElementById("vlm-grid");
+    const esc = (v) => String(v ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+    let providers = [];
+
+    function cardHtml(p) {
+      return `<section class="vlm-card" data-provider="${esc(p.name)}">
+        <h2>${esc(p.label)}</h2>
+        <div class="hint">${esc(p.model_hint)}</div>
+        <label class="vlm-field">Base URL
+          <input data-field="base_url" value="${esc(p.base_url)}" placeholder="${esc(p.default_base_url)}" />
+        </label>
+        <label class="vlm-field">兼容接口
+          <select data-field="api_style">
+            <option value="openai-compatible" ${p.api_style === "openai-compatible" ? "selected" : ""}>OpenAI 兼容（chat/completions）</option>
+            <option value="custom" ${p.api_style === "custom" ? "selected" : ""}>自定义 URL（仍按 OpenAI 兼容发送）</option>
+          </select>
+        </label>
+        <label class="vlm-field">Model ID
+          <input data-field="model_id" value="${esc(p.model_id)}" placeholder="厂商控制台的完整模型 ID" />
+        </label>
+        <label class="vlm-field">API Key ${p.key_set ? "（已保存，留空则不修改）" : ""}
+          <input data-field="api_key" type="password" autocomplete="new-password" placeholder="${p.key_set ? "已保存，留空保持不变" : "粘贴 Key（只存本机）"}" />
+        </label>
+        <label class="vlm-field">超时（秒）
+          <input data-field="timeout_seconds" type="number" min="5" max="120" value="${esc(p.timeout_seconds)}" />
+        </label>
+        <label class="vlm-field" style="display:flex;gap:8px;align-items:center">
+          <input data-field="enabled" type="checkbox" ${p.enabled ? "checked" : ""} style="width:auto" /> 启用
+        </label>
+        <div class="vlm-actions">
+          <button class="button primary" data-action="save">保存</button>
+          <button class="button ghost" data-action="test">测试连通性</button>
+        </div>
+        <div class="vlm-status" hidden></div>
+      </section>`;
+    }
+
+    function render() {
+      grid.innerHTML = providers.map(cardHtml).join("");
+      grid.querySelectorAll(".vlm-card").forEach((card) => {
+        const name = card.dataset.provider;
+        card.querySelector('[data-action="save"]').onclick = () => save(card, name);
+        card.querySelector('[data-action="test"]').onclick = () => test(card, name);
+      });
+    }
+
+    function status(card, text, kind) {
+      const el = card.querySelector(".vlm-status");
+      el.hidden = false;
+      el.className = "vlm-status" + (kind ? " " + kind : "");
+      el.textContent = text;
+    }
+
+    function read(card) {
+      const get = (f) => card.querySelector(`[data-field="${f}"]`);
+      return {
+        base_url: get("base_url").value.trim(),
+        api_style: get("api_style").value,
+        model_id: get("model_id").value.trim(),
+        api_key: get("api_key").value,
+        timeout_seconds: Number(get("timeout_seconds").value || 45),
+        enabled: get("enabled").checked,
+      };
+    }
+
+    async function save(card, name) {
+      status(card, "保存中…");
+      try {
+        const resp = await fetch(`/api/vlm/providers/${name}`, {
+          method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(read(card)),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "保存失败");
+        status(card, "已保存到本机（key 不回显）。现在可以点“测试连通性”。", "ok");
+        await load();
+      } catch (err) { status(card, `保存失败：${err.message || err}`, "err"); }
+    }
+
+    async function test(card, name) {
+      status(card, "正在请求厂商…可能需要 5–60 秒");
+      try {
+        const resp = await fetch(`/api/vlm/providers/${name}/test`, { method: "POST" });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "测试失败");
+        if (data.ok) {
+          const schema = data.schema_valid ? "JSON schema 合规" : "JSON schema 不合规";
+          status(card, `成功 · HTTP ${data.status_code ?? "?"} · ${Math.round(data.latency_ms)}ms · ${schema}\n` +
+            `raw: ${(data.raw_text || "").slice(0, 300)}`, "ok");
+        } else {
+          status(card, `失败 · stage=${data.stage || "?"} · HTTP ${data.status_code ?? "?"}\n` +
+            `${data.error || "未知错误"}`, "err");
+        }
+      } catch (err) { status(card, `测试失败：${err.message || err}`, "err"); }
+    }
+
+    async function load() {
+      try {
+        const resp = await fetch("/api/vlm/providers", { cache: "no-store" });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "读取失败");
+        providers = data.providers || [];
+        render();
+      } catch (err) {
+        grid.innerHTML = `<p class="vlm-status err">读取配置失败：${esc(err.message || err)}</p>`;
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

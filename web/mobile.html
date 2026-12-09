@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=20261208-dedupe2" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=20261208-dedupe2" />
+  <title>Findy 手机采集端</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/main.css?v=20261208-dedupe2" />
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body.mobile-capture {
+      margin: 0;
+      min-height: 100vh;
+      background: #f5f1e8;
+      color: #1d1d1b;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .mc-header {
+      padding: 18px 18px 12px;
+      background: #111;
+      color: #f7f1e6;
+    }
+    .mc-header h1 { margin: 0; font-size: 1.25rem; }
+    .mc-header p { margin: 6px 0 0; font-size: 0.8rem; opacity: 0.8; line-height: 1.5; }
+    .mc-main { padding: 14px 14px 40px; max-width: 720px; margin: 0 auto; }
+    .mc-card {
+      background: #fff;
+      border: 1px solid rgba(0,0,0,0.12);
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .mc-card h2 { margin: 0 0 8px; font-size: 1rem; }
+    .mc-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .mc-note { color: #5c574d; font-size: 0.78rem; line-height: 1.6; margin: 6px 0 0; }
+    .mc-warn { color: #8a5b16; background: #fbf3e0; border-radius: 10px; padding: 8px 10px; font-size: 0.78rem; }
+    .mc-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; }
+    .mc-field label { font-size: 0.76rem; color: #5c574d; }
+    input[type="text"], input[type="file"] {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid rgba(0,0,0,0.16);
+      border-radius: 10px;
+      background: #fff;
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      padding: 10px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(0,0,0,0.16);
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    button.danger { color: #9c3b2e; border-color: rgba(156,59,46,0.4); }
+    button:disabled { opacity: 0.45; }
+    #mc-preview {
+      width: 100%;
+      max-height: 52vh;
+      object-fit: contain;
+      border-radius: 12px;
+      background: rgba(0,0,0,0.06);
+      display: none;
+    }
+    #mc-live {
+      width: 100%;
+      max-height: 52vh;
+      border-radius: 12px;
+      background: #000;
+      display: none;
+    }
+    .mc-status { font-size: 0.82rem; line-height: 1.6; }
+    .mc-status strong { font-weight: 600; }
+    .mc-ok { color: #2f6b3a; }
+    .mc-err { color: #9c3b2e; }
+    .mc-kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 0.78rem; color: #5c574d; }
+    .mc-hidden { display: none !important; }
+    .mc-big-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .mc-shot-label {
+      display: block;
+      text-align: center;
+      padding: 14px;
+      border: 1px dashed rgba(0,0,0,0.35);
+      border-radius: 12px;
+      font-weight: 600;
+      background: #faf7f0;
+    }
+  </style>
+</head>
+<body class="mobile-capture">
+  <header class="mc-header">
+    <h1>Findy 手机采集端</h1>
+    <p>把手机拍到的桌面照片提交给本机 Findy；不会自动上传，也不会后台偷拍。仅前台、手动触发。</p>
+  </header>
+
+  <main class="mc-main">
+    <section class="mc-card">
+      <h2>设备与权限</h2>
+      <div class="mc-row">
+        <div class="mc-field">
+          <label for="mc-device-label">设备备注（可选）</label>
+          <input id="mc-device-label" type="text" maxlength="40" placeholder="例如：我的手机（后置）" />
+        </div>
+        <div class="mc-field">
+          <label for="mc-device-id">设备 ID</label>
+          <input id="mc-device-id" type="text" readonly />
+        </div>
+      </div>
+      <p class="mc-note" id="mc-caps">正在检测浏览器能力…</p>
+      <p class="mc-warn" id="mc-clock-warn" hidden>
+        手机与服务器时钟差超过 120 秒：上传时间戳可能不准确；后端会按手机时间记录，不会伪造成已同步。
+      </p>
+      <p class="mc-warn" id="mc-secure-warn" hidden>
+        当前是 HTTP 局域网地址，浏览器禁止网页直接调用摄像头；请使用下方“调用系统相机拍照”按钮。
+        实时相机仅在 HTTPS 或 localhost 可用，后台采集不在此页面支持。
+      </p>
+    </section>
+
+    <section class="mc-card">
+      <h2>拍照并上传</h2>
+      <div class="mc-row">
+        <label class="mc-shot-label" for="mc-file">调用系统相机拍照 / 选择照片</label>
+        <input class="mc-big-input" id="mc-file" type="file" accept="image/jpeg,image/png" capture="environment" />
+      </div>
+      <img id="mc-preview" alt="待上传照片预览" />
+      <div class="mc-row" style="margin-top:10px">
+        <button class="primary" id="mc-upload" type="button" disabled>上传到 Findy</button>
+        <button id="mc-pause" type="button" disabled>暂停采集</button>
+        <button class="danger" id="mc-exit" type="button">退出采集</button>
+      </div>
+      <p class="mc-note">
+        上传前会按最长边 1600px 压缩为 JPEG；每次上传都需要你点击。暂停后不会继续拍照/上传。
+      </p>
+    </section>
+
+    <section class="mc-card">
+      <h2>状态</h2>
+      <p class="mc-status" id="mc-status">尚未开始。</p>
+      <div class="mc-kv" id="mc-meta"></div>
+    </section>
+
+    <section class="mc-card">
+      <h2>可选：实时相机（HTTPS）</h2>
+      <p class="mc-note" id="mc-live-note">需要 HTTPS 且你授权摄像头；仅前台显示，切到后台会停止。</p>
+      <div class="mc-row">
+        <button id="mc-live-start" type="button">开启实时相机</button>
+        <button id="mc-live-stop" type="button" disabled>关闭实时相机</button>
+        <button class="primary" id="mc-live-shot" type="button" disabled>从实时画面拍一张</button>
+      </div>
+      <video id="mc-live" playsinline muted></video>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const state = {
+      deviceId: "",
+      deviceLabel: "",
+      busy: false,
+      paused: false,
+      stream: null,
+      lastFile: null,
+      lastBlob: null,
+      lastSize: null,
+      uploads: 0,
+      failures: 0,
+    };
+
+    function setStatus(text, ok) {
+      const el = $("mc-status");
+      el.textContent = text;
+      el.className = "mc-status " + (ok === true ? "mc-ok" : ok === false ? "mc-err" : "");
+    }
+
+    function setMeta(rows) {
+      $("mc-meta").innerHTML = Object.entries(rows)
+        .filter(([, v]) => v != null && v !== "")
+        .map(([k, v]) => `<span>${k}</span><span>${String(v)}</span>`)
+        .join("");
+    }
+
+    function initDevice() {
+      let id = localStorage.getItem("findy_android_device_id");
+      if (!id) {
+        const rand = Math.random().toString(36).slice(2, 10);
+        id = `android-${Date.now().toString(36)}-${rand}`;
+        localStorage.setItem("findy_android_device_id", id);
+      }
+      state.deviceId = id;
+      state.deviceLabel = localStorage.getItem("findy_android_device_label") || "";
+      $("mc-device-id").value = id;
+      $("mc-device-label").value = state.deviceLabel;
+      $("mc-device-label").addEventListener("change", () => {
+        state.deviceLabel = $("mc-device-label").value.trim().slice(0, 40);
+        localStorage.setItem("findy_android_device_label", state.deviceLabel);
+        registerDevice();
+      });
+    }
+
+    function detectCapabilities() {
+      const secure = window.isSecureContext;
+      const hasMedia = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      const ua = navigator.userAgent || "";
+      $("mc-caps").textContent =
+        `页面来源：${location.origin}；安全上下文：${secure ? "是" : "否"}；` +
+        `getUserMedia：${hasMedia ? "可用" : "不可用"}；UA：${ua.slice(0, 120)}`;
+      $("mc-secure-warn").hidden = secure;
+      if (!secure || !hasMedia) {
+        $("mc-live-start").disabled = true;
+        $("mc-live-note").textContent =
+          "当前页面不是 HTTPS/localhost，浏览器不会开放实时摄像头；请使用“调用系统相机拍照”。";
+      }
+    }
+
+    function clientQuality(canvas) {
+      try {
+        const w = Math.min(64, canvas.width);
+        const h = Math.min(48, canvas.height);
+        const small = document.createElement("canvas");
+        small.width = w;
+        small.height = h;
+        const sctx = small.getContext("2d");
+        sctx.drawImage(canvas, 0, 0, w, h);
+        const data = sctx.getImageData(0, 0, w, h).data;
+        let sum = 0;
+        let over = 0;
+        const gray = [];
+        for (let i = 0; i < data.length; i += 4) {
+          const v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          sum += v;
+          if (v > 245) over += 1;
+          gray.push(v);
+        }
+        const mean = sum / gray.length;
+        const overRatio = over / gray.length;
+        let lapSum = 0;
+        let lapCount = 0;
+        for (let y = 1; y < h - 1; y += 1) {
+          for (let x = 1; x < w - 1; x += 1) {
+            const i = y * w + x;
+            const lap = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - w] - gray[i + w];
+            lapSum += lap * lap;
+            lapCount += 1;
+          }
+        }
+        const sharpness = lapCount ? lapSum / lapCount : 0;
+        let verdict = "可用";
+        if (mean < 35) verdict = "偏暗";
+        else if (overRatio > 0.18) verdict = "过曝";
+        else if (sharpness < 40) verdict = "可能模糊";
+        return { mean: Math.round(mean), overRatio: Math.round(overRatio * 100), sharpness: Math.round(sharpness), verdict };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function compressImage(file) {
+      const bitmap = await createImageBitmap(file);
+      const maxEdge = 1600;
+      const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      bitmap.close?.();
+      const quality = clientQuality(canvas);
+      return { blob, width: w, height: h, quality };
+    }
+
+    function isoLocal(date) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    async function upload(blob, capturedAt, width, height) {
+      if (state.busy) return;
+      if (state.paused) {
+        setStatus("当前已暂停，未上传。", false);
+        return;
+      }
+      state.busy = true;
+      $("mc-upload").disabled = true;
+      setStatus("正在上传…");
+      const started = performance.now();
+      const form = new FormData();
+      form.append("file", blob, `android_${Date.now()}.jpg`);
+      form.append("source_type", "android");
+      form.append("device_id", state.deviceId);
+      form.append("captured_at_utc", capturedAt.toISOString());
+      form.append("captured_at_local", isoLocal(capturedAt));
+      form.append("authorize_cloud", "true");
+      form.append("process", "true");
+      try {
+        const resp = await fetch("/api/v2/captures/upload", { method: "POST", body: form });
+        const text = await resp.text();
+        let body = null;
+        try { body = JSON.parse(text); } catch (e) { body = null; }
+        const latency = Math.round(performance.now() - started);
+        if (!resp.ok || !body || !body.ok) {
+          state.failures += 1;
+          setStatus(`上传失败（HTTP ${resp.status}）：${(body && (body.detail || body.error)) || text.slice(0, 200)}`, false);
+          setMeta({ 成功: state.uploads, 失败: state.failures, 耗时: `${latency} ms` });
+          return;
+        }
+        state.uploads += 1;
+        const cap = body.capture || {};
+        const quality = cap.quality || body.quality || {};
+        setStatus(
+          `上传成功：${cap.source_kind || "android"} · capture #${cap.id ?? "?"} · ${latency} ms`,
+          true
+        );
+        setMeta({
+          "设备 ID": state.deviceId,
+          "来源": cap.source_kind || "android",
+          "拍摄时间": isoLocal(capturedAt),
+          "压缩后": `${width}×${height} · ${(blob.size / 1024).toFixed(0)} KB`,
+          "后端质量": quality.usable === false ? "不可用" : quality.usable === true ? "可用" : "未知",
+          "成功/失败": `${state.uploads}/${state.failures}`,
+        });
+      } catch (err) {
+        state.failures += 1;
+        setStatus(`上传异常：${err && err.message ? err.message : String(err)}`, false);
+      } finally {
+        state.busy = false;
+        $("mc-upload").disabled = state.paused || !state.lastBlob;
+      }
+    }
+
+    async function checkClockSkew() {
+      try {
+        const resp = await fetch("/api/status", { cache: "no-store" });
+        const body = await resp.json();
+        const serverTime = body && body.app && body.app.time ? new Date(body.app.time) : null;
+        if (!serverTime || Number.isNaN(serverTime.getTime())) return;
+        const skewMs = Date.now() - serverTime.getTime();
+        state.clockSkewMs = skewMs;
+        const seconds = Math.round(skewMs / 1000);
+        $("mc-caps").textContent += `；手机与服务器时钟差：${seconds} 秒`;
+        $("mc-clock-warn").hidden = Math.abs(skewMs) <= 120000;
+      } catch (err) {
+        $("mc-caps").textContent += "；未能读取服务器时间";
+      }
+    }
+
+    async function registerDevice() {
+      try {
+        const resp = await fetch("/api/devices/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            device_id: state.deviceId,
+            label: state.deviceLabel || null,
+            source_type: "android",
+          }),
+        });
+        const body = await resp.json().catch(() => null);
+        if (resp.ok && body && body.ok) {
+          setMeta({ "设备登记": "已登记（本地清单，非认证）" });
+        } else {
+          setMeta({ "设备登记": "未登记（仍可上传）" });
+        }
+      } catch (err) {
+        setMeta({ "设备登记": "登记失败（仍可上传）" });
+      }
+    }
+
+    $("mc-file").addEventListener("change", async (event) => {
+      if (state.paused) {
+        setStatus("当前已暂停；请先恢复采集。", false);
+        event.target.value = "";
+        return;
+      }
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      state.lastFile = file;
+      try {
+        const { blob, width, height, quality } = await compressImage(file);
+        state.lastBlob = blob;
+        state.lastSize = { width, height };
+        state.lastQuality = quality;
+        $("mc-preview").src = URL.createObjectURL(blob);
+        $("mc-preview").style.display = "block";
+        $("mc-upload").disabled = false;
+        const qText = quality
+          ? `客户端质量：${quality.verdict}（亮度 ${quality.mean}，过曝 ${quality.overRatio}%，清晰度 ${quality.sharpness}）`
+          : "客户端质量：未检测";
+        setStatus(`已选择照片：${width}×${height}，压缩后 ${(blob.size / 1024).toFixed(0)} KB；${qText}；点击上传。`);
+      } catch (err) {
+        setStatus(`图片处理失败：${err && err.message ? err.message : String(err)}`, false);
+      }
+    });
+
+    $("mc-upload").addEventListener("click", async () => {
+      if (!state.lastBlob) return;
+      const size = state.lastSize || { width: 0, height: 0 };
+      await upload(state.lastBlob, new Date(), size.width, size.height);
+    });
+
+    $("mc-pause").addEventListener("click", () => {
+      if (state.paused) {
+        state.paused = false;
+        $("mc-pause").textContent = "暂停采集";
+        $("mc-file").disabled = false;
+        $("mc-upload").disabled = !state.lastBlob;
+        setStatus("已恢复采集：可以继续拍照并上传。", true);
+        return;
+      }
+      state.paused = true;
+      $("mc-pause").textContent = "恢复采集";
+      $("mc-upload").disabled = true;
+      $("mc-file").disabled = true;
+      setStatus("已暂停：不会继续拍照或上传；点击“恢复采集”继续。", true);
+      stopLive();
+    });
+
+    $("mc-exit").addEventListener("click", () => {
+      state.paused = true;
+      state.lastBlob = null;
+      $("mc-preview").style.display = "none";
+      $("mc-file").disabled = true;
+      $("mc-upload").disabled = true;
+      $("mc-pause").disabled = true;
+      $("mc-pause").textContent = "暂停采集";
+      stopLive();
+      setStatus("已退出采集；关闭页面即可。可重新打开页面开始新的采集。", true);
+    });
+
+    async function startLive() {
+      if (!window.isSecureContext || !navigator.mediaDevices) {
+        setStatus("当前不是 HTTPS/localhost，无法开启实时相机。", false);
+        return;
+      }
+      try {
+        state.stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1600 }, height: { ideal: 1200 } },
+          audio: false,
+        });
+        const video = $("mc-live");
+        video.srcObject = state.stream;
+        video.style.display = "block";
+        await video.play();
+        $("mc-live-start").disabled = true;
+        $("mc-live-stop").disabled = false;
+        $("mc-live-shot").disabled = false;
+        setStatus("实时相机已开启（仅前台）；切到后台会停止。", true);
+      } catch (err) {
+        setStatus(`无法开启实时相机：${err && err.message ? err.message : String(err)}`, false);
+      }
+    }
+
+    function stopLive() {
+      if (state.stream) {
+        state.stream.getTracks().forEach((track) => track.stop());
+        state.stream = null;
+      }
+      $("mc-live").style.display = "none";
+      $("mc-live-start").disabled = !window.isSecureContext;
+      $("mc-live-stop").disabled = true;
+      $("mc-live-shot").disabled = true;
+    }
+
+    $("mc-live-start").addEventListener("click", startLive);
+    $("mc-live-stop").addEventListener("click", () => {
+      stopLive();
+      setStatus("实时相机已关闭。", true);
+    });
+    $("mc-live-shot").addEventListener("click", async () => {
+      const video = $("mc-live");
+      if (!state.stream || !video.videoWidth) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      if (!blob) return;
+      await upload(blob, new Date(), canvas.width, canvas.height);
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (state.stream) {
+          stopLive();
+          setStatus("页面进入后台，实时相机已停止；不会在后台继续采集。", true);
+        }
+      }
+    });
+
+    initDevice();
+    detectCapabilities();
+    checkClockSkew();
+    registerDevice();
+    $("mc-pause").disabled = false;
+    setStatus("准备就绪：点击“调用系统相机拍照”，选择照片后点上传。");
+  </script>
+</body>
+</html>

@@ -7,7 +7,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.formatting.rule import ColorScaleRule, CellIsRule
 from openpyxl.worksheet.datavalidation import DataValidation
 
-OUT_DIR = r"D:\Findyy"
+OUT_DIR = r"<repo>"
 MATRIX = os.path.join(OUT_DIR, "Findyy_竞品对比矩阵_2026-10.xlsx")
 EVIDENCE = os.path.join(OUT_DIR, "Findyy_需求证据台账_2026-10.xlsx")
 

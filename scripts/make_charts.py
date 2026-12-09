@@ -9,7 +9,7 @@ from matplotlib.patches import Rectangle, Polygon
 from matplotlib.lines import Line2D
 import numpy as np
 
-OUT = r"D:\Findyy\assets\charts"
+OUT = r"<repo>\assets\charts"
 os.makedirs(OUT, exist_ok=True)
 
 NAVY = "#1F3A5F"

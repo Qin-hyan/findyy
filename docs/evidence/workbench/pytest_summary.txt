@@ -1,7 +1,0 @@
-# command: .venv314\Scripts\python.exe -m pytest tests -q --disable-warnings
-# evidence generated: 2026-10-29 (local)
-# workbench: http://127.0.0.1:8766/workbench
-
-........................................................................ [ 78%]
-....................                                                     [100%]
-92 passed, 1544 warnings in 11.05s

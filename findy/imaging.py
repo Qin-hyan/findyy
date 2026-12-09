@@ -1,12 +1,13 @@
-"""图像处理：校验、裁剪、主色/颜色直方图、NMS。全部纯 PIL + numpy 实现。"""
+"""图像处理：校验、裁剪、主色/颜色直方图、NMS、抓拍质量评估。全部纯 PIL + numpy 实现。"""
 
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .util import is_valid_jpeg
 
@@ -19,10 +20,133 @@ COLOR_NAMES = [
 ]
 
 
+@dataclass
+class ImageQuality:
+    """单帧抓拍质量评估结果（用于门控/提示，不是检测真值）。"""
+
+    width: int
+    height: int
+    brightness: float
+    overexposure_ratio: float
+    underexposure_ratio: float
+    laplacian_var: float
+    saturation: float
+    flags: list[str] = field(default_factory=list)
+    usable: bool = True
+
+    def to_dict(self) -> dict:
+        return {
+            "width": self.width,
+            "height": self.height,
+            "brightness": round(self.brightness, 2),
+            "overexposure_ratio": round(self.overexposure_ratio, 4),
+            "underexposure_ratio": round(self.underexposure_ratio, 4),
+            "laplacian_var": round(self.laplacian_var, 2),
+            "saturation": round(self.saturation, 2),
+            "flags": list(self.flags),
+            "usable": bool(self.usable),
+        }
+
+
+# 门控阈值（可按现场数据校准；默认值来自真实 ESP32 抓拍分布，见 firmware_baseline.md §3）
+QUALITY_BLUR_LAPLACIAN = 100.0
+QUALITY_OVEREXPOSED_RATIO = 0.05
+QUALITY_UNDEREXPOSED_RATIO = 0.30
+QUALITY_MIN_BRIGHTNESS = 40.0
+QUALITY_MAX_BRIGHTNESS = 220.0
+QUALITY_MIN_SIDE = 240
+QUALITY_COVERED_LAPLACIAN = 60.0
+QUALITY_COVERED_BRIGHTNESS = 80.0
+
+
+def laplacian_variance(gray: np.ndarray) -> float:
+    """4 邻域离散 Laplacian 方差（越大越清晰）；纯 numpy，无需 OpenCV。"""
+    if gray.ndim != 2 or gray.shape[0] < 3 or gray.shape[1] < 3:
+        return 0.0
+    center = gray[1:-1, 1:-1] * -4.0
+    lap = (
+        center
+        + gray[:-2, 1:-1]
+        + gray[2:, 1:-1]
+        + gray[1:-1, :-2]
+        + gray[1:-1, 2:]
+    )
+    return float(np.var(lap))
+
+
+def assess_image_quality(
+    image: Image.Image,
+    *,
+    blur_threshold: float = QUALITY_BLUR_LAPLACIAN,
+    overexposed_ratio: float = QUALITY_OVEREXPOSED_RATIO,
+    underexposed_ratio: float = QUALITY_UNDEREXPOSED_RATIO,
+    min_brightness: float = QUALITY_MIN_BRIGHTNESS,
+    max_brightness: float = QUALITY_MAX_BRIGHTNESS,
+    min_side: int = QUALITY_MIN_SIDE,
+) -> ImageQuality:
+    """评估一帧是否值得送入视觉模型：曝光、清晰度、分辨率、饱和度和"全遮挡/黑帧"。
+
+    设计约束：
+    - 只做质量**提示/门控**，不声称检测真值：过曝的帧仍可能检出物体。
+    - 只有"疑似完全遮挡/黑帧"（低清晰度 + 低亮度）和低分辨率会判为不可用并跳过推理，
+      其余问题只进 flags/warnings，避免误杀。
+    - 与 firmware_baseline.md §3 的阈值口径一致（Laplacian<100、过曝>5% 等），
+      但这里在原始分辨率上计算，不缩放。
+    """
+    width, height = image.size
+    rgb = image.convert("RGB")
+    arr = np.asarray(rgb, dtype=np.float32)
+    luma = arr[..., 0] * 0.299 + arr[..., 1] * 0.587 + arr[..., 2] * 0.114
+    brightness = float(luma.mean())
+    over = float((luma >= 250.0).mean())
+    under = float((luma <= 5.0).mean())
+    lap_var = laplacian_variance(luma)
+    hsv = np.asarray(rgb.convert("HSV"), dtype=np.float32)
+    saturation = float(hsv[..., 1].mean())
+
+    flags: list[str] = []
+    usable = True
+
+    if width < min_side or height < min_side:
+        flags.append("low_resolution")
+        usable = False
+    if over > overexposed_ratio:
+        flags.append("overexposed")
+    if under > underexposed_ratio:
+        flags.append("underexposed")
+    if brightness < min_brightness:
+        flags.append("too_dark")
+    if brightness > max_brightness:
+        flags.append("too_bright")
+    if lap_var < blur_threshold:
+        flags.append("blurry")
+    if lap_var < QUALITY_COVERED_LAPLACIAN and brightness < QUALITY_COVERED_BRIGHTNESS:
+        flags.append("covered_or_black_frame")
+        usable = False
+
+    return ImageQuality(
+        width=int(width),
+        height=int(height),
+        brightness=brightness,
+        overexposure_ratio=over,
+        underexposure_ratio=under,
+        laplacian_var=lap_var,
+        saturation=saturation,
+        flags=flags,
+        usable=usable,
+    )
+
+
 def load_image(data: bytes) -> Image.Image:
     if not is_valid_jpeg(data):
         raise ValueError("不是有效的 JPEG（缺少 SOI/EOI 标记）")
     with Image.open(io.BytesIO(data)) as im:
+        # 手机（Android）相机常用 EXIF orientation 表示旋转，PIL 不会自动应用；
+        # 不纠正会让后续裁剪/区域/检测都在“躺倒”的图上进行。
+        try:
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
         return im.convert("RGB")
 
 

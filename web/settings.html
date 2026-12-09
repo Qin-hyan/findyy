@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico?v=20261208-dedupe2" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=20261208-dedupe2" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>设置 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/main.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261208-dedupe2" />
+</head>
+<body class="app-main" data-page="settings">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/order-cards" data-nav="order-cards">秩序卡</a>
+        <a href="/enroll" data-nav="enroll">录入物品</a>
+        <a href="/voice" data-nav="voice">语音问答</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings" class="is-active" aria-current="page">设置</a>
+      </nav>
+      <div class="app-header-actions">
+        <a class="filter-pill" href="/items">返回物品库</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-page settings-page" id="settings-page">
+    <header class="page-heading wm-enter" style="--enter-delay: 0ms">
+      <div>
+        <h1>设置</h1>
+      </div>
+    </header>
+
+    <section class="storage-card wm-enter device-card" id="device-card" style="--enter-delay: 40ms" aria-label="硬件设备与隐私设置">
+      <div class="storage-head">
+        <h2>采集设备</h2>
+        <span class="source-badge src-unknown" id="device-link-badge">读取中</span>
+      </div>
+      <p class="storage-usage" id="device-status-line"></p>
+      <dl class="storage-facts">
+        <div><dt>COM 端口</dt><dd id="device-port">—</dd></div>
+        <div><dt>固件版本</dt><dd id="device-firmware">—</dd></div>
+        <div><dt>设备名称</dt><dd id="device-name">—</dd></div>
+        <div><dt>最后联系</dt><dd id="device-last-contact">—</dd></div>
+        <div><dt>可用 PSRAM</dt><dd id="device-psram">—</dd></div>
+        <div><dt>处理帧（成功/失败）</dt><dd id="device-frames">—</dd></div>
+      </dl>
+      <p class="storage-note" id="device-error" hidden></p>
+
+      <div class="device-sub" aria-label="本机 USB 相机">
+        <h3>USB 相机</h3>
+        <div class="storage-form">
+          <label for="camera-device">相机设备</label>
+          <select id="camera-device">
+            <option value="">读取设备列表…</option>
+          </select>
+          <label for="camera-resolution">分辨率</label>
+          <select id="camera-resolution">
+            <option value="1280x720">1280 × 720</option>
+            <option value="1920x1080">1920 × 1080</option>
+          </select>
+          <button type="button" class="pending-btn" id="camera-save">保存相机配置</button>
+          <button type="button" class="pending-btn is-primary" id="camera-test">测试采集</button>
+        </div>
+        <p class="storage-note" id="camera-status">读取中</p>
+        <div class="device-test" id="camera-test-result" hidden>
+          <div class="device-steps" id="camera-test-steps"></div>
+          <p class="device-test-meta" id="camera-test-meta"></p>
+        </div>
+      </div>
+
+      <div class="device-sub" aria-label="隐私遮挡区域">
+        <h3>隐私遮挡</h3>
+        <p class="storage-usage" id="privacy-status">读取中</p>
+        <div class="privacy-layout">
+          <div class="privacy-stage" id="privacy-stage">
+            <img id="privacy-preview" alt="预览" hidden />
+            <div class="privacy-overlay" id="privacy-overlay"></div>
+            <p class="privacy-empty" id="privacy-preview-empty">暂无预览：先点击“测试采集”</p>
+          </div>
+          <div class="privacy-editor">
+            <div class="storage-form">
+              <button type="button" class="pending-btn" id="privacy-add-region">添加区域</button>
+              <button type="button" class="pending-btn is-primary" id="privacy-save">保存隐私配置</button>
+              <button type="button" class="pending-btn" id="privacy-reload-preview">刷新预览</button>
+            </div>
+            <div class="privacy-regions" id="privacy-regions"></div>
+            <p class="storage-note" id="privacy-editor-hint">未选择区域</p>
+          </div>
+        </div>
+        <p class="storage-note" id="privacy-sync-note"></p>
+      </div>
+
+      <div class="device-sub" aria-label="云端上传授权">
+        <h3>云端识别授权</h3>
+        <label class="device-consent" for="upload-consent">
+          <input type="checkbox" id="upload-consent" />
+          <span>允许上传已处理图像</span>
+        </label>
+        <p class="storage-note" id="upload-consent-status">读取中</p>
+      </div>
+    </section>
+
+    <section class="storage-card wm-enter" id="observe-settings-card" style="--enter-delay: 60ms" aria-label="智能观察设置">
+      <div class="storage-head">
+        <h2>智能观察</h2>
+        <span class="source-badge" id="observe-settings-badge">读取中</span>
+      </div>
+      <p class="storage-usage" id="observe-settings-status">正在读取观察状态…</p>
+      <div class="storage-form">
+        <button type="button" class="pending-btn is-primary" id="observe-pause-btn">暂停观察</button>
+        <button type="button" class="pending-btn" id="observe-resume-btn">恢复观察</button>
+        <button type="button" class="auto-vlm-toggle" id="auto-vlm-toggle">自动 VLM：读取中</button>
+      </div>
+    </section>
+
+    <section class="storage-card wm-enter" id="storage-card" style="--enter-delay: 80ms" aria-label="位置学习存储额度">
+      <div class="storage-head">
+        <h2>位置学习存储额度</h2>
+        <span class="source-badge" id="storage-warning" hidden>接近上限</span>
+      </div>
+      <p class="storage-usage" id="storage-usage">正在读取存储使用量…</p>
+      <div class="storage-bar" role="progressbar" aria-label="位置学习存储使用量" aria-valuemin="0" aria-valuemax="100">
+        <span id="storage-bar-fill"></span>
+      </div>
+      <dl class="storage-facts">
+        <div><dt>已使用</dt><dd id="storage-used">—</dd></div>
+        <div><dt>额度</dt><dd id="storage-max">—</dd></div>
+        <div><dt>剩余</dt><dd id="storage-left">—</dd></div>
+        <div><dt>样本数</dt><dd id="storage-samples">—</dd></div>
+      </dl>
+      <form class="storage-form" id="storage-form">
+        <label for="storage-mb">设置额度（MB）</label>
+        <input id="storage-mb" name="storage-mb" type="number" min="1" max="65536" step="1" />
+        <button type="submit" class="pending-btn is-primary">保存额度</button>
+        <button type="button" class="pending-btn" id="storage-reset">恢复默认</button>
+      </form>
+      <p class="storage-note" id="storage-note">
+        淘汰策略：FIFO（最早的位置学习样本先被淘汰）。淘汰会删除对应 ROI 副本与特征缓存，
+        并立即用剩余样本重算位置频次、时间段分布与转移统计；样本不足时不会给出确定结论。
+      </p>
+      <p class="storage-note">
+        受保护、永不清理：物品档案、最小长期状态摘要、每件物品最后一次确认出现的证据截图、
+        用户日志及日志图片、用户固定内容。
+      </p>
+    </section>
+
+    <section class="storage-card wm-enter" id="backup-card" style="--enter-delay: 140ms" aria-label="本地备份">
+      <div class="storage-head">
+        <h2>本地备份</h2>
+        <span class="muted" id="backup-status">正在读取备份…</span>
+      </div>
+      <p class="storage-note">
+        备份包含：数据库、物品档案、用户日志与图片、位置记忆样本；不包含原始抓拍大图。
+        每个备份带校验清单，只保留最近 5 份；恢复请使用命令行 <code>python -m findy.backup restore</code>（会先自动创建安全备份）。
+      </p>
+      <div class="storage-form">
+        <button type="button" class="pending-btn is-primary" id="backup-now">立即备份</button>
+        <a class="muted" href="/api/backup/list" target="_blank" rel="noopener">查看备份列表 JSON</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Findy · 本地运行</p>
+  </footer>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/app.js?v=20261208-dedupe2"></script>
+</body>
+</html>

@@ -12,7 +12,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.enum.text import WD_BREAK
 
-BASE = r"D:\Findyy"
+BASE = r"<repo>"
 MD_PATH = os.path.join(BASE, "report.md")
 OUT_PATH = os.path.join(BASE, "Findyy_市场调研报告_2026-10.docx")
 
