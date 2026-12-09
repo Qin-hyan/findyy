@@ -174,7 +174,7 @@ def test_ingest_assigns_zone_when_zones_given(env, tmp_path):
     """给了分区配置时，observation 应带 region_name，而不是"未分区"。"""
     db, cfg, store, event, _ = env
     from pathlib import Path as _P
-    zones = _P(r"<repo>\config\zones.yaml")
+    zones = _P(__file__).resolve().parents[1] / "config" / "zones.yaml"
     ingestor = EventIngestor(db, cfg, store, data_dir=tmp_path, zones_file=zones)
     report = ingestor.ingest(event, VISION_OK)
     assert report.ok, report.error
