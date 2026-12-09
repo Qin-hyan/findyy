@@ -165,3 +165,9 @@ findy-acceptance-run-*.json
 # GT 真实标注/事件文件（含用户物品名称与位置，属真实数据，仅本地保留）
 /tests/fixtures/ground_truth/annotations/*
 !/tests/fixtures/ground_truth/annotations/.gitkeep
+# 桌面端（Tauri）构建产物
+/apps/desktop/src-tauri/target/
+/apps/desktop/node_modules/
+/apps/desktop/src-tauri/gen/
+# 本地打包产物（安装包/便携版）
+/dist/

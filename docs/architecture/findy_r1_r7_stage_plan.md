@@ -609,3 +609,49 @@ Windows 安装包（`.msi`/`.exe`）、`desktop/` 源码、`docs/design/desktop_
 - **未执行**：任何写操作（除本文件）、`pytest`（避免写 `.pytest_cache`）、git 变更、依赖安装、服务启动、硬件访问。
 - **`NOT VERIFIED`**：Pi 实机性能/温度/取帧、CSI+USB 双摄并存、Hailo 实际识别、Tauri 目标机表现。
 - **`[A]` 数据来源**：381/286 测试计数、3,839 绝对路径、5,944 原图、3.9GB 媒体、30,081 路径总数 ← `docs/architecture/findy_pi5_desktop_migration_audit.md`。
+---
+
+## 9. 实际进度（2026-12-05 更新）
+
+> 本表按"可核验的证据"填写，不按计划表推演。
+
+### 9.1 阶段状态
+
+| 阶段 | 状态 | 证据 |
+|---|---|---|
+| R0 基线固化 | ✅ 完成 | 基线 `161125f` 未改写；隐私/研究/GT 文档齐备 |
+| R1 Pi5 运行时 + 采集层 | ✅ 完成 | Pi 5 实测 1080p MJPG、取帧 10.9ms；隐私 YOLO 675ms；30min soak 0 失败 |
+| R2 混合变化检测 | ✅ 场景级达标 | 三批真实素材：场景召回 **22/22**、反例误报 **1/6**、事件率 1.42%；事件级 R=0.86 / P=0.50（口径依赖）；PC↔Pi 输出一致 |
+| R3 事件层 + 双图 + 隐私 + 上传 | 🟡 代码完成，真实云未验收 | `events / pair_vision / runner / upload_worker / event_ingest` 全部就绪并有 40+ 单测；**没有对真实云端发起过请求**（provider 全部关闭） |
+| R4 Identity 升级 | ⬜ 未开始 | — |
+| R5 数据迁移 | ⬜ 未开始 | — |
+| R6 Tauri 桌面端 | ⬜ 未开始 | — |
+| R7 长稳 + 发布验收 | ⬜ 未开始 | — |
+
+### 9.2 产品支柱（用户定义）
+
+| 支柱 | 状态 | 说明 |
+|---|---|---|
+| 便捷查找 | ✅ 可用 | 中文提问 → 回答 + 证据图；支持用户自起名的物品（词表未收录也能查） |
+| 秩序（秩序卡） | ✅ 后端 + 页面 | 建卡、对照（挪位/缺失/新增）、证据缩略图；`/order-cards` 页面 |
+| 档案（回忆帧/故事/日志） | 🟡 已有骨架 | observations 时间线、`/logs`、memory_events；"物品故事"与手写日志未做 |
+
+### 9.3 本轮新增（2026-12-04 ~ 12-05）
+
+| 内容 | 位置 |
+|---|---|
+| 手部误报治理（瞬态主导抑制） | `findy/edge/change_detection.py` |
+| 事件 → observations 入库 | `findy/edge/event_ingest.py` |
+| 多线路 VLM（免费优先 / 失败回落） | `findy/vlm/chain.py` |
+| 秩序卡（后端 + 页面） | `findy/refactor/order_card.py`、`web/order_cards.html` |
+| 端到端回放工具 | `tools/e2e_edge_replay.py` |
+| 查询自由名兜底 | `findy/query.py` |
+| 分区缺失修复（回答不再"未分区"） | `findy/edge/event_ingest.py` |
+
+### 9.4 当前阻塞
+
+| 阻塞 | 需要谁 |
+|---|---|
+| 真实云端识别验收 | 用户启用某个 provider（GLM 免费 Key 或现有 deepseek） |
+| Pi 真实场景端到端 | 需有人移动桌面物品（或等用户在场） |
+| 秩序卡在真机上的效果 | 依赖上一条 |

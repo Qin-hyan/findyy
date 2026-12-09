@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Findy",
+  "version": "0.1.0",
+  "identifier": "com.findy.desktop",
+  "build": {
+    "frontendDist": "../web-shell"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Findy",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 760,
+        "minHeight": 560,
+        "center": true,
+        "resizable": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/256x256.png",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Findy · 物品记忆",
+    "longDescription": "记住每一件物品，需要时找到它。桌面端连接树莓派上的 Findy 服务。",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"]
+      }
+    }
+  }
+}

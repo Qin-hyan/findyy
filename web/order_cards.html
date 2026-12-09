@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111111" />
+  <link rel="icon" href="/brand/favicon.ico" sizes="any" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>秩序卡 · Findy</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261205-order" />
+  <link rel="stylesheet" href="/static/main.css?v=20261205-order" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261205-order" />
+  <style>
+    .oc-wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+    .oc-lead { color: #6b6157; margin: 0 0 18px; line-height: 1.7; }
+    .oc-card { background: #fffdf9; border: 1px solid #ece2d5; border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+    .oc-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .oc-btn { border: 1px solid #d9cbb8; background: #fff; color: #3c332b; border-radius: 10px;
+              padding: 9px 16px; font-size: 14px; cursor: pointer; }
+    .oc-btn:hover { background: #f7efe3; }
+    .oc-btn.primary { background: #3c332b; color: #fff8ee; border-color: #3c332b; }
+    .oc-btn:disabled { opacity: .5; cursor: not-allowed; }
+    .oc-list { display: flex; flex-direction: column; gap: 8px; }
+    .oc-item { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid #eee2d4;
+               border-radius: 10px; cursor: pointer; background: #fff; }
+    .oc-item:hover { background: #fbf5ec; }
+    .oc-item.active { border-color: #c9a97e; background: #fff7ec; }
+    .oc-item .meta { flex: 1; min-width: 0; }
+    .oc-item .name { font-weight: 600; }
+    .oc-item .sub { font-size: 12px; color: #8a7d6d; }
+    .oc-status { font-size: 14px; padding: 12px 14px; border-radius: 10px; margin: 12px 0; }
+    .oc-status.ok { background: #eef7ef; color: #2f6b3a; border: 1px solid #cfe6d4; }
+    .oc-status.warn { background: #fdf3e6; color: #8a5a12; border: 1px solid #f0dcc0; }
+    .oc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .oc-col h3 { font-size: 14px; margin: 0 0 8px; color: #6b6157; font-weight: 600; }
+    .oc-entry { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid #eee2d4;
+                border-radius: 10px; background: #fff; margin-bottom: 8px; }
+    .oc-entry img { width: 56px; height: 42px; object-fit: cover; border-radius: 6px; background: #eee; }
+    .oc-entry .t { font-size: 13px; }
+    .oc-entry .d { font-size: 11px; color: #8a7d6d; }
+    .oc-empty { color: #9b8f80; font-size: 13px; }
+    .oc-pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px;
+               border: 1px solid #e3d6c5; color: #8a7d6d; margin-left: 6px; }
+  </style>
+</head>
+<body class="app-main" data-page="order-cards">
+  <header class="app-header">
+    <div class="app-header-main">
+      <a class="app-brand" href="/" aria-label="Findy 首页">
+        <img class="app-brand-logo" src="/brand/svg/logo-lockup.svg" alt="Findy" width="110" height="36" />
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        <a href="/" data-nav="home">首页</a>
+        <a href="/observe" data-nav="observe">最近观察</a>
+        <a href="/items" data-nav="items">我的物品</a>
+        <a href="/order-cards" data-nav="order-cards" class="is-active" aria-current="page">秩序卡</a>
+        <a href="/unknown" data-nav="unknown">待认物品</a>
+        <a href="/logs" data-nav="logs">物品日志</a>
+        <a href="/settings" data-nav="settings">设置</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="oc-wrap">
+    <h1 style="font-size:22px;margin:0 0 6px">秩序卡</h1>
+    <p class="oc-lead">
+      整理好桌面后，点一次「记下现在的摆放」。以后随时对照，就能看到
+      <b>哪些东西挪了位置、哪些不见了、哪些是新出现的</b>。
+    </p>
+
+    <section class="oc-card">
+      <div class="oc-row">
+        <input id="oc-name" type="text" placeholder="给这张卡起个名字（可留空）"
+               style="flex:1;min-width:220px;padding:9px 12px;border:1px solid #d9cbb8;border-radius:10px" />
+        <button class="oc-btn primary" id="oc-create">记下现在的摆放</button>
+        <button class="oc-btn" id="oc-refresh">刷新</button>
+      </div>
+      <p class="oc-empty" style="margin:10px 0 0" id="oc-hint"></p>
+    </section>
+
+    <section class="oc-card">
+      <h2 style="font-size:15px;margin:0 0 10px">我的秩序卡</h2>
+      <div class="oc-list" id="oc-cards"><span class="oc-empty">还没有秩序卡</span></div>
+    </section>
+
+    <section class="oc-card" id="oc-detail" hidden>
+      <div class="oc-row" style="justify-content:space-between">
+        <h2 style="font-size:15px;margin:0" id="oc-detail-title">对照结果</h2>
+        <button class="oc-btn" id="oc-diff">重新对照</button>
+      </div>
+      <div id="oc-status"></div>
+      <div class="oc-grid" id="oc-grid"></div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let cards = [];
+    let active = null;
+
+    async function api(path, options) {
+      const res = await fetch(path, options);
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) {
+        const detail = (data && (data.detail || data.error)) || res.status;
+        throw new Error(String(detail));
+      }
+      return data;
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (isNaN(d)) return iso;
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function imgFor(captureId) {
+      return captureId ? `/api/captures/${captureId}/image` : "";
+    }
+
+    function renderCards() {
+      const box = $("oc-cards");
+      if (!cards.length) { box.innerHTML = '<span class="oc-empty">还没有秩序卡</span>'; return; }
+      box.innerHTML = "";
+      cards.forEach((card) => {
+        const div = document.createElement("div");
+        div.className = "oc-item" + (active === card.card_uid ? " active" : "");
+        div.innerHTML = `
+          <div class="meta">
+            <div class="name">${card.name || "未命名"}<span class="oc-pill">${card.item_count} 件</span></div>
+            <div class="sub">${fmtTime(card.created_at_utc)}${card.note ? " · " + card.note : ""}</div>
+          </div>`;
+        div.addEventListener("click", () => selectCard(card.card_uid));
+        box.appendChild(div);
+      });
+    }
+
+    function entryHtml(e, kind) {
+      const img = imgFor(e.capture_id);
+      const detail = kind === "moved"
+        ? `原：${e.expected_region || "未分区"} → 现：${e.actual_region || "未分区"}`
+        : (kind === "missing" ? `原位置：${e.expected_region || "未分区"}` : `现位置：${e.region || "未分区"}`);
+      return `<div class="oc-entry">
+        ${img ? `<img src="${img}" alt="" loading="lazy" />` : ""}
+        <div><div class="t">${e.name || "未命名物品"}</div><div class="d">${detail}</div></div>
+      </div>`;
+    }
+
+    function column(title, list, kind) {
+      if (!list || !list.length) return "";
+      return `<div class="oc-col"><h3>${title}（${list.length}）</h3>${
+        list.map((e) => entryHtml(e, kind)).join("")}</div>`;
+    }
+
+    async function selectCard(uid) {
+      active = uid;
+      renderCards();
+      const card = cards.find((c) => c.card_uid === uid);
+      $("oc-detail").hidden = false;
+      $("oc-detail-title").textContent = (card && card.name) || "对照结果";
+      await loadDiff(uid);
+    }
+
+    async function loadDiff(uid) {
+      $("oc-status").innerHTML = '<div class="oc-status warn">正在对照…</div>';
+      try {
+        const data = await api(`/api/v2/order-cards/${uid}/diff`);
+        const status = $("oc-status");
+        status.innerHTML = data.orderly
+          ? `<div class="oc-status ok">${data.summary}</div>`
+          : `<div class="oc-status warn">${data.summary}</div>`;
+        $("oc-grid").innerHTML =
+          column("挪了位置", data.moved, "moved") +
+          column("不见了", data.missing, "missing") +
+          column("新出现", data.extra, "extra");
+      } catch (err) {
+        $("oc-status").innerHTML = `<div class="oc-status warn">对照失败：${err.message}</div>`;
+      }
+    }
+
+    async function loadCards() {
+      try {
+        const data = await api("/api/v2/order-cards");
+        cards = data.cards || [];
+        renderCards();
+        if (!cards.length) {
+          $("oc-hint").textContent = "还没有卡：整理好桌面后点上面的按钮。";
+        } else {
+          $("oc-hint").textContent = "点一张卡查看它现在的对照结果。";
+        }
+      } catch (err) {
+        $("oc-hint").textContent = `读取失败：${err.message}`;
+      }
+    }
+
+    $("oc-create").addEventListener("click", async () => {
+      const btn = $("oc-create");
+      btn.disabled = true;
+      try {
+        const name = $("oc-name").value.trim();
+        const data = await api("/api/v2/order-cards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        $("oc-name").value = "";
+        await loadCards();
+        await selectCard(data.card.card_uid);
+      } catch (err) {
+        $("oc-hint").textContent = `建卡失败：${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $("oc-refresh").addEventListener("click", loadCards);
+    $("oc-diff").addEventListener("click", () => active && loadDiff(active));
+
+    loadCards();
+  </script>
+</body>
+</html>

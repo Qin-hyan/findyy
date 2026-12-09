@@ -30,3 +30,38 @@
 - 架构与迁移基线见：`docs/architecture/findy_r0_baseline_and_migration_readiness.md`、`docs/architecture/pi5_desktop_target_architecture.md`、`docs/architecture/pi5_desktop_api_contract.md`、`docs/architecture/findy_r1_r7_stage_plan.md`；
 - **Pi 必须能独立运行**：Windows 桌面端退出或关机，不得影响 Pi 的采集、变化检测、本地事件缓存与数据库；
 - 不恢复 DINOv2 / OWLv2 旧依赖（见 `docs/architecture/identity_appearance_embedding_research.md`）。
+
+---
+
+## Git 工作流（强制，无需用户提醒）
+
+### 1. 分支模型（GitFlow 简化版）
+
+| 分支 | 用途 |
+|---|---|
+| `main` | 稳定线，**只允许通过合并进入**，禁止直接提交 |
+| `feature/pi5-edge-architecture` | 当前迁移主线（R0–R7） |
+| `pi5-edge-snapshot` | 单根快照分支，只用于对外备份，不承载开发 |
+| `hotfix/*` | 紧急修复，修完合回 main 与当前 feature |
+
+- 切换分支**禁止**用 `git switch --orphan`（会清空工作区，已踩过坑）；快照用 `commit-tree` plumbing 造；
+- 禁止 `git reset --hard`、`git clean -fd`、force-push、删除他人分支。
+
+### 2. 原子化提交
+
+- **一个提交只做一件事**：代码 + 对应测试 + 必要文档，同一次提交内完成；
+- 提交信息用中文，格式：`类型(范围): 一句话结论`，正文说明"为什么"和"影响面"；
+  类型：`feat` / `fix` / `refactor` / `test` / `docs` / `chore`；
+- 禁止把无关改动混进同一个提交；禁止 `git add -A` 盲加，逐文件 `git add`；
+- 每次提交前必须跑相关测试；提交后确认 `git status` 干净。
+
+### 3. 报告中必须体现 git 痕迹
+
+**每次任务汇报都要包含：**
+
+1. 当前分支与 HEAD 短哈希；
+2. 本次任务对应的提交清单（短哈希 + 标题），可复制核对；
+3. 工作区是否干净、测试是否通过；
+4. 如有推送，写明远端引用（如 `origin/pi5-edge-snapshot = 5c44f83`）。
+
+没有哈希的"已完成"视为未完成汇报。

@@ -76,6 +76,12 @@ def gt_events_by_scene(sessions: list[dict]) -> dict[str, list[dict]]:
             scene = str(event.get("shot_id") or "").strip()
             if not scene:
                 continue
+            # 作废/误打的事件不计入
+            if event.get("valid") is False:
+                continue
+            # role=disturbance：挥手/开关灯等干扰标注，不是物品变化
+            if str(event.get("role") or "").lower() == "disturbance":
+                continue
             if scene.startswith(sid + "_"):
                 key = scene
             else:
@@ -163,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exclude", default="", help="逗号分隔的完整目录名，排除（如被两次录像拼接的片段）")
     parser.add_argument("--max-frames", type=int, default=0, help="每段最多跑多少帧（0=全部）")
     parser.add_argument("--t-match", type=float, default=5.0, help="事件级匹配时间窗（秒）")
+    parser.add_argument("--merge-window", type=float, default=0.0, help="覆盖 merge_window_s（秒）")
+    parser.add_argument("--cooldown", type=float, default=0.0, help="覆盖 cooldown_s（秒）")
+    parser.add_argument("--gt-cluster-s", type=float, default=8.0,
+                        help="把间隔小于该值的多个 GT 打点合并为一次动作（与算法的合并策略对齐；0=不合并）")
     parser.add_argument("--prune-first", type=int, default=0, help="跳过每段开头 N 帧（等曝光/人离开画面）")
     parser.add_argument("--no-rois", action="store_true", help="忽略 annotations/*.rois.json 里的排除区")
     parser.add_argument("--settle", type=float, default=0.0, help="覆盖 settle_s（秒）")
@@ -173,6 +183,20 @@ def main(argv: list[str] | None = None) -> int:
     gt_root = Path(args.gt_root)
     sessions = load_gt_sessions(gt_root)
     gt_by_scene = gt_events_by_scene(sessions)
+
+    # 场景期望值覆盖：videos[].expected = positive/negative/none
+    expected_overrides: dict[str, str] = {}
+    for session in sessions:
+        sid = str(session.get("session_id") or "")
+        for video in session.get("videos") or []:
+            exp = str(video.get("expected") or "").strip()
+            if not exp:
+                continue
+            shot = str(video.get("shot_id") or "")
+            if shot and sid:
+                # 只按 <session>_<shot> 建键：裸 shot_id 会让某个 session 的覆盖
+                # （如 desk1b 的 s5=none）串到其他 session 的同名场景上
+                expected_overrides[f"{sid}_{shot}"] = exp
 
     cfg = ChangeDetectionConfig()
     # 交互设备排除区（鼠标/键盘）：工作台画框后写入 annotations/<session>.rois.json
@@ -198,6 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg.settle_s = float(args.settle)
     if args.quiet_mean:
         cfg.quiet_mean_abs_diff = float(args.quiet_mean)
+    if args.merge_window:
+        cfg.merge_window_s = float(args.merge_window)
+    if args.cooldown:
+        cfg.cooldown_s = float(args.cooldown)
     if args.quiet_ratio >= 0:
         cfg.quiet_changed_ratio = float(args.quiet_ratio)
 
@@ -229,8 +257,13 @@ def main(argv: list[str] | None = None) -> int:
         base_scene = scene.split("_take")[0]        # s5_take2 -> s5
         res["scene"] = scene
         res["scene_name"] = SCENE_NAMES.get(base_scene, scene)
-        res["expected"] = "positive" if base_scene in POSITIVE_SCENES else (
-            "negative" if base_scene in NEGATIVE_SCENES else "unknown")
+        # session JSON 的 videos[].expected 可覆盖（如 s5 全程无变化 → none）
+        override = expected_overrides.get(clip.name)
+        if override:
+            res["expected"] = override
+        else:
+            res["expected"] = "positive" if base_scene in POSITIVE_SCENES else (
+                "negative" if base_scene in NEGATIVE_SCENES else "unknown")
         res["gt_events"] = gt_by_scene.get(clip.name, []) or gt_by_scene.get(scene, [])
         results.append(res)
         print(f"      frames={res['frames']} events={res['n_events']} "
@@ -239,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     # ---------------- 指标 ----------------
     positives = [r for r in results if r["expected"] == "positive"]
     negatives = [r for r in results if r["expected"] == "negative"]
+    neutral = [r for r in results if r["expected"] == "none"]
     hit = [r for r in positives if r["n_events"] > 0]
     miss = [r for r in positives if r["n_events"] == 0]
     fp = [r for r in negatives if r["n_events"] > 0]
@@ -246,23 +280,58 @@ def main(argv: list[str] | None = None) -> int:
     scene_recall = (len(hit) / len(positives)) if positives else None
     false_positive_scenes = len(fp)
 
-    # 事件级（只有带 GT 时间的场景）
-    latencies = []
-    matched_detail = []
+    # 事件级（贪心匹配：每个 GT 最多配一个检测，每个检测最多配一个 GT）
+    latencies: list[float] = []
+    matched_detail: list[dict] = []
+    tp = fp_ev = fn_ev = 0
     for r in results:
-        gts = r.get("gt_events") or []
-        if not gts or not r["events"]:
+        expected = r.get("expected")
+        if expected == "negative":
+            # 反例场景：任何检出都是误报
+            fp_ev += r["n_events"]
             continue
-        for g in gts:
-            gt_t = float(g.get("t", 0.0))
-            best = min(r["events"], key=lambda e: abs(e["t"] - gt_t))
-            dt = best["t"] - gt_t
-            if abs(dt) <= args.t_match:
-                latencies.append(dt)
+        if expected != "positive":
+            continue  # expected=none/unknown 不参与事件级
+        if not (r.get("gt_events") or []):
+            # 没有 GT 时间的片段只能算场景级；其检出不能算 FP，否则会虚增误报
+            continue
+        raw_gts = sorted(float(g.get("t", 0.0)) for g in (r.get("gt_events") or []))
+        # 聚成"动作窗口"：同一段里快速连续的多次打点，算法会合并为一次事件，
+        # 公平比较时 GT 也按同样粒度合并为 [start, end]；检出落在窗口内即算命中。
+        clusters: list[tuple[float, float]] = []
+        for t in raw_gts:
+            if clusters and (t - clusters[-1][1]) <= args.gt_cluster_s:
+                clusters[-1] = (clusters[-1][0], t)
+            else:
+                clusters.append((t, t))
+        r["gt_clusters"] = len(clusters)
+        r["gt_raw"] = len(raw_gts)
+        dets = sorted(e["t"] for e in r["events"])
+        used: set[int] = set()
+        for gt_start, gt_end in clusters:
+            best_idx, best_dt = None, None
+            for idx, det_t in enumerate(dets):
+                if idx in used:
+                    continue
+                # 命中：检出落在 [窗口起点-2s, 窗口终点+t_match]
+                if det_t < gt_start - 2.0 or det_t > gt_end + args.t_match:
+                    continue
+                dt = det_t - gt_start
+                if best_dt is None or abs(dt) < abs(best_dt):
+                    best_idx, best_dt = idx, dt
+            if best_idx is None:
+                fn_ev += 1
+                matched_detail.append({"scene": r["scene"], "gt_t": gt_start,
+                                       "det_t": None, "latency_s": None, "miss": True})
+            else:
+                used.add(best_idx)
+                tp += 1
+                latencies.append(best_dt)
                 matched_detail.append({
-                    "scene": r["scene"], "gt_t": gt_t, "det_t": best["t"],
-                    "latency_s": round(dt, 2), "type": best["type"],
+                    "scene": r["scene"], "gt_t": gt_start, "det_t": dets[best_idx],
+                    "latency_s": round(best_dt, 2), "type": r["events"][best_idx]["type"],
                 })
+        fp_ev += max(0, len(dets) - len(used))
 
     total_frames = sum(r["frames"] for r in results)
     total_events = sum(r["n_events"] for r in results)
@@ -284,9 +353,15 @@ def main(argv: list[str] | None = None) -> int:
             "scene_recall": None if scene_recall is None else round(scene_recall, 4),
             "negatives": len(negatives),
             "false_positive_scenes": false_positive_scenes,
+            "neutral": len(neutral),
         },
         "event_level": {
             "gt_events_with_time": sum(len(r.get("gt_events") or []) for r in results),
+            "true_positive": tp,
+            "false_positive": fp_ev,
+            "false_negative": fn_ev,
+            "precision": round(tp / (tp + fp_ev), 4) if (tp + fp_ev) else None,
+            "recall": round(tp / (tp + fn_ev), 4) if (tp + fn_ev) else None,
             "matched": len(latencies),
             "latency_median_s": round(statistics.median(latencies), 2) if latencies else None,
             "latency_max_s": round(max(latencies), 2) if latencies else None,

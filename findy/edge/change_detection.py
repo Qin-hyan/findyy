@@ -125,6 +125,17 @@ class ChangeDetectionConfig:
     thin_max_area_ratio: float = 0.001
     ignore_thin_only: bool = True
 
+    # 瞬态主导抑制（手/手臂经过）：
+    #   手经过时"画面动得很大、稳定后只留很小残留"，真实物品变化是"动多少留多少"。
+    #   实测 16 段真实变化 比值 0.4–5.9；3 段手/灯误报 6.7 / 8.4 / 100.2。
+    transient_dominance_ratio: float = 13.0
+    transient_dominant_max_persistent: float = 0.012
+    suppress_transient_dominant: bool = True
+
+    # 边缘侵入抑制：贴边小区域常是手。默认关闭（会误杀贴边的真实变化）。
+    edge_margin_ratio: float = 0.0
+    edge_max_area_ratio: float = 0.005
+
     # 评分权重（内部一致性，和为 1）
     w_region_strength: float = 0.35
     w_area: float = 0.25
@@ -1040,6 +1051,8 @@ class ChangePipeline:
         diff = _cv2.absdiff(self._prev_gray, gray)
         mean_abs = float(diff.mean())
         changed = float((diff > 12).mean())
+        # 记录"运动面积"峰值，settle 时用来判断是否瞬态主导（手经过）
+        self._motion_max_area = max(getattr(self, "_motion_max_area", 0.0), changed)
         self._prev_gray = gray
         return mean_abs <= self.cfg.quiet_mean_abs_diff and changed <= self.cfg.quiet_changed_ratio
 
@@ -1085,11 +1098,30 @@ class ChangePipeline:
         self._pending = None
 
         verdict = self.detector.compare_frames(before, frame_bgr, ts=ts)
+
+        # 瞬态主导抑制：手经过时"画面动得很大、稳定后只留很小残留"；
+        # 真实物品变化是"动多少留多少"。实测 16 段真实变化 比值 0.4–5.9，
+        # 3 段手/灯误报 6.7 / 8.4 / 100.2。
+        motion_area = float(getattr(self, "_motion_max_area", 0.0))
+        persistent_area = max((r.area_ratio for r in verdict.regions), default=0.0)
+        if (verdict.has_change and self.cfg.suppress_transient_dominant
+                and persistent_area > 0
+                and motion_area >= self.cfg.transient_dominance_ratio * persistent_area
+                and persistent_area <= self.cfg.transient_dominant_max_persistent):
+            self.stats["transient_dominant_discarded"] = (
+                self.stats.get("transient_dominant_discarded", 0) + 1
+            )
+            self.detector.commit_reference(frame_bgr, ts, "transient")
+            self._last_stable_frame = frame_bgr
+            self._motion_max_area = 0.0
+            return assessment, None
+
         if not verdict.has_change:
             # 瞬态（手经过/灯光闪）：稳定后画面复原 → 丢弃并接受新基准
             self.stats["transient_discarded"] += 1
             self.detector.commit_reference(frame_bgr, ts, "transient")
             self._last_stable_frame = frame_bgr
+            self._motion_max_area = 0.0
             return assessment, None
 
         event = self.state_machine.emit(
@@ -1099,7 +1131,9 @@ class ChangePipeline:
             self.stats["events"] += 1
         self.detector.commit_reference(frame_bgr, ts, "event")
         self._last_stable_frame = frame_bgr
+        self._motion_max_area = 0.0
         return verdict, event
+
     def last_reference_frame(self):
         """当前参考帧（分析用小灰度），供调试/可视化。"""
         ref = self.detector.ref.reference

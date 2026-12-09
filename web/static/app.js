@@ -2023,6 +2023,49 @@ function buildLastSeenBlock(lastSeen, label) {
   </div>`;
 }
 
+function buildProfileBlock(profile, label) {
+  // 物品档案：第一次出现在哪 / 一共移动几次 / 最近三次回忆帧
+  if (!profile) {
+    return "";
+  }
+  const firstTime = profile.first_seen_at_utc;
+  const firstRegion = profile.first_seen_region || "位置未知";
+  const moveCount = Number(profile.move_count || 0);
+  const obsCount = Number(profile.observation_count || 0);
+  const frames = Array.isArray(profile.recent_frames) ? profile.recent_frames : [];
+  const frameHtml = frames.length
+    ? frames
+        .map((frame, index) => {
+          const url = frame.capture_id
+            ? `/api/v2/captures/${encodeURIComponent(frame.capture_id)}/image`
+            : frame.observation_uid
+              ? `/api/v2/observations/${encodeURIComponent(frame.observation_uid)}/crop`
+              : "";
+          const when = frame.observed_at_utc ? isoUtcLocalLabel(frame.observed_at_utc) : "时间不可用";
+          const where = frame.region_name || "位置未知";
+          return `<figure class="memory-frame">
+            ${url
+              ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(label)}第 ${index + 1} 张回忆帧" loading="lazy" decoding="async" data-fallback-class="memory-frame-missing" data-fallback-text="证据不可用" />`
+              : '<span class="memory-frame-missing">无图</span>'}
+            <figcaption><span>${escapeHtml(when)}</span><span>${escapeHtml(where)}</span></figcaption>
+          </figure>`;
+        })
+        .join("")
+    : '<p class="item-last-seen-note">还没有回忆帧</p>';
+
+  return `<div class="item-last-seen item-profile-card">
+    <p class="item-history-title">物品档案</p>
+    <div class="item-last-seen-facts">
+      <span>第一次出现在</span><strong>${escapeHtml(firstRegion)}</strong>
+      <span>首次记录时间</span><strong>${escapeHtml(firstTime ? isoUtcLocalLabel(firstTime) : "时间不可用")}</strong>
+      <span>一共移动</span><strong>${moveCount} 次</strong>
+      <span>累计记录</span><strong>${obsCount} 次</strong>
+    </div>
+    <p class="item-history-title" style="margin-top:12px">最近三次回忆帧</p>
+    <div class="memory-frames">${frameHtml}</div>
+  </div>`;
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -2044,6 +2087,7 @@ async function openItemDetail(trackId, origin) {
     const object = detail.object || {};
     const observations = detail.observations || [];
     const lastSeen = lastSeenRaw && lastSeenRaw.ok ? lastSeenRaw : null;
+    const profile = profileRaw && profileRaw.ok ? profileRaw : null;
     const detections = observations.map((o) => ({
       detection_id: o.observation_uid,
       track_id: o.object_uid,
@@ -2130,6 +2174,7 @@ async function openItemDetail(trackId, origin) {
         ? '<span class="badge">已确认身份</span>'
         : '<span class="badge warn">身份待确认</span>';
     const lastSeenBlock = buildLastSeenBlock(lastSeen, label);
+    const profileBlock = buildProfileBlock(profile, label);
     body.innerHTML = `
       <div class="item-detail-media">
         ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(label)} 的真实裁剪图" data-fallback-class="thumb-empty" data-fallback-text="图片不可用" />` : '<span class="thumb-empty">暂无图片</span>'}
@@ -5271,3 +5316,18 @@ async function initPage() {
 }
 
 document.addEventListener("DOMContentLoaded", initPage);
+
+/* ---------------------------------------------------------------
+ * 应用端（PWA）：注册 Service Worker，让页面可以被"安装为应用"
+ * 只在 http(s) 同源下注册；本地回环（127.0.0.1/localhost）同样满足安全上下文
+ * 注册失败不影响任何原有功能，因此静默处理
+ * ------------------------------------------------------------- */
+(function registerFindyServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+      /* 忽略：部分浏览器/隐私模式下会拒绝注册 */
+    });
+  });
+})();

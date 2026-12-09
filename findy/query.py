@@ -157,7 +157,8 @@ def parse_query(text: str, catalog: ObjectCatalog, regions: list[Region] | None 
 
     if plan.intent == "list" and plan.class_zh and not plan.region:
         plan.region = None
-    # 需要物品名的意图，如果没解析出物品，降级为帮助（而不是硬猜一个类别）
+    # 需要物品名的意图，如果没解析出物品，降级为帮助（而不是硬猜一个类别）。
+    # 自由名（用户自起名）的查询由 answer() 在 help 分支里再兜一次。
     if plan.intent in {"last_seen", "history", "presence", "count", "moved"} and not plan.class_zh:
         plan.intent = "help"
         plan.notes.append("没有识别出要查询的物品名称，已改为展示使用说明")
@@ -225,6 +226,107 @@ def _suggestions(catalog: ObjectCatalog, limit: int = 6) -> list[str]:
     examples = catalog.example_queries[:4] if catalog.example_queries else []
     names = [c.zh for c in catalog.detectable][: limit]
     return examples + ([f"{names[0]}在哪？"] if names else [])
+
+
+_QUERY_STOPWORDS = (
+    "我的", "我", "那个", "这个", "请问", "帮我", "找一下", "找找", "看看",
+    "在哪", "在哪里", "在哪儿", "放哪", "放哪了", "放到哪", "哪儿", "哪里",
+    "上次", "最后", "还", "呢", "吗", "？", "?", "。", "，", ",",
+)
+
+
+def _strip_query_words(text: str) -> str:
+    """从中文问句里剥出物品名：「我的耳机盒在哪」→「耳机盒」。"""
+    name = (text or "").strip()
+    for word in _QUERY_STOPWORDS:
+        name = name.replace(word, "")
+    return name.strip()
+
+
+def _answer_last_seen_v8(
+    db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan, text: str,
+) -> dict | None:
+    """v8 路径：按 Object 的 display_name/category 查最近位置（含证据图）。
+
+    与 legacy 的 ``_answer_last_seen`` 并存：v8 新建的物品（observations→objects）
+    没有 legacy track/detection 行，只能走这条分支；查不到时返回 None 让调用方回落。
+    """
+    from .refactor.store import V8Store
+
+    store = V8Store(db)
+    name = _strip_query_words(text) or (plan.class_zh or "")
+    if not name:
+        return None
+    objects = store.list_objects(limit=500)
+    matched = [
+        o for o in objects
+        if (name and (name in (o.get("display_name") or "") or (o.get("display_name") or "") in name))
+        or (plan.class_zh and (o.get("category") or "") == plan.class_zh)
+    ]
+    if plan.color:
+        colored = [o for o in matched if o.get("color") == plan.color]
+        matched = colored or matched
+    matched = [o for o in matched if o.get("last_observation")] or matched
+    if not matched:
+        return None
+
+    results: list[dict] = []
+    for obj in matched:
+        last = obj.get("last_observation") or {}
+        capture_id = last.get("capture_id")
+        local = local_display(last.get("observed_at_utc"), cfg.app.tz)
+        ago = humanize_delta(last.get("observed_at_utc"), cfg.app.tz)
+        bbox_text = last.get("bbox_norm") or "0,0,1,1"
+        try:
+            bbox = [float(v) for v in str(bbox_text).split(",")]
+        except ValueError:
+            bbox = [0.0, 0.0, 1.0, 1.0]
+        results.append({
+            "object_uid": obj.get("object_uid"),
+            "label": obj.get("display_name") or obj.get("category") or "未知物品",
+            "class_zh": obj.get("category"),
+            "color": obj.get("color"),
+            "zone": last.get("region_name") or "未分区",
+            "time_local": local,
+            "time_utc": last.get("observed_at_utc"),
+            "time_synced": True,
+            "time_ago": ago,
+            "source_kind": "edge" if last.get("capture_id") else "unknown",
+            "confidence": round(float(last.get("confidence") or 0), 4),
+            "link_score": round(float(obj.get("link_score") or 0), 4),
+            "link_status": obj.get("identity_status") or "claimed",
+            "uncertainty": None,
+            "sightings": int(obj.get("observation_count") or 0),
+            "evidence_image_url": f"/api/captures/{capture_id}/image" if capture_id else None,
+            "evidence_crop_url": None,
+            "bbox_norm": bbox,
+            "capture_id": capture_id,
+            "detection_id": None,
+        })
+
+    results.sort(key=lambda r: str(r.get("time_utc") or ""), reverse=True)
+    top = results[0]
+    if len(results) > 1:
+        status = "ambiguous"
+        answer_text = (
+            f"找到 {len(results)} 个可能的「{top['label']}」，最可能是「{top['label']}」："
+            f"最后出现在「{top['zone']}」，{top['time_local']}（{top['time_ago']}）。"
+        )
+    else:
+        status = "found"
+        answer_text = (
+            f"「{top['label']}」最后出现在「{top['zone']}」，"
+            f"时间 {top['time_local']}（{top['time_ago']}）。"
+            f"依据：最近一次记录（置信度 {top['confidence']:.2f}），共记录 {top['sightings']} 次。"
+        )
+    return {
+        "ok": True,
+        "status": status,
+        "answer": answer_text,
+        "results": results,
+        "notes": [],
+        "suggestions": _suggestions(catalog),
+    }
 
 
 def _answer_last_seen(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryPlan) -> dict:
@@ -667,7 +769,17 @@ def answer(
     started = time.perf_counter()
     plan = parse_query(text, catalog, regions, cfg.app.tz)
     if plan.intent == "help":
-        payload = _answer_help(catalog)
+        # 兜底：词表里没有的类别（用户自起名）也允许按已登记物品名称查一次；
+        # 查不到再展示使用说明，保持原有帮助行为不变。
+        free = None
+        if any(w in (text or "") for w in ("在哪", "哪里", "哪儿", "放哪")):
+            free = _answer_last_seen_v8(db, cfg, catalog, plan, text)
+        payload = free or _answer_help(catalog)
+    elif plan.intent == "last_seen":
+        # 先按 v8 Object 名称查（用户自己起的名字也能查）；查不到再走 legacy track。
+        payload = _answer_last_seen_v8(db, cfg, catalog, plan, text) or _EXECUTORS[
+            plan.intent
+        ](db, cfg, catalog, plan)
     else:
         payload = _EXECUTORS[plan.intent](db, cfg, catalog, plan)
     elapsed = int((time.perf_counter() - started) * 1000)

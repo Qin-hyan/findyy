@@ -482,6 +482,21 @@ def create_app(config_path: str | None = None) -> FastAPI:
             headers=no_cache_headers,
         )
 
+    @app.get("/sw.js")
+    def service_worker():
+        # Service Worker 必须从根路径提供，作用域才会覆盖所有页面
+        path = PUBLIC_DIR / "sw.js"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="sw.js 不存在")
+        return FileResponse(
+            path,
+            media_type="application/javascript",
+            headers={
+                **no_cache_headers,
+                "Service-Worker-Allowed": "/",
+            },
+        )
+
     @app.get("/manifest.webmanifest")
     def manifest():
         path = PUBLIC_DIR / "manifest.webmanifest"
@@ -521,6 +536,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/items")
     def items_page():
         return _static_page("items.html", "我的物品")
+
+    @app.get("/order-cards")
+    def order_cards_page():
+        return _static_page("order_cards.html", "秩序卡")
 
     @app.get("/unknown")
     def unknown_page():
@@ -583,6 +602,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
             )
         except KeyError:
             raise HTTPException(status_code=404, detail=f"未知 Provider: {name}")
+        # 多线路排序字段（primary/fallback + priority），供 findy/vlm/chain.py 使用
+        entry = data["providers"].get(name) or {}
+        role = payload.get("role")
+        if role is not None and str(role).lower() in {"primary", "fallback"}:
+            entry["role"] = str(role).lower()
+        if payload.get("priority") is not None:
+            try:
+                entry["priority"] = int(payload.get("priority"))
+            except (TypeError, ValueError):
+                pass
+        data["providers"][name] = entry
         data["updated_at"] = datetime.now(timezone.utc).isoformat()
         vlm_ui.save_store(store_path, data)
         return {"ok": True, "provider": vlm_ui.public_provider(name, data["providers"].get(name))}

@@ -108,6 +108,29 @@ class V8MemoryEngine:
                 }
                 if last else None
             ),
+            # 物品档案（用户定义）：第一次出现在哪、一共移动几次、最近三次回忆帧
+            "first_seen_at_utc": first.get("observed_at_utc") if first else None,
+            "first_seen_region": first.get("region_name") if first else None,
+            "first_seen_evidence": (
+                {
+                    "observation_uid": first["observation_uid"],
+                    "capture_id": first.get("capture_id"),
+                    "image_path": first.get("image_path"),
+                    "bbox_norm": first.get("bbox_norm"),
+                }
+                if first else None
+            ),
+            "recent_frames": [
+                {
+                    "observation_uid": o.get("observation_uid"),
+                    "observed_at_utc": o.get("observed_at_utc"),
+                    "region_name": o.get("region_name"),
+                    "capture_id": o.get("capture_id"),
+                    "bbox_norm": o.get("bbox_norm"),
+                    "confidence": o.get("confidence"),
+                }
+                for o in ordered[-3:][::-1]
+            ],
             "moves": moves,
             "move_count": len(moves),
             "event_count": int(event_count or 0),

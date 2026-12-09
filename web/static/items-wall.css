@@ -635,3 +635,48 @@ html:not([data-items-theme="dark"]) .items-rename-card { background: #fbfaf7; co
 html:not([data-items-theme="dark"]) .items-rename-card input { background: #fff; color: #1d1b17; border-color: #d6cdbd; }
 html:not([data-items-theme="dark"]) .items-rename-actions button { color: #1d1b17; border-color: #d6cdbd; }
 html:not([data-items-theme="dark"]) .items-rename-actions .items-rename-save { background: #1d1b17; color: #fbfaf7; border-color: #1d1b17; }
+
+/* 物品档案：最近三次回忆帧 */
+.item-profile-card { margin-top: 14px; }
+.memory-frames {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.memory-frame {
+  margin: 0;
+  border: 1px solid rgba(120, 100, 80, 0.18);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+}
+.memory-frame img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: #f1ece4;
+}
+.memory-frame-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  font-size: 12px;
+  color: #9b8f80;
+  background: #f1ece4;
+}
+.memory-frame figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: #6b6157;
+  line-height: 1.4;
+}
+@media (max-width: 520px) {
+  .memory-frames { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
