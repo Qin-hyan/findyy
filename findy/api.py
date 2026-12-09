@@ -8,14 +8,17 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from .acceptance import (
@@ -28,16 +31,22 @@ from .acceptance import (
     summarize_device_status,
 )
 from .classes import load_catalog
+from .backup import BackupError, BackupManager
+from .cloud_sync import CloudSyncClient
 from .config import REPO_ROOT, Config, load_config
 from .db import Database
 from .detector import MockDetector, Owlv2Detector
 from .embedder import create_embedder
+from .imaging import color_features
+from .memory_events import MemoryEventTracker
 from .pipeline import FindyPipeline
+from .position_memory import PositionMemoryStore
 from .query import answer as answer_query
 from .query import parse_query
 from .service import AutoCaptureService
 from .sources import CaptureMeta, Esp32Source, SourceError
-from .util import to_iso, utc_now
+from .user_logs import UserLogStore
+from .util import to_iso, utc_now, utc_now_iso
 from .zones import load_regions
 
 log = logging.getLogger(__name__)
@@ -90,6 +99,23 @@ class PendingRejectRequest(BaseModel):
     create_new: bool = True
 
 
+class MemoryStorageRequest(BaseModel):
+    max_storage_bytes: int
+
+
+class ObjectUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    class_zh: str | None = None
+
+
+class LogUpdateRequest(BaseModel):
+    title: str | None = None
+    body: str | None = None
+    related_event_id: int | None = None
+    is_pinned: bool | None = None
+
+
 def create_app(config_path: str | None = None) -> FastAPI:
     cfg = load_config(config_path)
     cfg.ensure_dirs()
@@ -116,7 +142,24 @@ def create_app(config_path: str | None = None) -> FastAPI:
     pipeline.initialize()
     service = AutoCaptureService(pipeline, cfg.capture.interval_seconds)
     recorder = AcceptanceRecorder(db, cfg)
-    service.on_result = recorder.record_capture
+    cloud_sync = CloudSyncClient(cfg, db)
+    memory_events = MemoryEventTracker(db, cfg)
+    position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
+    user_logs = UserLogStore(db, cfg.data_dir, cfg)
+    backups = BackupManager(cfg.db_path, cfg.data_dir, keep=5)
+    # 自动采集循环：先写验收事件，再尽力同步到云端（失败不影响采集）
+    def _on_capture_result(result, elapsed_ms: int) -> None:
+        try:
+            recorder.record_capture(result, elapsed_ms)
+        except Exception:
+            log.exception("写入验收事件失败")
+        if getattr(result, "ok", False) and not getattr(result, "duplicate", False):
+            try:
+                cloud_sync.sync_capture(int(result.capture_id))
+            except Exception:
+                log.exception("云端同步失败（已记录到本地发件箱状态）")
+
+    service.on_result = _on_capture_result
     # 启动时配置文件里的采集源（用于“恢复配置采集源”，会话级切换不改文件）
     original_capture = {
         "source": cfg.capture.source,
@@ -209,6 +252,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def timeline_page():
         return _static_page("timeline.html", "观察时间线")
 
+    @app.get("/settings")
+    def settings_page():
+        return _static_page("settings.html", "存储与记忆设置")
+
     @app.get("/workbench")
     def workbench():
         page = WEB_DIR / "workbench.html"
@@ -223,6 +270,46 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "db": db.ping(), "time": to_iso(utc_now())}
+
+    @app.get("/api/summary/today")
+    def summary_today():
+        """首页“今天”：按入库时间统计今天处理过的观察与变化（口径在 note 中如实说明）。"""
+        tz = ZoneInfo(cfg.app.tz)
+        now_local = datetime.now(tz)
+        start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_local = start_local + timedelta(days=1)
+
+        def _utc_iso(dt: datetime) -> str:
+            return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+        data = db.summary_received_between(_utc_iso(start_local), _utc_iso(end_local))
+        suspects = db.duplicate_track_suspects(
+            float(cfg.matching.duplicate_suspect_threshold)
+        )
+        return {
+            "ok": True,
+            "date_local": now_local.date().isoformat(),
+            "window": {
+                "kind": "received_at_utc",
+                "start_utc": _utc_iso(start_local),
+                "end_utc": _utc_iso(end_local),
+            },
+            "note": "按入库时间统计今天处理过的观察；回放演示数据的拍摄时间可能是历史时间，不代表今天真实看到",
+            **data,
+            "duplicate_suspects": len(suspects),
+        }
+
+    @app.post("/api/cloud/flush")
+    def cloud_flush(limit: int = 20):
+        """手动重试本地发件箱中的云端同步（默认关闭/未授权时只返回状态）。"""
+        try:
+            return {"ok": True, **cloud_sync.flush(limit=max(1, min(limit, 100)))}
+        except Exception as exc:
+            log.exception("手动云端同步失败")
+            return JSONResponse(
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                status_code=500,
+            )
 
     @app.get("/api/status")
     def status():
@@ -258,6 +345,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "configured_url": cfg.capture.esp32.base_url,
                 "last_probe": app.state.last_probe,
             },
+            "cloud": cloud_sync.status(),
             "limits": {
                 "capture_timeout_seconds": 240,
                 "model_latency_note": "OWLv2 CPU 单帧检测约 6.2–10.6 秒，属正常速度",
@@ -294,6 +382,12 @@ def create_app(config_path: str | None = None) -> FastAPI:
             )
         payload = result.to_dict()
         payload["elapsed_ms"] = elapsed_ms
+        if result.ok and not result.duplicate:
+            try:
+                payload["cloud_sync"] = cloud_sync.sync_capture(result.capture_id)
+            except Exception as exc:
+                log.exception("云端同步失败")
+                payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return payload
 
     @app.post("/api/observe")
@@ -322,7 +416,14 @@ def create_app(config_path: str | None = None) -> FastAPI:
             result = pipeline.observe(data, meta)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"图片无效: {exc}")
-        return result.to_dict()
+        payload = result.to_dict()
+        if result.ok and not result.duplicate:
+            try:
+                payload["cloud_sync"] = cloud_sync.sync_capture(result.capture_id)
+            except Exception as exc:
+                log.exception("云端同步失败")
+                payload["cloud_sync"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return payload
 
     # ---------------- 查询 ----------------
     @app.post("/api/query")
@@ -350,6 +451,165 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return parse_query(text, catalog, regions, cfg.app.tz).to_dict()
 
     # ---------------- 物品与历史 ----------------
+    def _cover_url(track: dict) -> str | None:
+        return f"/api/objects/{int(track['id'])}/cover" if track.get("cover_image_path") else None
+
+    @app.post("/api/objects")
+    async def create_object(
+        name: str = Form(...),
+        class_zh: str = Form(...),
+        description: str = Form(""),
+        image: UploadFile | None = File(None),
+    ):
+        name = (name or "").strip()
+        class_zh = (class_zh or "").strip()
+        description = (description or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="物品名称不能为空")
+        if len(name) > 60:
+            raise HTTPException(status_code=400, detail="物品名称过长（最多 60 字）")
+        if len(description) > 1000:
+            raise HTTPException(status_code=400, detail="描述过长（最多 1000 字）")
+        class_id = pipeline.class_ids.get(class_zh)
+        if class_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的类别：{class_zh}；可用类别：{', '.join(sorted(pipeline.class_ids))}",
+            )
+        if image is None:
+            raise HTTPException(status_code=400, detail="请至少上传一张物品照片，用于建立视觉身份")
+        data = await image.read()
+        if not data or len(data) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片为空或超过 10MB")
+        if not (data.startswith(b"\xff\xd8\xff") or data.startswith(b"\x89PNG\r\n\x1a\n")):
+            raise HTTPException(status_code=400, detail="图片必须是 JPEG 或 PNG")
+        try:
+            pil = Image.open(io.BytesIO(data)).convert("RGB")
+        except Exception:
+            raise HTTPException(status_code=400, detail="图片无法解码")
+        try:
+            emb = pipeline.embedder.embed([pil])[0]
+            color_hex, color_name, hist = color_features(pil)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"视觉特征模型不可用：{exc}")
+        track_id = db.create_track(
+            class_id=class_id,
+            label=name,
+            color=color_name,
+            color_hex=color_hex,
+            prototype=emb,
+            color_hist=hist,
+            seen_iso=utc_now_iso(),
+            capture_id=None,
+            region_id=None,
+            user_confirmed=True,
+        )
+        cover_dir = Path(cfg.data_dir) / "object_covers"
+        cover_dir.mkdir(parents=True, exist_ok=True)
+        ext = "png" if data.startswith(b"\x89PNG") else "jpg"
+        cover_path = cover_dir / f"{track_id}_{int(time.time())}.{ext}"
+        cover_path.write_bytes(data)
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE tracks SET user_created=1, description=?, cover_image_path=? WHERE id=?",
+                (description or None, str(cover_path), track_id),
+            )
+        track = db.get_track(track_id) or {}
+        return {
+            "ok": True,
+            "object": {
+                "track_id": track_id,
+                "label": name,
+                "class_zh": class_zh,
+                "description": description or None,
+                "cover_url": f"/api/objects/{track_id}/cover",
+                "user_created": True,
+            },
+        }
+
+    @app.patch("/api/objects/{object_id}")
+    def update_object(object_id: int, req: ObjectUpdateRequest):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        sets: list[str] = []
+        params: list[object] = []
+        changes: dict[str, object] = {}
+        if req.name is not None:
+            name = req.name.strip()
+            if not name or len(name) > 60:
+                raise HTTPException(status_code=400, detail="名称不能为空且最多 60 字")
+            sets.append("label=?")
+            params.append(name)
+            changes["name"] = name
+        if req.description is not None:
+            description = req.description.strip()
+            if len(description) > 1000:
+                raise HTTPException(status_code=400, detail="描述最多 1000 字")
+            sets.append("description=?")
+            params.append(description or None)
+            changes["description"] = description or None
+        if req.class_zh is not None:
+            class_id = pipeline.class_ids.get(req.class_zh.strip())
+            if class_id is None:
+                raise HTTPException(status_code=400, detail="不支持的类别")
+            sets.append("class_id=?")
+            params.append(class_id)
+            changes["class_zh"] = req.class_zh.strip()
+        if not sets:
+            return {"ok": True, "object": {"track_id": object_id}}
+        params.append(int(object_id))
+        with db.connect() as conn:
+            conn.execute(f"UPDATE tracks SET {','.join(sets)} WHERE id=?", params)
+        db.add_track_event("edited", track_id=object_id, detail={"fields": list(changes)})
+        track = db.get_track(object_id) or {}
+        return {
+            "ok": True,
+            "object": {
+                "track_id": object_id,
+                "label": track.get("label"),
+                "description": track.get("description"),
+                "class_zh": track.get("name_zh"),
+                "cover_url": _cover_url(track),
+                "status": track.get("status"),
+            },
+        }
+
+    @app.delete("/api/objects/{object_id}")
+    def archive_object(object_id: int):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        if track.get("status") != "archived":
+            with db.connect() as conn:
+                conn.execute("UPDATE tracks SET status='archived' WHERE id=?", (int(object_id),))
+            db.add_track_event("archived", track_id=object_id, detail={"from": track.get("status")})
+        return {"ok": True, "object_id": object_id, "status": "archived"}
+
+    @app.post("/api/objects/{object_id}/restore")
+    def restore_object(object_id: int):
+        track = db.get_track(object_id)
+        if track is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        if track.get("status") != "active":
+            with db.connect() as conn:
+                conn.execute("UPDATE tracks SET status='active' WHERE id=?", (int(object_id),))
+            db.add_track_event("restored", track_id=object_id, detail={"from": track.get("status")})
+        return {"ok": True, "object_id": object_id, "status": "active"}
+
+    @app.get("/api/objects/{object_id}/cover")
+    def object_cover(object_id: int):
+        track = db.get_track(object_id)
+        if track is None or not track.get("cover_image_path"):
+            raise HTTPException(status_code=404, detail="物品建档照片不存在")
+        path = Path(track["cover_image_path"])
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="物品建档照片文件不存在")
+        media = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        return FileResponse(path, media_type=media)
+
     @app.get("/api/objects")
     def objects(limit: int = 100, status: str = "active"):
         rows = db.list_tracks(status=status, limit=limit)
@@ -364,6 +624,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "class_zh": track.get("name_zh"), "zone": track.get("last_region_name") or "未分区",
                 "time_local": None, "time_synced": False, "sightings": 0,
             })
+            if out:
+                out[-1]["description"] = track.get("description")
+                out[-1]["cover_url"] = _cover_url(track)
+                out[-1]["user_created"] = bool(track.get("user_created"))
         return {"ok": True, "objects": out}
 
     @app.get("/api/tracks/{track_id}")
@@ -413,6 +677,19 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 "source_kinds": source_kinds,
                 "mixed_sources": len(source_kinds) > 1,
                 "events": db.track_events(track_id, limit=50),
+                "last_confirmed_seen_at": track.get("last_confirmed_seen_at"),
+                "last_seen_location": track.get("last_seen_location"),
+                "last_confirmed_move_at": track.get("last_confirmed_move_at"),
+                "last_confirmed_move_location": track.get("last_confirmed_move_location"),
+                "last_confirmed_move_event_id": track.get("last_confirmed_move_event_id"),
+                "memory_stats": position_memory.stats(track_id),
+                "move_events": [
+                    _event_public(e) for e in memory_events.list_events(object_id=track_id, limit=20)
+                ],
+                "logs": user_logs.list(track_id, limit=20),
+                "description": track.get("description"),
+                "cover_url": _cover_url(track),
+                "user_created": bool(track.get("user_created")),
             },
             "detections": det_rows,
         }
@@ -431,6 +708,190 @@ def create_app(config_path: str | None = None) -> FastAPI:
         db.merge_tracks(req.source_track_id, req.target_track_id)
         db.add_feedback(None, req.target_track_id, "confirm", {"merged_from": req.source_track_id})
         return {"ok": True, "target_track_id": req.target_track_id}
+
+    # ---------------- 位置记忆 / 长期移动事件 / 用户日志 ----------------
+    def _event_public(event: dict) -> dict:
+        item = dict(event)
+        det_id = item.get("evidence_detection_id")
+        cap_id = item.get("evidence_capture_id")
+        if det_id:
+            item["crop_url"] = f"/api/detections/{int(det_id)}/crop"
+        if cap_id:
+            item["image_url"] = f"/api/captures/{int(cap_id)}/image"
+        item.pop("evidence_crop_path", None)
+        return item
+
+    def _crop_bytes_for_detection(detection_id: int | None) -> bytes | None:
+        if not detection_id:
+            return None
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT crop_path FROM detections WHERE id=?", (int(detection_id),)
+            ).fetchone()
+        if not row or not row["crop_path"]:
+            return None
+        path = Path(row["crop_path"])
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        try:
+            return path.read_bytes() if path.exists() else None
+        except OSError:
+            return None
+
+    @app.post("/api/backup")
+    def create_backup():
+        try:
+            result = backups.create(label="manual")
+        except BackupError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        return {"ok": True, "backup": result}
+
+    @app.get("/api/backup/list")
+    def list_backups():
+        return {"ok": True, "backups": backups.list(), "keep": backups.keep}
+
+    @app.get("/api/memory/storage")
+    def memory_storage():
+        return {"ok": True, "storage": position_memory.storage_config()}
+
+    @app.put("/api/memory/storage")
+    def set_memory_storage(req: MemoryStorageRequest):
+        try:
+            storage = position_memory.set_max_storage_bytes(req.max_storage_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "storage": storage}
+
+    @app.get("/api/memory/stats")
+    def memory_stats(object_id: int | None = None):
+        if object_id is not None and db.get_track(object_id) is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {
+            "ok": True,
+            "stats": position_memory.stats(object_id),
+            "storage": position_memory.storage_config(),
+        }
+
+    @app.get("/api/memory/events/long-term")
+    def long_term_events(limit: int = 10):
+        events = memory_events.long_term_events(limit=max(1, min(limit, 50)))
+        return {
+            "ok": True,
+            "threshold_days": float(cfg.memory.long_gap_threshold_days),
+            "events": [_event_public(e) for e in events],
+        }
+
+    @app.get("/api/memory/events")
+    def memory_event_list(
+        limit: int = 30,
+        object_id: int | None = None,
+        min_gap_days: float | None = None,
+        status: str = "active",
+    ):
+        events = memory_events.list_events(
+            limit=max(1, min(limit, 100)),
+            object_id=object_id,
+            min_gap_days=min_gap_days,
+            status=status or None,
+        )
+        return {"ok": True, "events": [_event_public(e) for e in events]}
+
+    @app.get("/api/memory/events/{event_id}")
+    def memory_event_detail(event_id: int):
+        event = memory_events.event_detail(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="长期记忆事件不存在")
+        return {"ok": True, "event": _event_public(event)}
+
+    @app.post("/api/memory/events/{event_id}/seen")
+    def memory_event_seen(event_id: int):
+        event = memory_events.mark_seen(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="长期记忆事件不存在")
+        return {"ok": True, "event": _event_public(event)}
+
+    @app.post("/api/memory/events/{event_id}/dismiss")
+    def memory_event_dismiss(event_id: int):
+        event = memory_events.dismiss_event(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="长期记忆事件不存在")
+        return {"ok": True, "event": _event_public(event)}
+
+    @app.get("/api/objects/{object_id}/logs")
+    def list_user_logs(object_id: int, limit: int = 50):
+        if db.get_track(object_id) is None:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        return {
+            "ok": True,
+            "object_id": object_id,
+            "logs": user_logs.list(object_id, limit=max(1, min(limit, 200))),
+        }
+
+    @app.post("/api/objects/{object_id}/logs")
+    async def create_user_log(
+        object_id: int,
+        body: str = Form(...),
+        title: str | None = Form(None),
+        related_event_id: int | None = Form(None),
+        is_pinned: bool = Form(False),
+        image: UploadFile | None = File(None),
+    ):
+        image_bytes = await image.read() if image is not None else None
+        try:
+            log = user_logs.create(
+                object_id=object_id,
+                body=body,
+                title=title,
+                image=image_bytes,
+                related_event_id=related_event_id,
+                is_pinned=is_pinned,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="物品不存在")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "log": log}
+
+    @app.get("/api/objects/{object_id}/logs/{log_id}/image")
+    def user_log_image(object_id: int, log_id: int):
+        log = user_logs.get(log_id, include_deleted=True)
+        if log is None or int(log["object_id"]) != int(object_id):
+            raise HTTPException(status_code=404, detail="日志不存在")
+        path = user_logs.image_file(log_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="日志图片不存在")
+        media = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        return FileResponse(path, media_type=media)
+
+    @app.get("/api/logs/{log_id}")
+    def get_user_log(log_id: int):
+        log = user_logs.get(log_id)
+        if log is None:
+            raise HTTPException(status_code=404, detail="日志不存在")
+        return {"ok": True, "log": log}
+
+    @app.patch("/api/logs/{log_id}")
+    def update_user_log(log_id: int, req: LogUpdateRequest):
+        try:
+            log = user_logs.update(
+                log_id,
+                body=req.body,
+                title=req.title,
+                related_event_id=req.related_event_id,
+                is_pinned=req.is_pinned,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="日志不存在")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "log": log}
+
+    @app.delete("/api/logs/{log_id}")
+    def delete_user_log(log_id: int, hard: bool = False):
+        ok = user_logs.delete(log_id, hard=hard)
+        if not ok:
+            raise HTTPException(status_code=404, detail="日志不存在")
+        return {"ok": True, "log_id": log_id, "hard": bool(hard)}
 
     @app.post("/api/feedback")
     def feedback(req: FeedbackRequest):
@@ -510,6 +971,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="观测记录不存在")
         _attach_detection_to_track(det, track_id, "pending_confirm")
         db.resolve_pending_link(pending_id, "confirmed", track_id)
+        pipeline.record_confirmed_observation(
+            track_id=track_id,
+            detection_id=int(det["id"]),
+            capture_id=int(det["capture_id"]),
+            region_id=det.get("region_id"),
+            region_name=det.get("region_name"),
+            observed_at_utc=det.get("captured_at_utc"),
+            confidence=det.get("conf"),
+            roi_image=_crop_bytes_for_detection(int(det["id"])),
+            feature_bytes=len(det.get("embedding") or b""),
+        )
         db.add_track_event(
             "link_confirmed",
             track_id=track_id,
@@ -575,6 +1047,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 capture_id=int(det["capture_id"]),
                 score=0.0,
                 detail={"source": "pending_reject", "pending_link_id": pending_id},
+            )
+            pipeline.record_confirmed_observation(
+                track_id=new_track_id,
+                detection_id=int(det["id"]),
+                capture_id=int(det["capture_id"]),
+                region_id=det.get("region_id"),
+                region_name=det.get("region_name"),
+                observed_at_utc=det.get("captured_at_utc"),
+                confidence=det.get("conf"),
+                roi_image=_crop_bytes_for_detection(int(det["id"])),
+                feature_bytes=len(det.get("embedding") or b""),
             )
         db.resolve_pending_link(pending_id, "rejected", new_track_id)
         db.add_track_event(

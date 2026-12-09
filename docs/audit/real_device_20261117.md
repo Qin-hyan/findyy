@@ -1,0 +1,49 @@
+# 真实 ESP32 联调记录（2026-11-17）
+
+- 设备：ESP32-S3-EYE v2.2 + OV2640，USB Serial/JTAG `COM10`
+- 固件：先发现设备运行 `wakenet_realtime`（语音唤醒，无摄像头/Wi‑Fi/HTTP）；经用户授权后烧录
+  `D:\Findy-Firmware\build\findy-m1-camera.bin`（960,032 B，`Hash of data verified`）。
+  烧录后启动：OV2640 PID=0x26/VER=0x42，SVGA 800×600，JPEG q10，NTP 同步，HTTP 80。
+- 设备 IP/MAC：只在本地记录；本文档与仓库证据已脱敏为 `<device-ip>` / `E0:72:A1:AF:**:**`。
+- 采集链路：本机 `findy serve` 使用 `capture.source=esp32`（临时配置，未改仓库默认 replay），
+  真实设备 `POST /api/capture` → `GET /api/photo?seq=N` → 本地质量检测/OWLv2/DINOv2 → SQLite → 网页。
+- 原始图像/截图包含私人桌面与人物，仅保存在本机 `.tmp_store/real_device/`、`.tmp_store/real_esp32/data/`，
+  **未提交仓库、未上传云端或第三方**。
+
+## 真实结果（PASS，有 DB/网页证据）
+
+| 项目 | 结果 |
+|---|---|
+| 真机抓拍 | 3 次（seq 1–3），`source_kind=esp32`，时间同步 |
+| 检测 | 26 个检测（3 帧；最新帧 10 个检测），OWLv2 本地 CPU |
+| 物品档案 | 13 个 tracks |
+| 身份关联 | 12 matched / 13 new / 1 ambiguous（pending） |
+| 待确认 | 1 条：手表，best 0.7398 / second 0.5362 / margin 0.2036，未强行合并 |
+| 网页 | `/observe` 显示“真实设备采集 · ESP32-S3-EYE”“ESP32 真机”，10 个检测框与待确认提示 |
+| 质量 | 最新帧过曝 10.3%、亮度 86.9、清晰度 832.9，`usable=true`，有质量提示 |
+
+证据（脱敏元数据）：`docs/evidence/real_device_20261117.json`。
+浏览器截图（私密，未提交）：`.tmp_store/real_device/observe_after.png`、`items_real.png`。
+
+## 已知缺陷（FAIL 范畴，未修复）
+
+1. **同一物品重复建档仍未解决**：3 帧 26 次检测产生 13 个档案；手表、鼠标、钥匙等小物品/位置变化时新建
+   （例如红色手表出现两个 track，鼠标出现两个 track）。大物品（手机、笔记本、两把键盘）可稳定 matched。
+2. 小物品检测置信度低（钥匙 0.20，手表 0.33–0.38），区域/颜色先验导致同类不同物品分数接近。
+3. 过曝环境降低外观区分度；尚未做真实 GT，Precision/Recall/Recall@1 仍 **NOT VERIFIED**。
+
+## 未验证
+
+- 长时间稳定运行、断网重连、设备重启后的 seq/身份连续性（本轮只 ~3 分钟）。
+- 云端同步真实链路（本轮 `cloud.enabled=false`）。
+- 真机取景长期固定、遮挡/夜间/同款多件等场景。
+- 身份匹配精度（无人工 GT；只有 matched/pending 行为证据）。
+
+## 复现
+
+```powershell
+# 设备在线后（IP 会变；用 /api/status 的 wifi.ip 或串口日志确认）
+.\.venv314\Scripts\python.exe -m findy --config .tmp_store\real_esp32.yaml capture
+# 或启动真实源服务：
+.\.venv314\Scripts\python.exe -m findy --config .tmp_store\real_esp32.yaml serve --port 8766
+```

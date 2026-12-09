@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import time
@@ -26,6 +27,8 @@ from .imaging import (
     save_bytes,
 )
 from .matcher import bbox_iou, combined_score, decide_with_margin, recency_score, zone_prior
+from .memory_events import MemoryEventTracker
+from .position_memory import PositionMemoryStore
 from .sources import CaptureMeta
 from .util import fmt_bbox, parse_bbox, sha256_bytes, to_iso, utc_now, utc_now_iso
 from .zones import Region, assign_region
@@ -62,6 +65,16 @@ def _parse_quality(raw: str | None) -> dict | None:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else None
     except (TypeError, ValueError):
+        return None
+
+
+def _crop_bytes(crop) -> bytes | None:
+    """把裁剪图编码为 JPEG 字节（位置学习样本归本模块所有，可被 FIFO 清理）。"""
+    try:
+        buf = io.BytesIO()
+        crop.convert("RGB").save(buf, format="JPEG", quality=88)
+        return buf.getvalue()
+    except Exception:
         return None
 
 
@@ -110,6 +123,8 @@ class FindyPipeline:
         self.class_ids: dict[str, int] = {}
         self.class_group_ids: dict[str, list[int]] = {}
         self.model_errors: list[str] = []
+        self.memory_events = MemoryEventTracker(db, cfg)
+        self.position_memory = PositionMemoryStore(db, cfg.data_dir, cfg)
 
     # ---------------- 初始化 ----------------
     def initialize(self) -> None:
@@ -483,6 +498,22 @@ class FindyPipeline:
                     score=best_score,
                     detail={"class_zh": det.class_zh, "best_reason": best_reason},
                 )
+                corroborated = self._corroborate_pending(int(best_id), best_score)
+                if corroborated:
+                    warnings.append(
+                        f"已用本次强匹配自动确认 {corroborated} 条灰区挂起观测（可在物品详情审计）"
+                    )
+                self.record_confirmed_observation(
+                    track_id=int(best_id),
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    region_id=region_id,
+                    region_name=region_name,
+                    observed_at_utc=meta.captured_at_utc,
+                    confidence=det.confidence,
+                    roi_image=_crop_bytes(crop),
+                    feature_bytes=int(emb.nbytes),
+                )
             else:
                 self.db.add_track_event(
                     "created",
@@ -491,6 +522,17 @@ class FindyPipeline:
                     capture_id=capture_id,
                     score=best_score,
                     detail={"class_zh": det.class_zh},
+                )
+                self.record_confirmed_observation(
+                    track_id=int(best_id),
+                    detection_id=detection_id,
+                    capture_id=capture_id,
+                    region_id=region_id,
+                    region_name=region_name,
+                    observed_at_utc=meta.captured_at_utc,
+                    confidence=det.confidence,
+                    roi_image=_crop_bytes(crop),
+                    feature_bytes=int(emb.nbytes),
                 )
 
             results.append(
@@ -534,6 +576,120 @@ class FindyPipeline:
             warnings=warnings,
             quality=quality.to_dict() if quality else None,
         )
+
+    def record_confirmed_observation(
+        self,
+        *,
+        track_id: int,
+        detection_id: int | None,
+        capture_id: int | None,
+        region_id: int | None,
+        region_name: str | None,
+        observed_at_utc: str | None,
+        confidence: float | None,
+        roi_image: bytes | None = None,
+        feature_bytes: int = 0,
+    ) -> dict | None:
+        """把一次“已确认身份”的观测写入位置学习样本与长期移动事件。
+
+        仅由 matched / new / 用户确认触发；ambiguous/pending 不调用。
+        任何异常只记录日志，不影响抓拍主流程。
+        """
+        if not getattr(self.cfg.memory, "record_observations", True):
+            return None
+        try:
+            self.position_memory.record_sample(
+                object_id=int(track_id),
+                detection_id=detection_id,
+                capture_id=capture_id,
+                region_id=region_id,
+                region_name=region_name,
+                observed_at_utc=observed_at_utc,
+                roi_image=roi_image,
+                feature_bytes=int(feature_bytes),
+            )
+        except Exception:
+            log.exception("写入位置学习样本失败（已忽略，不影响抓拍）")
+        try:
+            return self.memory_events.on_confirmed_observation(
+                object_id=int(track_id),
+                detection_id=detection_id,
+                capture_id=capture_id,
+                region_id=region_id,
+                region_name=region_name,
+                observed_at_utc=observed_at_utc,
+                confidence=confidence,
+            )
+        except Exception:
+            log.exception("写入长期移动事件失败（已忽略，不影响抓拍）")
+            return None
+
+    def _corroborate_pending(self, track_id: int, score: float) -> int:
+        """灰区自动落定（保守）：本次强匹配同一物品后，确认该物品名下同类的挂起观测。
+
+        约束：仅同类、score >= max(accept, auto_corroborate_min_score)、每帧最多 2 条；
+        被确认的观测会用其外观更新原型并写 track_events（method=auto_corroborated），
+        不静默合并、不跨类别猜测。
+        """
+        cfg = self.cfg.matching
+        if not getattr(cfg, "auto_corroborate", False):
+            return 0
+        min_score = max(float(cfg.accept_threshold), float(cfg.auto_corroborate_min_score))
+        if score < min_score:
+            return 0
+        track = self.db.get_track(track_id)
+        if not track:
+            return 0
+        confirmed = 0
+        for pending in self.db.pending_links_for_track(track_id, limit=2):
+            det = self.db.get_detection(int(pending["detection_id"]))
+            if det is None:
+                continue
+            if int(det["class_id"]) != int(track["class_id"]):
+                continue  # 保守：不跨类别自动确认
+            emb = (
+                np.frombuffer(det["embedding"], dtype=np.float32) if det.get("embedding") else None
+            )
+            hist = (
+                np.frombuffer(det["color_hist"], dtype=np.float32)
+                if det.get("color_hist")
+                else None
+            )
+            if emb is None or hist is None or emb.size == 0:
+                continue
+            self.db.update_track(
+                track_id,
+                emb,
+                hist,
+                None,
+                det.get("color_hex"),
+                det.get("captured_at_utc"),
+                int(det["capture_id"]),
+                det.get("region_id"),
+                bbox_norm=det.get("bbox_norm"),
+            )
+            self.db.attach_detection(
+                int(det["id"]),
+                track_id,
+                float(pending.get("best_score") or 0.0),
+                "auto_corroborated",
+                "manual",
+            )
+            self.db.resolve_pending_link(int(pending["id"]), "confirmed", track_id)
+            self.db.add_track_event(
+                "link_confirmed",
+                track_id=track_id,
+                detection_id=int(det["id"]),
+                capture_id=int(det["capture_id"]),
+                score=float(pending.get("best_score") or 0.0),
+                detail={
+                    "method": "auto_corroborated",
+                    "pending_link_id": int(pending["id"]),
+                    "corroborating_score": round(float(score), 4),
+                },
+            )
+            confirmed += 1
+        return confirmed
 
     # ---------------- 视图辅助 ----------------
     def _track_label(self, class_zh: str, color_name: str | None, class_id: int) -> str:

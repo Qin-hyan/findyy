@@ -28,6 +28,7 @@ const state = {
   searchQuery: "",
   itemDetailTrackId: null,
   itemDetailReturnFocus: null,
+  pendingLinks: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -103,6 +104,51 @@ function sourceName(kind) {
   }[kind] || "未知来源";
 }
 
+// ---------------- 数据来源横幅（防止把回放/模拟当真实设备） ----------------
+function ensureProvenanceBanner() {
+  let el = document.getElementById("provenance-banner");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "provenance-banner";
+  el.className = "provenance-banner";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  const main = document.querySelector("main");
+  if (main) main.prepend(el);
+  else document.body.prepend(el);
+  return el;
+}
+
+function renderProvenanceBanner(src, statusOk) {
+  const el = ensureProvenanceBanner();
+  if (!statusOk) {
+    el.hidden = false;
+    el.className = "provenance-banner is-bad";
+    el.innerHTML = "<strong>本地服务不可用</strong>：页面数据可能过期，抓拍与查询暂不可用";
+    return;
+  }
+  const type = src?.type || "unknown";
+  const remaining = src?.replay_remaining;
+  el.hidden = false;
+  if (type === "esp32") {
+    el.className = "provenance-banner is-real";
+    el.innerHTML =
+      "<strong>真实设备采集</strong> · ESP32-S3-EYE（来自本机服务）";
+  } else if (type === "replay") {
+    el.className = "provenance-banner is-simulated";
+    el.innerHTML =
+      `<strong>图片回放演示（DEMO_SIMULATED）</strong> · 当前数据来自回放帧，不是真实设备画面` +
+      (remaining != null ? ` · 剩余 ${remaining} 张` : "") +
+      '；真机验收请到 <a href="/workbench">端到端验收工作台</a>';
+  } else if (type === "upload") {
+    el.className = "provenance-banner is-other";
+    el.innerHTML = "<strong>用户上传图片</strong> · 非实时采集画面";
+  } else {
+    el.className = "provenance-banner is-other";
+    el.innerHTML = "<strong>未知采集来源</strong> · 请检查采集配置";
+  }
+}
+
 function splitLocalTime(value) {
   const parts = captureDateParts(value);
   if (!parts) return null;
@@ -119,6 +165,12 @@ function localShortDate(value) {
   const parts = splitLocalTime(value);
   if (!parts) return "时间未知";
   return `${parts.month}月${parts.day}日`;
+}
+
+function isoUtcLocalLabel(value) {
+  const date = new Date(String(value || ""));
+  if (Number.isNaN(date.getTime())) return "时间未知";
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
 function categoryFor(item) {
@@ -263,6 +315,8 @@ async function loadStatus() {
     } else {
       setPill("pill-source", `采集源 · ${src.type || "未知"}`, "");
     }
+    renderProvenanceBanner(src, true);
+    setText("source-pill", src.type === "esp32" ? "ESP32 真机" : sourceName(src.type));
 
     setPill("pill-auto", `自动采集 · ${state.autoRunning ? "运行中" : "停止"}`, state.autoRunning ? "ok" : "");
 
@@ -285,6 +339,7 @@ async function loadStatus() {
     }
   } catch (err) {
     setPill("pill-db", "服务不可用", "bad");
+    renderProvenanceBanner(null, false);
   }
 }
 
@@ -344,10 +399,33 @@ function renderDetectionList(detections, highlightId = null) {
   });
 }
 
+const QUALITY_FLAG_LABEL = {
+  overexposed: "过曝",
+  underexposed: "欠曝",
+  too_dark: "偏暗",
+  too_bright: "过亮",
+  blurry: "模糊",
+  low_resolution: "分辨率不足",
+  covered_or_black_frame: "遮挡/黑帧",
+};
+
+function qualityFlagLabels(quality) {
+  return ((quality && quality.flags) || []).map((flag) => QUALITY_FLAG_LABEL[flag] || flag);
+}
+
 function summarizeCapture(cap, detections) {
   const labels = [...new Set((detections || []).map((d) => d.class_zh).filter(Boolean))];
-  if (!labels.length) return "这一帧没有识别到词表内物品";
-  return `识别到 ${labels.length} 类物品：${labels.slice(0, 6).join("、")}${labels.length > 6 ? " 等" : ""}`;
+  const flags = qualityFlagLabels(cap && cap.quality);
+  if (cap && cap.status === "low_quality") {
+    return "图像质量不可用，已跳过检测（画面可能被遮挡或过暗）；这不代表没有物品";
+  }
+  if (!labels.length) {
+    return flags.length
+      ? `这一帧没有识别到词表内物品（图像质量提示：${flags.join("、")}）`
+      : "这一帧没有识别到词表内物品";
+  }
+  const base = `识别到 ${labels.length} 类物品：${labels.slice(0, 6).join("、")}${labels.length > 6 ? " 等" : ""}`;
+  return flags.length ? `${base}（图像质量提示：${flags.join("、")}）` : base;
 }
 
 function setSummaryOpen(open) {
@@ -462,6 +540,12 @@ function showEmptyCapture() {
   }
   clearOverlay();
   setText("capture-time", "—");
+  const qualityBadge = $("capture-quality");
+  if (qualityBadge) {
+    qualityBadge.hidden = true;
+    qualityBadge.textContent = "";
+    qualityBadge.classList.remove("is-bad", "is-warn");
+  }
   setStageCount(0);
   setText("capture-summary", "还没有抓拍记录");
   const source = $("capture-source");
@@ -504,6 +588,23 @@ async function showCapture(captureId) {
   }
 
   setText("capture-time", captureTime(cap));
+  const qualityBadge = $("capture-quality");
+  if (qualityBadge) {
+    const flags = qualityFlagLabels(cap.quality);
+    const skipped = cap.status === "low_quality";
+    if (skipped || flags.length) {
+      qualityBadge.hidden = false;
+      qualityBadge.textContent = skipped
+        ? "质量不可用 · 已跳过检测"
+        : `质量提示：${flags.join("、")}`;
+      qualityBadge.classList.toggle("is-bad", skipped);
+      qualityBadge.classList.toggle("is-warn", !skipped);
+    } else {
+      qualityBadge.hidden = true;
+      qualityBadge.textContent = "";
+      qualityBadge.classList.remove("is-bad", "is-warn");
+    }
+  }
   setStageCount(detections.length);
   setText("capture-summary", summarizeCapture(cap, detections));
 
@@ -523,9 +624,23 @@ async function showCapture(captureId) {
 }
 
 async function loadLatestCapture() {
-  const data = await api("/api/captures?limit=1");
-  if (!data.ok) {
-    showEmptyCapture();
+  let data;
+  try {
+    data = await api("/api/captures?limit=1");
+  } catch (error) {
+    data = { ok: false, error: String(error) };
+  }
+  if (!data || !data.ok) {
+    const message = "读取最近抓拍失败：本地服务不可用，页面数据可能过期";
+    state.currentCapture = null;
+    const placeholder = $("viewport-placeholder");
+    if (placeholder) {
+      placeholder.classList.remove("hidden");
+      const p = placeholder.querySelector("p");
+      if (p) p.textContent = message;
+    }
+    setText("capture-status", message);
+    setText("capture-summary", message);
     return;
   }
   const captures = data.captures || [];
@@ -702,6 +817,19 @@ function buildSearchCard(item) {
 function renderSearchItems() {
   const results = $("results");
   if (!results) return;
+  const browsing = Boolean(state.searchQuery);
+  const filtered = state.searchCategory !== "all" || state.searchRange !== "all";
+  if (!browsing && !filtered) {
+    updateFilterButtonState();
+    const label = $("result-count");
+    if (label) label.textContent = "输入问题开始查找";
+    results.innerHTML = `
+      <div class="search-guidance">
+        <p>输入问题开始查找，例如「我的钥匙在哪？」</p>
+        <p class="muted">想浏览全部物品，请去 <a href="/items">我的物品</a>；只有输入问题或选择分类/时间筛选时，这里才显示匹配结果</p>
+      </div>`;
+    return;
+  }
   const visible = state.searchItems.filter(
     (item) =>
       (state.searchCategory === "all" || item.category === state.searchCategory) &&
@@ -712,7 +840,7 @@ function renderSearchItems() {
   if (label) {
     label.textContent = state.searchQuery
       ? `找到 ${visible.length} 条相关结果`
-      : `最近记住的 ${visible.length} 件物品`;
+      : `筛选出 ${visible.length} 件物品`;
   }
   if (!visible.length) {
     results.innerHTML =
@@ -1352,8 +1480,8 @@ function renderObjectGrid(objects) {
     tile.innerHTML = `
       <span class="tile-media">
         ${
-          o.evidence_crop_url
-            ? `<img alt="${escapeHtml(label)}" src="${escapeHtml(o.evidence_crop_url)}" loading="lazy" decoding="async" data-fallback-class="tile-no-image" data-fallback-text="图片不可用" />`
+          o.evidence_crop_url || o.cover_url
+            ? `<img alt="${escapeHtml(label)}" src="${escapeHtml(o.evidence_crop_url || o.cover_url)}" loading="lazy" decoding="async" data-fallback-class="tile-no-image" data-fallback-text="图片不可用" />`
             : '<span class="tile-no-image">暂无图片</span>'
         }
       </span>
@@ -1361,6 +1489,7 @@ function renderObjectGrid(objects) {
         <span class="tile-copy">
           <span class="tile-name">${escapeHtml(label)}</span>
           <span class="tile-time">${escapeHtml(when)} · ${sightings} 次观测</span>
+          <span class="tile-source">${sourceBadge(o.source_kind)}</span>
         </span>
         <span class="tile-chevron" aria-hidden="true">›</span>
       </span>`;
@@ -1439,6 +1568,150 @@ function closeItemDetail() {
   if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
 }
 
+function renderItemMoves(moves) {
+  if (!moves || !moves.length) {
+    return '<li class="timeline-detail-empty">还没有确认的位置变化</li>';
+  }
+  return moves
+    .map((event) => {
+      const gap = event.gap_days != null ? ` · 距上次移动 ${Math.round(event.gap_days)} 天` : "";
+      const longTerm = event.is_long_term ? '<span class="item-move-long">长期记忆</span>' : "";
+      return `<li class="item-move">
+        <span class="item-move-copy">
+          <strong>${escapeHtml(event.from_region_name || "未知")} → ${escapeHtml(event.to_region_name || "未知")}</strong>
+          <span>${escapeHtml(isoUtcLocalLabel(event.moved_at_utc))}${escapeHtml(gap)}</span>
+        </span>${longTerm}
+      </li>`;
+    })
+    .join("");
+}
+
+function renderItemLogs(logs) {
+  if (!logs || !logs.length) {
+    return '<p class="empty-note">还没有日志；你可以记录这件物品的来历、存放习惯或某次移动</p>';
+  }
+  return logs
+    .map(
+      (log) => `<article class="item-log" data-log-id="${log.id}">
+        ${log.image_url ? `<img class="item-log-thumb" src="${escapeHtml(log.image_url)}" alt="日志图片" loading="lazy" />` : ""}
+        <div class="item-log-copy">
+          ${log.title ? `<strong>${escapeHtml(log.title)}</strong>` : ""}
+          <p>${escapeHtml(log.body || "")}</p>
+          <span class="item-log-time">${escapeHtml(isoUtcLocalLabel(log.created_at_utc))}${log.is_pinned ? " · 固定" : ""}</span>
+        </div>
+        <div class="item-log-actions">
+          <button type="button" data-log-edit="${log.id}">编辑</button>
+          <button type="button" data-log-delete="${log.id}">删除</button>
+        </div>
+      </article>`
+    )
+    .join("");
+}
+
+function bindItemProfileActions(trackId, track) {
+  const edit = $("item-edit");
+  if (edit && !edit.dataset.bound) {
+    edit.dataset.bound = "1";
+    edit.addEventListener("click", async () => {
+      const currentName = track.label || track.class_zh || "物品";
+      const name = window.prompt("修改物品名称", currentName);
+      if (name == null) return;
+      const description = window.prompt("修改描述/备注（可留空）", track.description || "");
+      if (description == null) return;
+      const resp = await api(`/api/objects/${trackId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), description }),
+      });
+      if (!resp || !resp.ok) {
+        toast(`保存失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast("物品档案已更新", true);
+      await loadObjects();
+      await openItemDetail(trackId, state.itemDetailReturnFocus);
+    });
+  }
+  const archive = $("item-archive");
+  if (archive && !archive.dataset.bound) {
+    archive.dataset.bound = "1";
+    archive.addEventListener("click", async () => {
+      if (!window.confirm("归档这件物品？档案与日志会保留，可稍后恢复")) return;
+      const resp = await api(`/api/objects/${trackId}`, { method: "DELETE" });
+      if (!resp || !resp.ok) {
+        toast("归档失败");
+        return;
+      }
+      closeItemDetail();
+      toast("物品已归档", true);
+      await loadObjects();
+    });
+  }
+}
+
+function bindItemLogPanel(trackId) {
+  const form = $("item-log-form");
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = "1";
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const bodyEl = $("log-body");
+      const body = (bodyEl?.value || "").trim();
+      if (!body) {
+        toast("日志内容不能为空");
+        return;
+      }
+      const data = new FormData();
+      data.append("body", body);
+      const file = $("log-image")?.files?.[0];
+      if (file) data.append("image", file);
+      const resp = await fetch(`/api/objects/${trackId}/logs`, { method: "POST", body: data });
+      if (!resp.ok) {
+        toast("保存日志失败");
+        return;
+      }
+      toast("日志已保存（默认私密）", true);
+      await openItemDetail(trackId, state.itemDetailReturnFocus);
+    });
+  }
+  const panel = $("item-logs");
+  if (panel && !panel.dataset.bound) {
+    panel.dataset.bound = "1";
+    panel.addEventListener("click", async (event) => {
+      const editBtn = event.target.closest("[data-log-edit]");
+      const delBtn = event.target.closest("[data-log-delete]");
+      if (editBtn) {
+        const id = editBtn.dataset.logEdit;
+        const card = editBtn.closest(".item-log");
+        const current = card?.querySelector(".item-log-copy p")?.textContent || "";
+        const next = window.prompt("编辑日志内容", current);
+        if (next == null) return;
+        const resp = await api(`/api/logs/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: next }),
+        });
+        if (!resp || !resp.ok) {
+          toast("编辑失败");
+          return;
+        }
+        await openItemDetail(trackId, state.itemDetailReturnFocus);
+        return;
+      }
+      if (delBtn) {
+        if (!window.confirm("删除这条日志？（图片若存在也会保留在软删除记录中）")) return;
+        const id = delBtn.dataset.logDelete;
+        const resp = await api(`/api/logs/${id}`, { method: "DELETE" });
+        if (!resp || !resp.ok) {
+          toast("删除失败");
+          return;
+        }
+        await openItemDetail(trackId, state.itemDetailReturnFocus);
+      }
+    });
+  }
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -1458,8 +1731,29 @@ async function openItemDetail(trackId, origin) {
     const detections = detail.detections || [];
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
-    const image = latest.crop_url || latest.image_url || "";
+    const image = latest.crop_url || latest.image_url || track.cover_url || "";
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
+    const events = (track.events || []).slice(0, 6);
+    const identityEvents = events
+      .map((event) => {
+        const kind = EVENT_KIND_LABEL[event.kind] || event.kind;
+        const method =
+          event.detail && event.detail.method === "auto_corroborated"
+            ? " · 强证据自动确认"
+            : event.detail && event.detail.method === "user_confirm"
+              ? " · 用户确认"
+              : "";
+        const showScore =
+          event.kind !== "created" &&
+          Number.isFinite(Number(event.score)) &&
+          Number(event.score) > 0;
+        const score = showScore ? ` · 相似度 ${Number(event.score).toFixed(2)}` : "";
+        return `<li>
+          <span class="item-event-kind">${escapeHtml(kind)}</span>
+          <span class="item-event-copy">${escapeHtml(isoUtcLocalLabel(event.created_at_utc))}${escapeHtml(method + score)}</span>
+        </li>`;
+      })
+      .join("");
     const history = detections
       .slice(0, 8)
       .map((detection) => {
@@ -1483,6 +1777,7 @@ async function openItemDetail(trackId, origin) {
       <div class="item-detail-copy">
         <h2 id="item-dialog-title">${escapeHtml(label)}</h2>
         <p class="item-detail-sub" id="item-dialog-sub">${escapeHtml(latest.zone || "未分区")} · ${escapeHtml(sources.join(" / ") || "来源未知")}</p>
+        ${track.description ? `<p class="item-detail-desc">${escapeHtml(track.description)}</p>` : ""}
         <div class="item-detail-stats">
           <div class="item-stat"><strong>${track.sightings ?? detections.length}</strong><span>次观测</span></div>
           <div class="item-stat"><strong>${escapeHtml(localShortDate(latest.time_local))}</strong><span>最近出现</span></div>
@@ -1491,10 +1786,32 @@ async function openItemDetail(trackId, origin) {
         <div class="item-detail-actions">
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
           <a href="/timeline">观察时间线</a>
+          <button type="button" class="item-profile-btn" id="item-edit">编辑档案</button>
+          <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
         <p class="item-history-title">最近观测记录</p>
         <ul class="item-history">${history || '<li class="timeline-detail-empty">还没有观测记录</li>'}</ul>
+        <p class="item-history-title">身份变更记录</p>
+        <ul class="item-events">${identityEvents || '<li class="timeline-detail-empty">还没有身份变更记录</li>'}</ul>
+        <p class="item-history-title">位置变化</p>
+        <ul class="item-moves">${renderItemMoves(track.move_events)}</ul>
+        <div class="item-logs-head">
+          <p class="item-history-title">物品日志</p>
+          <a href="/settings" class="muted small">存储设置</a>
+        </div>
+        <div class="item-logs" id="item-logs">${renderItemLogs(track.logs)}</div>
+        <form class="item-log-form" id="item-log-form">
+          <textarea id="log-body" maxlength="4000" rows="2" placeholder="给这件物品留一条日志（默认私密，可附图片）"></textarea>
+          <div class="item-log-form-actions">
+            <label class="item-log-file">附加图片
+              <input id="log-image" type="file" accept="image/jpeg,image/png" />
+            </label>
+            <button type="submit" class="pending-btn is-primary">保存日志</button>
+          </div>
+        </form>
       </div>`;
+    bindItemLogPanel(trackId);
+    bindItemProfileActions(trackId, track);
     const title = $("item-dialog-title");
     if (title) title.setAttribute("tabindex", "-1");
   } catch (error) {
@@ -1576,6 +1893,58 @@ function setItemsMode(mode) {
   state.itemsSwitchTimer = window.setTimeout(finish, 165);
 }
 
+function initObjectCreate() {
+  const form = $("object-create-form");
+  if (!form || form.dataset.bound) return;
+  form.dataset.bound = "1";
+  (async () => {
+    const status = await api("/api/status");
+    const select = $("object-class");
+    if (select && status && status.classes) {
+      select.innerHTML =
+        '<option value="">选择类别</option>' +
+        status.classes
+          .filter((c) => !c.context_only)
+          .map((c) => `<option value="${escapeHtml(c.zh)}">${escapeHtml(c.zh)}</option>`)
+          .join("");
+    }
+  })();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = ($("object-name")?.value || "").trim();
+    const classZh = $("object-class")?.value || "";
+    if (!name || !classZh) {
+      toast("请填写物品名称并选择类别");
+      return;
+    }
+    const image = $("object-image")?.files?.[0];
+    if (!image) {
+      toast("请上传一张物品照片");
+      return;
+    }
+    const data = new FormData();
+    data.append("name", name);
+    data.append("class_zh", classZh);
+    data.append("description", ($("object-description")?.value || "").trim());
+    data.append("image", image);
+    const resp = await fetch("/api/objects", { method: "POST", body: data });
+    if (!resp.ok) {
+      let detail = "保存失败";
+      try {
+        const body = await resp.json();
+        detail = body.detail || detail;
+      } catch (error) {
+        /* keep generic message */
+      }
+      toast(detail);
+      return;
+    }
+    toast("物品档案已保存", true);
+    form.reset();
+    await loadObjects();
+  });
+}
+
 function initItems() {
   const hoverQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
   state.itemsHoverCapable = hoverQuery.matches;
@@ -1588,6 +1957,7 @@ function initItems() {
     });
   }
   if (stage) state.itemsOrb = createItemsOrb(stage);
+  initPendingLinks();
   document.querySelectorAll(".items-mode-btn").forEach((button) => {
     button.addEventListener("click", () => setItemsMode(button.dataset.itemsMode));
   });
@@ -1599,12 +1969,114 @@ function initItems() {
     if (event.key === "Escape") closeItemDetail();
   });
   applyItemsMode("orb");
+  initObjectCreate();
   // 首屏动画结束后移除类名，避免球体/平铺切换时重播
   window.setTimeout(() => {
     document.querySelectorAll(".items-page .wm-enter").forEach((el) => {
       el.classList.remove("wm-enter");
     });
   }, 850);
+}
+
+// ---------------- 待确认关联（灰区挂起，身份 v2） ----------------
+function pendingCandidateLabel(candidate) {
+  const label = candidate?.class_zh || "已有物品";
+  return `#${candidate?.track_id ?? "?"} ${label}（相似度 ${Number(candidate?.score || 0).toFixed(2)}）`;
+}
+
+function renderPendingLinks(items) {
+  const section = $("pending-links");
+  const list = $("pending-list");
+  if (!section || !list) return;
+  setText("pending-count", `（${items.length}）`);
+  if (!items.length) {
+    section.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  section.hidden = false;
+  list.innerHTML = items
+    .map((item) => {
+      const best = (item.candidates || [])[0];
+      const candidateText = best
+        ? `可能与已有物品重复：${escapeHtml(pendingCandidateLabel(best))}`
+        : "暂无可比对的历史物品";
+      const when = escapeHtml(item.captured_at_local || "时间未知");
+      return `
+        <article class="pending-card" data-pending-id="${item.pending_link_id}">
+          <img class="pending-thumb" alt="${escapeHtml(item.class_zh || "观测")}" loading="lazy"
+               src="${escapeHtml(item.crop_url || item.image_url || "")}" data-fallback-class="pending-thumb-broken" data-fallback-text="无图" />
+          <div class="pending-copy">
+            <strong>${escapeHtml(item.class_zh || "未知物品")}</strong>
+            <span>${when} · 置信度 ${Number(item.confidence || 0).toFixed(2)} · ${escapeHtml(item.source_kind === "replay" ? "回放演示" : item.source_kind || "未知来源")}</span>
+            <span class="pending-reason">${candidateText}</span>
+          </div>
+          <div class="pending-actions">
+            <button type="button" class="pending-btn is-primary" data-pending-action="confirm"
+                    data-track-id="${best ? best.track_id : ""}">确认是同一件</button>
+            <button type="button" class="pending-btn" data-pending-action="reject">不是同一件（新建档案）</button>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
+async function loadPendingLinks() {
+  const section = $("pending-links");
+  if (!section) return;
+  let data;
+  try {
+    data = await api("/api/links/pending?limit=20");
+  } catch (error) {
+    return; // 服务不可用时由来源横幅提示，不伪装成“没有待确认”
+  }
+  if (!data || !data.ok) return;
+  state.pendingLinks = data.pending || [];
+  renderPendingLinks(state.pendingLinks);
+}
+
+async function resolvePendingLink(pendingId, action, trackId) {
+  const path =
+    action === "confirm"
+      ? `/api/links/${pendingId}/confirm`
+      : `/api/links/${pendingId}/reject`;
+  const body = action === "confirm" ? { track_id: trackId || null } : { create_new: true };
+  const data = await api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!data || !data.ok) {
+    toast(`处理失败：${data?.detail || data?.error || "未知错误"}`);
+    return;
+  }
+  toast(action === "confirm" ? "已确认是同一件，观测已归入该物品" : "已按新物品建立档案", true);
+  await Promise.all([loadObjects(), loadStatus()]);
+}
+
+function initPendingLinks() {
+  const list = $("pending-list");
+  if (!list || list.dataset.bound) return;
+  list.dataset.bound = "1";
+  list.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-pending-action]");
+    if (!btn) return;
+    const card = btn.closest("[data-pending-id]");
+    if (!card) return;
+    const pendingId = Number.parseInt(card.dataset.pendingId, 10);
+    if (!Number.isFinite(pendingId)) return;
+    btn.disabled = true;
+    try {
+      await resolvePendingLink(
+        pendingId,
+        btn.dataset.pendingAction,
+        Number.parseInt(btn.dataset.trackId || "", 10)
+      );
+      await loadPendingLinks();
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 async function loadObjects() {
@@ -1642,6 +2114,7 @@ async function loadObjects() {
   renderOrb(objects);
   renderObjectGrid(objects);
   requestAnimationFrame(() => requestAnimationFrame(animateGridRows));
+  await loadPendingLinks();
 }
 
 // ---------------- 首页 ----------------
@@ -1695,6 +2168,169 @@ function initHeroCarousel() {
   start();
 }
 
+// ---------------- 首页 · 今天 ----------------
+const EVENT_KIND_LABEL = {
+  created: "新建物品",
+  matched: "关联到已有物品",
+  pending: "灰区挂起待确认",
+  link_confirmed: "确认关联",
+  link_rejected: "拒绝关联并新建",
+  merged: "合并物品",
+  edited: "修改档案",
+  archived: "归档物品",
+  restored: "恢复物品",
+};
+
+function renderTodayStats(summary) {
+  const box = $("home-today-stats");
+  if (!box) return;
+  const stats = [
+    ["今日入库", summary.captures || 0, "帧抓拍"],
+    ["见过物品", summary.items_seen || 0, "件"],
+    ["新物品", summary.new_items || 0, "件"],
+    ["待确认", summary.pending_links || 0, "次关联"],
+  ];
+  box.innerHTML = stats
+    .map(
+      ([label, value, unit]) => `
+      <div class="home-today-stat">
+        <span class="home-today-stat-label">${label}</span>
+        <strong>${value}</strong>
+        <span class="home-today-stat-unit">${unit}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function renderTodayItems(summary) {
+  const box = $("home-today-items");
+  if (!box) return;
+  const items = summary.latest_items || [];
+  if (!items.length) {
+    box.innerHTML = '<p class="empty-note">今天还没有处理过带物品的抓拍</p>';
+    return;
+  }
+  box.innerHTML = items
+    .map(
+      (item) => `
+      <a class="home-today-item" href="/items">
+        <img alt="${escapeHtml(item.label || "物品")}" loading="lazy" decoding="async"
+             src="${escapeHtml(item.crop_url)}" data-fallback-class="today-thumb-broken" data-fallback-text="无图" />
+        <span class="home-today-item-copy">
+          <strong>${escapeHtml(item.label || "物品")}</strong>
+          <span>${escapeHtml(item.time_local || "时间未知")} · ${sourceBadge(item.source_kind)}</span>
+        </span>
+      </a>`
+    )
+    .join("");
+}
+
+function renderTodayEvents(summary) {
+  const box = $("home-today-events");
+  if (!box) return;
+  const events = summary.recent_events || [];
+  if (!events.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = events
+    .map(
+      (event) => `
+      <li class="home-today-event">
+        <span class="home-today-event-kind">${escapeHtml(EVENT_KIND_LABEL[event.kind] || event.kind)}</span>
+        <span>${escapeHtml(event.label || event.class_zh || "物品")}</span>
+      </li>`
+    )
+    .join("");
+}
+
+async function loadTodaySummary() {
+  const note = $("home-today-note");
+  const dateEl = $("home-today-date");
+  let data;
+  try {
+    data = await api("/api/summary/today");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    if (note) note.textContent = "读取今天的记录失败：本地服务不可用";
+    return;
+  }
+  if (dateEl) dateEl.textContent = `（${data.date_local}）`;
+  if (note) note.textContent = data.note || "按入库时间统计今天处理过的观察";
+  renderTodayStats(data);
+  renderTodayItems(data);
+  renderTodayEvents(data);
+}
+
+async function loadLongTermMemory() {
+  const box = $("home-memory-list");
+  if (!box) return;
+  let data;
+  try {
+    data = await api("/api/memory/events/long-term?limit=5");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    box.innerHTML = '<p class="empty-note">读取长期记忆失败：本地服务不可用</p>';
+    return;
+  }
+  const events = data.events || [];
+  if (!events.length) {
+    box.innerHTML =
+      '<p class="empty-note">还没有长期记忆：同一件物品两次确认移动的间隔超过阈值后，会出现在这里</p>';
+    return;
+  }
+  box.innerHTML = events
+    .map((event) => {
+      const gap = Math.round(Number(event.gap_days || 0));
+      const current = localDateLabel(event.moved_at_utc);
+      const previous = event.gap_days
+        ? localDateLabel(new Date(new Date(event.moved_at_utc).getTime() - event.gap_days * 86400000).toISOString())
+        : "上次移动时间未知";
+      const image = event.crop_url || event.image_url || "";
+      const media = image
+        ? `<img class="home-memory-thumb" src="${escapeHtml(image)}" alt="${escapeHtml(event.object_label || "物品")} 的观察证据" loading="lazy" data-fallback-class="home-memory-thumb-broken" data-fallback-text="无图" />`
+        : '<span class="home-memory-thumb-broken">无图</span>';
+      const preview = (event.preview_logs || [])[0];
+      const logHtml = preview
+        ? `<p class="home-memory-log">旧日志：${escapeHtml(preview.body || "")}${preview.link_kind === "time_window_near_previous_move" ? "（仅时间接近，未确认关联）" : ""}</p>`
+        : "";
+      return `
+        <article class="home-memory-card" data-memory-event-id="${event.id}">
+          ${media}
+          <div class="home-memory-copy">
+            <h3>时隔 ${gap} 天，${escapeHtml(event.object_label || "这件物品")}再次移动了</h3>
+            <p class="home-memory-dates">上次移动：${escapeHtml(previous)} · 本次移动：${escapeHtml(current)}</p>
+            <p class="home-memory-location">当前位置：${escapeHtml(event.to_region_name || "未知")}</p>
+            ${logHtml}
+            <div class="home-memory-actions">
+              <a class="primary-link" href="/items?track=${event.object_id}">查看物品档案 →</a>
+              <button type="button" class="memory-dismiss" data-memory-dismiss="${event.id}">不再提醒</button>
+            </div>
+          </div>
+        </article>`;
+    })
+    .join("");
+  box.querySelectorAll("[data-memory-dismiss]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.memoryDismiss;
+      button.disabled = true;
+      const resp = await api(`/api/memory/events/${id}/dismiss`, { method: "POST" });
+      if (!resp || !resp.ok) {
+        button.disabled = false;
+        toast("关闭提醒失败");
+        return;
+      }
+      await loadLongTermMemory();
+    });
+  });
+}
+
 async function loadHome() {
   const form = $("home-search-form");
   const input = $("home-search-input");
@@ -1708,6 +2344,7 @@ async function loadHome() {
     });
   }
   initHeroCarousel();
+  await Promise.all([loadTodaySummary(), loadLongTermMemory()]);
 }
 
 // ---------------- 最近观察 · 历史列表 ----------------
@@ -2203,6 +2840,140 @@ window.addEventListener("pageshow", (event) => {
   if (PAGE === "items") animateGridRows();
 });
 
+// ---------------- 存储与记忆设置 ----------------
+function formatBytes(value) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = Math.max(0, Number(value) || 0);
+  for (const unit of units) {
+    if (size < 1024 || unit === units[units.length - 1]) {
+      return unit === "B" ? `${Math.round(size)} B` : `${size.toFixed(1)} ${unit}`;
+    }
+    size /= 1024;
+  }
+  return `${size.toFixed(1)} GB`;
+}
+
+async function loadStorageSettings() {
+  const usage = $("storage-usage");
+  let data;
+  try {
+    data = await api("/api/memory/storage");
+  } catch (error) {
+    data = { ok: false };
+  }
+  if (!data || !data.ok) {
+    if (usage) usage.textContent = "读取存储设置失败：本地服务不可用";
+    return;
+  }
+  const storage = data.storage || {};
+  const percent = Math.max(0, Math.min(1, Number(storage.percent_used) || 0));
+  setText("storage-used", formatBytes(storage.used_storage_bytes));
+  setText("storage-max", formatBytes(storage.max_storage_bytes));
+  setText("storage-left", formatBytes(storage.remaining_storage_bytes));
+  setText("storage-samples", String(storage.sample_count ?? "—"));
+  if (usage) {
+    usage.textContent = storage.over_quota
+      ? `已超出额度：当前保留的样本仍可查看，但新的位置学习样本会更快淘汰旧样本`
+      : `位置学习正在使用 ${formatBytes(storage.used_storage_bytes)} / ${formatBytes(storage.max_storage_bytes)}（${Math.round(percent * 100)}%）`;
+  }
+  const fill = $("storage-bar-fill");
+  if (fill) fill.style.width = `${Math.min(100, percent * 100)}%`;
+  const warning = $("storage-warning");
+  if (warning) {
+    warning.hidden = !storage.warning;
+    warning.textContent = storage.over_quota ? "已超出额度" : "接近上限";
+  }
+  const input = $("storage-mb");
+  if (input) input.value = String(Math.round((storage.max_storage_bytes || 0) / (1024 * 1024)));
+  const note = $("storage-note");
+  if (note && storage.warning) {
+    note.textContent =
+      "已接近或超过位置学习额度：系统会按 FIFO 淘汰最早的位置学习样本；物品档案、用户日志、日志图片和最后一次确认证据不会被清理";
+  }
+}
+
+function initSettings() {
+  const form = $("storage-form");
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = "1";
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const mb = Number.parseInt($("storage-mb")?.value || "", 10);
+      if (!Number.isFinite(mb) || mb < 1) {
+        toast("额度至少 1 MB");
+        return;
+      }
+      const resp = await api("/api/memory/storage", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max_storage_bytes: mb * 1024 * 1024 }),
+      });
+      if (!resp || !resp.ok) {
+        toast(`保存失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast(`额度已设置为 ${mb} MB`, true);
+      await loadStorageSettings();
+    });
+  }
+  const reset = $("storage-reset");
+  if (reset && !reset.dataset.bound) {
+    reset.dataset.bound = "1";
+    reset.addEventListener("click", async () => {
+      const current = await api("/api/memory/storage");
+      const defaultBytes = current?.storage?.default_storage_bytes;
+      if (!defaultBytes) {
+        toast("读取默认额度失败");
+        return;
+      }
+      const resp = await api("/api/memory/storage", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ max_storage_bytes: defaultBytes }),
+      });
+      if (!resp || !resp.ok) {
+        toast("恢复默认额度失败");
+        return;
+      }
+      toast("已恢复默认额度", true);
+      await loadStorageSettings();
+    });
+  }
+  const backupButton = $("backup-now");
+  if (backupButton && !backupButton.dataset.bound) {
+    backupButton.dataset.bound = "1";
+    backupButton.addEventListener("click", async () => {
+      backupButton.disabled = true;
+      const resp = await api("/api/backup", { method: "POST" });
+      backupButton.disabled = false;
+      if (!resp || !resp.ok) {
+        toast(`备份失败：${resp?.detail || resp?.error || "未知错误"}`);
+        return;
+      }
+      toast("本地备份已创建", true);
+      await loadStorageSettings();
+      await loadBackupStatus();
+    });
+  }
+}
+
+async function loadBackupStatus() {
+  const status = $("backup-status");
+  if (!status) return;
+  const data = await api("/api/backup/list");
+  if (!data || !data.ok) {
+    status.textContent = "读取备份列表失败";
+    return;
+  }
+  const backups = data.backups || [];
+  if (!backups.length) {
+    status.textContent = "还没有备份";
+    return;
+  }
+  const latest = backups[0];
+  status.textContent = `最近备份：${localDateLabel(latest.created_at_utc)} · 共 ${backups.length} 份`;
+}
+
 async function loadPageData() {
   if (PAGE === "home") {
     await loadHome();
@@ -2234,6 +3005,16 @@ async function loadPageData() {
   }
   if (PAGE === "items") {
     await loadObjects();
+    const params = new URLSearchParams(location.search);
+    const trackId = Number.parseInt(params.get("track") || "", 10);
+    if (Number.isFinite(trackId) && trackId > 0) {
+      await openItemDetail(trackId, document.body);
+    }
+    return;
+  }
+  if (PAGE === "settings") {
+    await loadStorageSettings();
+    await loadBackupStatus();
     return;
   }
   if (PAGE === "timeline") {
@@ -2263,11 +3044,14 @@ async function initPage() {
   if (PAGE === "observe") initObserve();
   if (PAGE === "search") initSearch();
   if (PAGE === "items") initItems();
+  if (PAGE === "settings") initSettings();
   await loadStatus();
   await loadPageData();
 
   setInterval(async () => {
     await loadStatus();
+    if (PAGE === "home") await loadTodaySummary();
+    if (PAGE === "home") await loadLongTermMemory();
     if (PAGE === "items") await loadObjects();
     if (!state.autoRunning) return;
     if (PAGE === "observe") {

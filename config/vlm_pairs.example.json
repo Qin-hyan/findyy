@@ -1,0 +1,11 @@
+{
+  "pairs": [
+    {
+      "id": "example-same-scene-1",
+      "a": "../data/acceptance_workbench/real_20261029_122456/images/2026/10/29/20261029T042541Z_e5a16551.jpg",
+      "b": "../data/acceptance_workbench/real_20261029_122456/images/2026/10/29/20261029T050838Z_52d46b68.jpg",
+      "gt_same_object": null,
+      "gt_position_changed": null
+    }
+  ]
+}

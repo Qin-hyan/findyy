@@ -108,10 +108,40 @@ class MatchingConfig:
     )
     # 疑似重复轨迹提示阈值（仅提示，不自动合并）
     duplicate_suspect_threshold: float = 0.92
+    # 灰区自动落定：后续观测以足够高的分数再次匹配同一物品时，自动确认该物品名下的
+    # 灰区挂起观测（保守：仅同类、分数>=max(accept, min_score)、每帧最多 2 条）
+    auto_corroborate: bool = True
+    auto_corroborate_min_score: float = 0.90
     weights: MatchingWeights = field(default_factory=MatchingWeights)
     recency_tau_hours: float = 24.0
     prototype_alpha: float = 0.2
     spatial_bonus: float = 0.15
+
+
+@dataclass
+class CloudConfig:
+    """本地服务 → 云端的同步（默认关闭；必须显式授权，且默认不上传回放/模拟数据）。"""
+
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:8780"
+    device_token: str = ""
+    consent: bool = False
+    include_replay: bool = False
+    timeout_seconds: float = 5.0
+    max_attempts: int = 5
+
+
+@dataclass
+class MemoryConfig:
+    """位置学习循环存储与长期记忆（默认额度来自真实数据实测，见 docs/design/position_memory.md）。"""
+
+    default_storage_bytes: int = 268435456  # 256 MB；实测约 21KB/样本，约 1.2 万样本
+    warning_threshold: float = 0.9
+    eviction_policy: str = "FIFO"
+    long_gap_threshold_days: float = 180.0
+    log_link_window_days: float = 14.0
+    fifo_enabled: bool = True
+    record_observations: bool = True  # 关闭时 pipeline 不写位置样本/移动事件（测试/隔离用）
 
 
 @dataclass
@@ -128,6 +158,8 @@ class Config:
     embedder: EmbedderConfig = field(default_factory=EmbedderConfig)
     matching: MatchingConfig = field(default_factory=MatchingConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
+    cloud: CloudConfig = field(default_factory=CloudConfig)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     source_path: Path | None = None
 
@@ -180,6 +212,11 @@ class Config:
             "embedder_model": self.embedder.model,
             "accept_threshold": self.matching.accept_threshold,
             "uncertain_threshold": self.matching.uncertain_threshold,
+            "quality_enabled": self.quality.enabled,
+            "cloud_enabled": self.cloud.enabled,
+            "cloud_base_url": self.cloud.base_url if self.cloud.enabled else None,
+            "cloud_consent": self.cloud.consent,
+            "cloud_include_replay": self.cloud.include_replay,
             "db_path": str(self.db_path),
         }
 
@@ -259,6 +296,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),
         matching=_from_dict(MatchingConfig, merged.get("matching", {})),
         quality=_from_dict(QualityConfig, merged.get("quality", {})),
+        cloud=_from_dict(CloudConfig, merged.get("cloud", {})),
+        memory=_from_dict(MemoryConfig, merged.get("memory", {})),
         files=_from_dict(FilesConfig, merged.get("files", {})),
         source_path=cfg_path,
     )
@@ -285,4 +324,12 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         cfg.app.crops_dir = os.environ["FINDY_CROPS_DIR"]
     if os.environ.get("FINDY_REPLAY_DIR"):
         cfg.capture.replay.dir = os.environ["FINDY_REPLAY_DIR"]
+    if os.environ.get("FINDY_CLOUD_ENABLED"):
+        cfg.cloud.enabled = os.environ["FINDY_CLOUD_ENABLED"].strip().lower() in {"1", "true", "yes", "on"}
+    if os.environ.get("FINDY_CLOUD_BASE_URL"):
+        cfg.cloud.base_url = os.environ["FINDY_CLOUD_BASE_URL"]
+    if os.environ.get("FINDY_CLOUD_DEVICE_TOKEN"):
+        cfg.cloud.device_token = os.environ["FINDY_CLOUD_DEVICE_TOKEN"]
+    if os.environ.get("FINDY_CLOUD_CONSENT"):
+        cfg.cloud.consent = os.environ["FINDY_CLOUD_CONSENT"].strip().lower() in {"1", "true", "yes", "on"}
     return cfg

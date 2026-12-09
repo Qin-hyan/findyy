@@ -52,6 +52,9 @@ matching:
   cross_class_factor: 0.92
   # 疑似重复轨迹提示阈值（只提示、不自动合并；有 GT 后再校准）
   duplicate_suspect_threshold: 0.92
+  # 灰区自动落定：后续观测高分匹配同一物品时，自动确认该物品名下的灰区挂起观测
+  auto_corroborate: true
+  auto_corroborate_min_score: 0.90
   weights:
     embedding: 0.70
     color: 0.15
@@ -70,6 +73,28 @@ quality:
   blur_threshold: 100.0
   overexposed_ratio: 0.05
   underexposed_ratio: 0.30
+
+cloud:
+  # 本地服务 → 云端（findy cloud/）同步。默认关闭；必须显式授权（consent）才会上传。
+  # 只上传类别/置信度/位置/时间等元数据，绝不上传图像；默认不上传 replay 演示数据。
+  enabled: false
+  base_url: "http://127.0.0.1:8780"
+  device_token: ""          # 云端设备注册后签发；建议用环境变量 FINDY_CLOUD_DEVICE_TOKEN
+  consent: false            # 用户明确授权后才置 true
+  include_replay: false     # replay 属模拟数据，默认不上云，避免把演示当真实
+  timeout_seconds: 5
+  max_attempts: 5
+
+memory:
+  # 位置学习循环存储额度（用户内容如物品档案/用户日志/日志图片永不参与 FIFO）
+  # 默认 256MB 来自真实数据抽样：单样本 ≈ ROI 图 20KB + 特征 1.5KB + 行开销
+  default_storage_bytes: 268435456
+  warning_threshold: 0.9
+  eviction_policy: FIFO
+  # 长期记忆：两次“确认移动”的间隔阈值（300 天只是示例，不写死）
+  long_gap_threshold_days: 180
+  # 用户日志与上次移动时间的关联窗口（仅“时间接近”，不冒充已确认关联）
+  log_link_window_days: 14
 
 files:
   objects: config/objects.yaml

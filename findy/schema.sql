@@ -88,6 +88,9 @@ CREATE TABLE IF NOT EXISTS tracks (
   last_region_id  INTEGER REFERENCES regions(id),
   status          TEXT NOT NULL DEFAULT 'active',
   user_confirmed  INTEGER NOT NULL DEFAULT 0,
+  user_created    INTEGER NOT NULL DEFAULT 0,     -- 用户主动登记的物品档案
+  description     TEXT,                           -- 用户填写的描述/备注
+  cover_image_path TEXT,                          -- 用户建档照片（受保护，不参与 FIFO）
   created_at_utc  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_recent ON tracks(last_seen_utc DESC) WHERE status = 'active';
@@ -214,4 +217,94 @@ CREATE TABLE IF NOT EXISTS acceptance_events (
 );
 CREATE INDEX IF NOT EXISTS idx_acceptance_events_run ON acceptance_events(run_id, id);
 
-PRAGMA user_version = 3;
+-- 云端同步发件箱：本地观测元数据（不含图像）待上传/已上传/失败。
+CREATE TABLE IF NOT EXISTS cloud_outbox (
+  id              INTEGER PRIMARY KEY,
+  capture_id      INTEGER REFERENCES captures(id) ON DELETE CASCADE,
+  client_event_id TEXT NOT NULL UNIQUE,
+  payload_json    TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending',  -- pending | sent | failed
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  created_at_utc  TEXT NOT NULL,
+  updated_at_utc  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_outbox_status ON cloud_outbox(status, id);
+
+-- ============================================================
+-- 位置记忆循环存储 / 长期移动事件 / 用户日志（user_version 5）
+-- 设计见 docs/design/position_memory.md
+-- ============================================================
+
+-- 位置学习样本：参与 FIFO；roi_path 指向 data/memory_fifo/ 下由本模块拥有的 ROI 副本。
+CREATE TABLE IF NOT EXISTS position_samples (
+  id              INTEGER PRIMARY KEY,
+  object_id       INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  detection_id    INTEGER REFERENCES detections(id) ON DELETE SET NULL,
+  capture_id      INTEGER REFERENCES captures(id) ON DELETE SET NULL,
+  roi_path        TEXT,
+  image_bytes     INTEGER NOT NULL DEFAULT 0,
+  feature_bytes   INTEGER NOT NULL DEFAULT 0,
+  region_id       INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  region_name     TEXT,
+  observed_at_utc TEXT,
+  created_at_utc  TEXT NOT NULL,
+  protected       INTEGER NOT NULL DEFAULT 0,
+  pinned          INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_position_samples_fifo
+  ON position_samples(COALESCE(observed_at_utc, created_at_utc), id);
+CREATE INDEX IF NOT EXISTS idx_position_samples_object ON position_samples(object_id, id DESC);
+
+-- 确认移动事件；status=active 时可按 gap_days 生成首页长期记忆卡片，dismissed 后不再展示。
+CREATE TABLE IF NOT EXISTS memory_events (
+  id                    INTEGER PRIMARY KEY,
+  object_id             INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  kind                  TEXT NOT NULL DEFAULT 'move',   -- move（移动事件；长期卡片由 gap_days 判定）
+  from_region_id        INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  from_region_name      TEXT,
+  to_region_id          INTEGER REFERENCES regions(id) ON DELETE SET NULL,
+  to_region_name        TEXT,
+  previous_event_id     INTEGER REFERENCES memory_events(id) ON DELETE SET NULL,
+  moved_at_utc          TEXT NOT NULL,
+  confirmed_at_utc      TEXT NOT NULL,
+  gap_days              REAL,
+  evidence_detection_id INTEGER REFERENCES detections(id) ON DELETE SET NULL,
+  evidence_capture_id   INTEGER REFERENCES captures(id) ON DELETE SET NULL,
+  confidence            REAL,
+  status                TEXT NOT NULL DEFAULT 'active',  -- active | dismissed
+  seen_at_utc           TEXT,
+  dismissed_at_utc      TEXT,
+  dedupe_key            TEXT NOT NULL UNIQUE,            -- object_id:evidence_detection_id
+  created_at_utc        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_events_object ON memory_events(object_id, moved_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_memory_events_gap ON memory_events(gap_days DESC, status);
+
+-- 用户日志（用户内容；永不进入位置学习 FIFO）。
+CREATE TABLE IF NOT EXISTS user_logs (
+  id               INTEGER PRIMARY KEY,
+  object_id        INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  title            TEXT,
+  body             TEXT NOT NULL,
+  image_path       TEXT,
+  image_sha256     TEXT,
+  related_event_id INTEGER REFERENCES memory_events(id) ON DELETE SET NULL,
+  is_pinned        INTEGER NOT NULL DEFAULT 0,
+  created_at_utc   TEXT NOT NULL,
+  updated_at_utc   TEXT NOT NULL,
+  deleted_at_utc   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_logs_object ON user_logs(object_id, created_at_utc DESC);
+
+-- 全局位置学习额度配置（单行）。
+CREATE TABLE IF NOT EXISTS memory_storage_config (
+  id                     INTEGER PRIMARY KEY CHECK (id = 1),
+  max_storage_bytes      INTEGER NOT NULL,
+  default_storage_bytes  INTEGER NOT NULL,
+  warning_threshold      REAL NOT NULL DEFAULT 0.9,
+  eviction_policy        TEXT NOT NULL DEFAULT 'FIFO',
+  updated_at_utc         TEXT NOT NULL
+);
+
+PRAGMA user_version = 5;
