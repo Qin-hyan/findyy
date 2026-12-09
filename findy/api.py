@@ -269,6 +269,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
     def mobile_page():
         return _static_page("mobile.html", "手机采集端")
 
+    @app.get("/logs")
+    def logs_page():
+        return _static_page("logs.html", "物品日志")
+
     @app.get("/workbench")
     def workbench():
         page = WEB_DIR / "workbench.html"
@@ -319,6 +323,18 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return {"ok": True, **cloud_sync.flush(limit=max(1, min(limit, 100)))}
         except Exception as exc:
             log.exception("手动云端同步失败")
+            return JSONResponse(
+                {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                status_code=500,
+            )
+
+    @app.post("/api/cloud/logs/flush")
+    def cloud_logs_flush(limit: int = 20):
+        """手动同步用户日志；需 include_logs + 用户令牌，默认关闭。"""
+        try:
+            return {"ok": True, **cloud_sync.sync_logs(limit=max(1, min(limit, 100)))}
+        except Exception as exc:
+            log.exception("手动日志云同步失败")
             return JSONResponse(
                 {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
                 status_code=500,
@@ -906,6 +922,13 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="日志图片不存在")
         media = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
         return FileResponse(path, media_type=media)
+
+    @app.get("/api/logs")
+    def all_user_logs(limit: int = 100):
+        return {
+            "ok": True,
+            "logs": user_logs.list_all(limit=max(1, min(limit, 500))),
+        }
 
     @app.get("/api/logs/{log_id}")
     def get_user_log(log_id: int):

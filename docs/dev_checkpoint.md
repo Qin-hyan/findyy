@@ -8,7 +8,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
-  - `566b810` test(android): 真机 HJC-AN90 实拍/上传 + 真机暂停恢复
+  - `0dc952e` test(cloud): 日志同步端到端（隔离云端 ASGI）
+  - `296dead` feat(cloud): 默认关闭的用户日志同步桥（仅文本）
   - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
@@ -77,11 +78,11 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **246 passed**（Android 协议/页面 3 + 设备登记 3） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **253 passed**（新增日志同步 E2E 1 项） |
 | 手机页面（模拟） | Android 412×915 Chromium | **19/19 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时钟差/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
-| 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **41 passed** |
+| 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **45 passed**（新增用户日志 API 4 项） |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
-| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **48/48 PASS**（长期记忆/日志/存储/登记/备份/档案管理/疑似重复合并） |
+| 浏览器（隔离实例 8770） | `D:\Anaconda3\python.exe .tmp\webcheck.py ...` | **51/51 PASS**（新增物品日志页/删除） |
 | 旧库迁移 | `.tmp\migration_test.py`（data/findy.sqlite 副本） | user_version 2→5；新增 7 表、tracks 7 列；旧数据 10/49/6 保留；`MIGRATION OK` |
 | 位置样本大小 | `python tools/measure_memory_sizes.py --db data/findy.sqlite` | 单样本中位 7,039B、均值 7,821B；256MB≈34,320 样本≈172 天@200/天 |
 | VLM dry-run | `python -m findy.vlm.benchmark --dry-run` | 0 请求、cost=null、4 家 DISABLED、全部 NOT_VERIFIED |
@@ -149,7 +150,22 @@ git log --oneline -12
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
 
-## 12. 2026-11-17 15:21 高峰暂停点
+## 13. 交互与夜间执行规则（2026-11-17 23:52 修正）
+
+- **需要用户操作时禁止“写完需求就结束回合”**：必须调用 `ask_user_question` 阻塞等待回答；
+  用户未回答前不启动 goal 自动续轮做同一件无效工作。
+- 用户作息：00:30–08:00 睡觉；该时段只做无需人工的代码/测试/文档/离线分析/隔离云测试。
+- 需要现场配合的事项（严格视角对照、手机实时相机授权、设备摆位、云端地址/令牌）放到 00:30 前或 08:00 后，
+  用提问暂停。
+- 规则已写入根目录 `AGENTS.md`。
+
+## 12. 实时相机（可选）验证状态
+
+- **代码路径 PASS（DEMO_SIMULATED）**：桌面 Chromium + 假摄像头点击“开启实时相机”后视频出现（1600 宽），状态/按钮正确；mobile 页 favicon 404 已修。
+- **真机 NOT VERIFIED**：真机自动点击按钮未出现预览；需人工在手机上点击并授权后复测，不把假摄像头测试当真实验收。
+- 当前可靠路径仍是“系统相机拍照 → 页面/统一 API 上传”。
+
+## 13. 阶段暂停/优先级
 
 - 按用户约定 14:00–18:00 不启动高成本任务；本轮只做状态核对与检查点，不再跑模型/长测。
 - Android 真机验收已完成：HONOR HJC-AN90 / Android 10；实拍 2064×4608 / 2.90MB / 8 检测 / 9.70s；
@@ -168,9 +184,10 @@ git log --oneline -12
   8 检测（笔/笔记本/耳机/钥匙/钱包/键盘×2/鼠标），检测 8.08s，总 9.70s，质量 usable（过曝 1.9%）。
 - 真机页面：通过 `adb reverse tcp:8766` 打开 `http://127.0.0.1:8766/mobile`；安全上下文、时钟差 0s、设备登记成功；
   **真机暂停/恢复 PASS**；**真机页面“上传到 Findy”按钮 PASS**（capture #2：1200×1600/231KB、6 检测、6.83s）。
+- 后端 `load_image` 增加 EXIF Orientation 纠正（手机照片常见旋转）；真机样张 orientation=1，无额外旋转。
 - 隐私：未装 App/未 Root/未恢复出厂；未读相册/文件/通知/通讯录；浏览器相机权限仅用于拍摄；原始照片与截图只在 `.tmp_store/android_device/`。
 - 证据：`docs/evidence/android_real_20261117.json`、`docs/audit/android_real_20261117.md`。
-- NOT VERIFIED：ESP32 vs Android 同条件对照（测试时 ESP32 离线）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
+- NOT VERIFIED：ESP32 vs Android **严格同角度**对照（已做同桌面、1 分钟内近同时对照：ESP32 5 检测/32.2s vs Android 7 检测/8.22s；机位不同）、前置分辨率/传感器型号、后台采集、长期日常使用影响。
 - 测试：全量 246 passed；模拟手机页面 19/19；分支 `dev/esp32-mainline`，未 push。
 
 ## 10. 2026-11-17 增量：位置记忆 / 用户日志 / 备份 / Android / VLM

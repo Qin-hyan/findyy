@@ -12,6 +12,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .util import utc_now_iso
+
 # 观测查询统一投影：附加设备公开 ID 与档案公开 ID
 _OBSERVATION_SELECT = """
 SELECT
@@ -476,3 +478,58 @@ def delete_profile(conn: sqlite3.Connection, profile_pk: int) -> int:
     deleted = int(linked["n"]) if linked is not None else 0
     conn.execute("DELETE FROM object_profiles WHERE id = ?", (profile_pk,))
     return deleted
+
+# ---------------------------------------------------------------------------
+# 用户日志（仅文本，按用户隔离）
+# ---------------------------------------------------------------------------
+
+
+def get_user_log_by_client_id(
+    conn: sqlite3.Connection, *, user_pk: int, client_log_id: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM user_logs WHERE user_pk = ? AND client_log_id = ?",
+        (user_pk, client_log_id),
+    ).fetchone()
+
+
+def create_user_log(
+    conn: sqlite3.Connection,
+    *,
+    user_pk: int,
+    client_log_id: str,
+    object_ref: str | None,
+    title: str | None,
+    body: str,
+    created_at: str,
+    received_at: str,
+) -> sqlite3.Row:
+    cur = conn.execute(
+        "INSERT INTO user_logs (user_pk, client_log_id, object_ref, title, body, created_at, received_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user_pk, client_log_id, object_ref, title, body, created_at, received_at),
+    )
+    row = conn.execute("SELECT * FROM user_logs WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+    assert row is not None
+    return row
+
+
+def list_user_logs(
+    conn: sqlite3.Connection, *, user_pk: int, limit: int, before_id: int | None
+) -> list[sqlite3.Row]:
+    sql = "SELECT * FROM user_logs WHERE user_pk = ? AND deleted_at IS NULL"
+    params: list[Any] = [user_pk]
+    if before_id is not None:
+        sql += " AND id < ?"
+        params.append(before_id)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    return list(conn.execute(sql, params).fetchall())
+
+
+def soft_delete_user_log(conn: sqlite3.Connection, *, user_pk: int, log_id: int) -> bool:
+    cur = conn.execute(
+        "UPDATE user_logs SET deleted_at = ? WHERE id = ? AND user_pk = ? AND deleted_at IS NULL",
+        (utc_now_iso(), log_id, user_pk),
+    )
+    return cur.rowcount > 0

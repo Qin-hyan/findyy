@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .util import is_valid_jpeg
 
@@ -141,6 +141,12 @@ def load_image(data: bytes) -> Image.Image:
     if not is_valid_jpeg(data):
         raise ValueError("不是有效的 JPEG（缺少 SOI/EOI 标记）")
     with Image.open(io.BytesIO(data)) as im:
+        # 手机（Android）相机常用 EXIF orientation 表示旋转，PIL 不会自动应用；
+        # 不纠正会让后续裁剪/区域/检测都在“躺倒”的图上进行。
+        try:
+            im = ImageOps.exif_transpose(im)
+        except Exception:
+            pass
         return im.convert("RGB")
 
 

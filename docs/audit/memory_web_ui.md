@@ -3,7 +3,7 @@
 - 日期：2026-11-16
 - 代码：`web/index.html`、`web/items.html`、`web/settings.html`、`web/static/app.js`、`web/static/warm.css`、`findy/api.py`（页面路由）
 - 隔离实例：`127.0.0.1:8770`（MockDetector + replay + 临时 DB，未污染 `data/findy.sqlite`）
-- 浏览器验收：**48/48 PASS**（Playwright + Chromium 1254，无 console error）
+- 浏览器验收：**51/51 PASS**（Playwright + Chromium 1254，无 console error）
 - 证据截图：`docs/evidence/memory/home-memory.png`、`item-logs.png`、`settings-storage.png`、`object-create.png`
 
 ## 1. 首页长期记忆卡片
@@ -29,14 +29,20 @@
 - 物品列表用 `cover_url` 作为无检测图时的展示图；详情显示描述与建档照片；
 - 限制：暂无档案编辑/删除接口；单张照片的视觉身份真实精度 NOT VERIFIED。设计见 `docs/design/object_profiles.md`。
 
-## 3. 存储设置页 `/settings`
-- 展示：已使用/额度/剩余/样本数、进度条、接近上限提示；FIFO 说明；受保护数据说明。
+### 2.2 物品日志页 `/logs`
+
+- 跨物品的用户日志流：只展示 `user_logs`（用户主动记录），系统观察事件不混入；
+- 顶部可按物品/标题/内容筛选；每条显示物品档案链接、正文、时间、图片缩略图；
+- API：`GET /api/logs?limit=200`（join tracks/object_classes，排除软删除）；
+- 浏览器验收 2 项；截图 `docs/evidence/memory/logs-page.png`。
+
+## 3. 存储设置页 `/settings`- 展示：已使用/额度/剩余/样本数、进度条、接近上限提示；FIFO 说明；受保护数据说明。
 - 设置：输入 MB 保存（PUT `/api/memory/storage`）、恢复默认（读取 `default_storage_bytes` 后 PUT）。
 - 本地备份：“立即备份”调用 `POST /api/backup`，显示最近备份时间与份数；恢复只走 CLI（见 `docs/design/backup_restore.md`）。
 - 浏览器实测：额度设为 128MB 后刷新；创建本地备份后状态更新（`settings-storage.png`）。
 - 入口：物品库工具栏“存储设置”、首页长期记忆区“存储设置”、物品详情“存储设置”。
 
-## 4. 浏览器验收（48/48 PASS，摘要）
+## 4. 浏览器验收（50/50 PASS，摘要）
 
 新增检查：
 
@@ -62,6 +68,12 @@
 | 18 | 归档物品从列表消失 | PASS |
 | 19 | 疑似重复面板出现/有候选 | PASS |
 | 20 | 确认合并后重复减少 | PASS |
+| 21 | 日志页显示用户日志 | PASS |
+| 22 | 日志页有日志卡片 | PASS |
+| 23 | 日志页删除日志 | PASS |
+| 21 | 日志页显示用户日志 | PASS |
+| 22 | 日志页有日志卡片 | PASS |
+| 23 | 日志页删除日志 | PASS |
 | — | 其余 27 项（来源横幅/质量/待确认/首页今天/查找默认引导/时间线） | PASS |
 
 ## 5. 诚实边界（不要误读）
@@ -84,7 +96,7 @@ D:\Anaconda3\python.exe .tmp\webcheck.py http://127.0.0.1:8770 .tmp_store\webche
 
 ## 7. 本轮验收补充
 
-- 浏览器最终：**48/48 PASS**（新增疑似重复提示与确认合并 3 项）。
-- 后端测试：`pytest tests` → **238 passed**（新增 `tests/test_duplicates.py` 2 项）。
+- 浏览器最终：**51/51 PASS**（新增物品日志页 2 项）。
+- 后端测试：`pytest tests` → **249 passed**（日志页 2 项、EXIF 1 项等）。
 - 设计：`docs/design/backup_restore.md`、`docs/design/duplicate_audit.md`。
 - 真实设备/真实图像上传仍未验证；本页截图中的回放数据均标 DEMO_SIMULATED。
