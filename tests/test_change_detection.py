@@ -214,48 +214,127 @@ def test_regions_cluster_merge_close_boxes():
     merged2 = sm._cluster([a, c])
     assert len(merged2) == 1  # 重叠，合并
 # ---------------------------------------------------------------------------
-# 集成：ChangePipeline（检测 + 状态机 + 参考帧提交）
+# 集成：ChangePipeline（settle-compare：稳定后再比对）
 # ---------------------------------------------------------------------------
 from findy.edge.change_detection import ChangePipeline  # noqa: E402
 
 
-def test_pipeline_emits_event_and_rebaselines():
-    cfg = cfg_for_test(persist_hits=2, persist_span_s=0.0, auto_rebaseline_s=60.0)
+def run_sequence(pipe, frames, fps=5.0, start_ts=0.0):
+    """按 fps 喂帧，返回 (最后一帧 assessment, 事件列表)。"""
+    events = []
+    a = None
+    for i, f in enumerate(frames):
+        a, ev = pipe.process(f, ts=start_ts + i / fps)
+        if ev is not None:
+            events.append(ev)
+    return a, events
+
+
+def test_pipeline_transient_motion_is_discarded():
+    """手经过：出现变化后画面恢复原样 → 不应产生事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
     pipe = ChangePipeline(cfg)
     base = make_frame()
-    frame_list = [base] * 4 + [with_rect(base, 40, 60, 14, 14)] * 3
-    events = []
-    for i, f in enumerate(frame_list):
-        a, ev = pipe.process(f, ts=float(i))
-        if ev:
-            events.append(ev)
+    # 真实的手是"移动"的：每帧位置不同，不能用一个静止矩形代替
+    hand = [with_rect(base, 40 + i * 18, 70, 60, 40) for i in range(5)]
+    frames = [base] * 5 + hand + [base] * 12
+    _, events = run_sequence(pipe, frames)
+    assert events == [], f"瞬态不应出事件，实际 {len(events)}"
+    assert pipe.stats["transient_discarded"] >= 1
+
+
+def test_pipeline_persistent_change_emits_one_event():
+    """物品被挪走：稳定后仍然不同 → 出且仅出一个事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    changed = with_rect(base, 60, 70, 60, 40)
+    frames = ([base] * 5 + [changed] * 4 + [changed] * 12)
+    _, events = run_sequence(pipe, frames)
     assert len(events) == 1, f"应只出 1 个事件，实际 {len(events)}"
-    assert pipe.stats["events"] == 1
-    # 事件后参考帧应被更新为 after 帧
+    ev = events[0]
+    assert ev.regions and ev.dedupe_key
     assert pipe.detector.ref.updated_reason == "event"
 
 
-def test_pipeline_auto_rebaseline_stops_permanent_alarm():
-    """30 分钟 soak 实测问题：不提交参考帧会永久报警。兜底必须生效。"""
-    cfg = cfg_for_test(persist_hits=99, persist_span_s=0.0, auto_rebaseline_s=5.0)
+def test_pipeline_no_event_when_scene_never_settles():
+    """持续运动（一直有人在动）：不应每帧出事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
     pipe = ChangePipeline(cfg)
     base = make_frame()
-    pipe.process(base, ts=0.0)
-    changed = with_rect(base, 40, 60, 14, 14)
-    reasons = []
-    for i in range(1, 40):
-        a, _ = pipe.process(changed, ts=float(i))
-        reasons.append(a.trigger_reason)
-    assert "auto_rebaseline" in reasons, "持续告警必须被兜底重置"
-    assert pipe.stats["rebaselines"] >= 1
-    # 重置后应回到静默
-    assert reasons[-1] in {"silent", "below_threshold", "auto_rebaseline"}, reasons[-3:]
+    frames = [base] * 3
+    for i in range(30):
+        frames.append(with_rect(base, 40 + (i * 4) % 200, 60, 40, 40))
+    _, events = run_sequence(pipe, frames)
+    assert len(events) <= 1, f"持续运动最多 1 个事件，实际 {len(events)}"
 
 
 def test_pipeline_snapshot_fields():
     pipe = ChangePipeline(cfg_for_test())
     pipe.process(make_frame(), ts=0.0)
     snap = pipe.snapshot()
-    for key in ("frames", "change_frames", "events", "rebaselines", "change_ratio", "state"):
+    for key in ("frames", "change_frames", "events", "rebaselines",
+                "pending_started", "transient_discarded", "change_ratio", "state"):
         assert key in snap
     assert 0.0 <= snap["change_ratio"] <= 1.0
+# ---------------------------------------------------------------------------
+# 交互设备排除区（鼠标/键盘）
+# ---------------------------------------------------------------------------
+def test_exclude_region_suppresses_change_inside_it():
+    """把变化区域排除后，不应再被判为变化。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    # 变化发生在 (40,60) 14x14，归一化约 (0.125,0.33,0.044,0.078)
+    # 变化框在分析图(320x180)里约 x 0.083–0.113, y 0.222–0.272，需完整覆盖
+    cfg.exclude_regions = ((0.07, 0.19, 0.08, 0.12),)
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    changed = with_rect(base, 40, 60, 14, 14)
+    frames = [base] * 5 + [changed] * 4 + [changed] * 12
+    _, events = run_sequence(pipe, frames)
+    assert events == [], "排除区内变化不应出事件"
+
+
+def test_exclude_region_does_not_hide_change_outside():
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    cfg.exclude_regions = ((0.75, 0.75, 0.20, 0.20),)   # 右下角
+    pipe = ChangePipeline(cfg)
+    base = make_frame()
+    changed = with_rect(base, 40, 60, 14, 14)           # 左上，未被排除
+    frames = [base] * 5 + [changed] * 4 + [changed] * 12
+    _, events = run_sequence(pipe, frames)
+    assert len(events) == 1, "排除区外的真实变化仍应检出"
+
+
+def test_mask_exclusions_zeroes_only_rect():
+    det = ChangeDetector(cfg_for_test())
+    det.cfg.exclude_regions = ((0.5, 0.5, 0.25, 0.25),)
+    diff = np.full((100, 100), 50, dtype=np.uint8)
+    out = det._mask_exclusions(diff)
+    assert out[55:70, 55:70].max() == 0      # 区域内清零
+    assert out[0:10, 0:10].max() == 50       # 区域外保留
+
+# ---------------------------------------------------------------------------
+# 细长结构（线缆）降权
+# ---------------------------------------------------------------------------
+def test_thin_strip_only_is_ignored():
+    """只有一条细长区域（线缆抖动）时不应出事件。"""
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    # 与实测线缆同量级：4x14 像素 → 下采样后归一化 0.0083 x 0.0517
+    # （长宽比 6.2、面积 0.043%，与 s9 实测的 7.1 / 0.049% 一致）
+    thin = with_rect(base, 200, 80, 4, 14)
+    v = det.compare_frames(base, thin, ts=10.0)
+    assert v.has_change is False, v.to_dict()
+    assert v.trigger_reason == "thin_structure_ignored"
+
+
+def test_thick_region_still_detected_alongside_thin():
+    cfg = cfg_for_test(settle_s=0.6, cooldown_s=0.1, auto_rebaseline_s=60.0)
+    det = ChangeDetector(cfg)
+    base = make_frame()
+    img = with_rect(base, 200, 80, 4, 14)       # 细长条（同上量级）
+    img = with_rect(img, 60, 60, 60, 50)        # 正常块
+    v = det.compare_frames(base, img, ts=10.0)
+    assert v.has_change is True
+    assert v.regions, "应保留非细长区域"

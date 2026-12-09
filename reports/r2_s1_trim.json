@@ -1,0 +1,93 @@
+{
+  "gt_root": "D:\\Findyy\\tests\\fixtures\\ground_truth",
+  "fps": 5.0,
+  "evaluated_at": "2026-11-28T23:14:12+0800",
+  "clips": 1,
+  "frames": 250,
+  "events_detected": 1,
+  "scene_level": {
+    "positives": 0,
+    "hit": 0,
+    "miss": 0,
+    "scene_recall": null,
+    "negatives": 0,
+    "false_positive_scenes": 0
+  },
+  "event_level": {
+    "gt_events_with_time": 1,
+    "matched": 1,
+    "latency_median_s": 13.15,
+    "latency_max_s": 13.15,
+    "detail": [
+      {
+        "scene": "s1_trim190_240",
+        "gt_t": 18.25,
+        "det_t": 31.4,
+        "latency_s": 13.15,
+        "type": "mixed"
+      }
+    ]
+  },
+  "missed_scenes": [],
+  "false_positive_detail": [],
+  "per_clip": [
+    {
+      "clip": "20261128_desk1_s1_trim190_240",
+      "frames": 250,
+      "decode_fail": 0,
+      "duration_s": 50.0,
+      "events": [
+        {
+          "t": 31.4,
+          "started_t": 0.4,
+          "type": "mixed",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.3917,
+              "y": 0.0,
+              "w": 0.1271,
+              "h": 0.2333,
+              "area_ratio": 0.029653,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.5917,
+              "y": 0.0,
+              "w": 0.0854,
+              "h": 0.1296,
+              "area_ratio": 0.011073,
+              "z": 0.0,
+              "kind": "unknown"
+            },
+            {
+              "x": 0.6542,
+              "y": 0.5296,
+              "w": 0.0875,
+              "h": 0.0556,
+              "area_ratio": 0.004861,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 245,
+      "change_ratio": 0.98,
+      "analyze_ms_median": 16.78,
+      "wall_s": 9.1,
+      "fps_processed": 27.4,
+      "scene": "s1_trim190_240",
+      "scene_name": "s1_trim190_240",
+      "expected": "unknown"
+    }
+  ],
+  "caveats": [
+    "仅 S1 有 GT 事件时间戳；其余场景只有场景级标签，故时延指标仅对 S1 有意义",
+    "帧序列时间戳由帧序号/帧率推算，未做相机时钟对齐",
+    "本报告是离线回放结果，不等于树莓派实时性能"
+  ]
+}

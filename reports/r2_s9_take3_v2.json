@@ -1,0 +1,92 @@
+{
+  "gt_root": "D:\\Findyy\\tests\\fixtures\\ground_truth",
+  "fps": 5.0,
+  "evaluated_at": "2026-12-01T02:31:02+0800",
+  "clips": 1,
+  "frames": 111,
+  "events_detected": 1,
+  "scene_level": {
+    "positives": 0,
+    "hit": 0,
+    "miss": 0,
+    "scene_recall": null,
+    "negatives": 1,
+    "false_positive_scenes": 1
+  },
+  "event_level": {
+    "gt_events_with_time": 3,
+    "matched": 0,
+    "latency_median_s": null,
+    "latency_max_s": null,
+    "detail": []
+  },
+  "missed_scenes": [],
+  "false_positive_detail": [
+    {
+      "scene": "s9_take3",
+      "name": "无关运动（反例）",
+      "events": [
+        {
+          "t": 17.6,
+          "started_t": 13.6,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.5188,
+              "y": 0.3852,
+              "w": 0.0167,
+              "h": 0.063,
+              "area_ratio": 0.001049,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "per_clip": [
+    {
+      "clip": "20261201_desk1_s9_take3",
+      "frames": 111,
+      "decode_fail": 0,
+      "duration_s": 22.2,
+      "events": [
+        {
+          "t": 17.6,
+          "started_t": 13.6,
+          "type": "object_change",
+          "confidence": 0.5,
+          "trigger": "settle_compare",
+          "regions": [
+            {
+              "x": 0.5188,
+              "y": 0.3852,
+              "w": 0.0167,
+              "h": 0.063,
+              "area_ratio": 0.001049,
+              "z": 0.0,
+              "kind": "unknown"
+            }
+          ]
+        }
+      ],
+      "n_events": 1,
+      "change_frames": 30,
+      "change_ratio": 0.2703,
+      "analyze_ms_median": 18.64,
+      "wall_s": 5.5,
+      "fps_processed": 20.3,
+      "scene": "s9_take3",
+      "scene_name": "无关运动（反例）",
+      "expected": "negative"
+    }
+  ],
+  "caveats": [
+    "仅 S1 有 GT 事件时间戳；其余场景只有场景级标签，故时延指标仅对 S1 有意义",
+    "帧序列时间戳由帧序号/帧率推算，未做相机时钟对齐",
+    "本报告是离线回放结果，不等于树莓派实时性能"
+  ]
+}
