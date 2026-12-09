@@ -8,6 +8,8 @@ from .capture import V8CaptureEngine
 from .backup import BackupService
 from .enrollment import EnrollmentService
 from .retention import RetentionService
+from .retry import RetryService
+from ..net_announce import LanAnnouncer
 from ..voice.service import VoiceService
 from .identity import ObjectIdentityEngine
 from .memory import V8MemoryEngine
@@ -34,6 +36,9 @@ class V8Runtime:
         )
         self.worker = V8VisionWorker(self.vision)
         self.service = V8CaptureService(cfg, db, capture_engine=self.capture)
+        # 局域网广播：桌面端靠它自动发现本机，不用记 IP
+        self.announcer = LanAnnouncer(int(getattr(cfg.app, "port", 8765)))
+        self.retry = RetryService(cfg, db, self.vision)
         self.retention = RetentionService(cfg, db, store=self.store)
         self.backup = BackupService(cfg, db)
         # 语音：只在配置启用时创建（否则不占线程/内存）
@@ -59,10 +64,20 @@ class V8Runtime:
     def start_worker(self) -> None:
         self.worker.recover()
         self.worker.start()
+        # 局域网广播：让桌面端在换网段后也能自动找到本机
+        self.announcer.start()
+        # 保留策略与备份：长时间插电运行时自动清理/快照
+        self.retry.start()
+        self.retention.start(float(getattr(self.cfg.retention, "run_interval_seconds", 3600.0)))
+        self.backup.start(float(getattr(self.cfg.backup, "run_interval_seconds", 21600.0)))
 
     def stop(self) -> None:
         try:
             self.service.stop()
+            self.announcer.stop()
+            self.retry.stop()
+            self.retention.stop()
+            self.backup.stop()
         finally:
             self.worker.stop()
 

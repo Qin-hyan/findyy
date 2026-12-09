@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Findy 网络设置</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+           background: #f6f1e8; color: #2f2822; }
+    main { max-width: 720px; margin: 0 auto; padding: 28px 20px 64px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p.lead { color: #6b6157; line-height: 1.7; margin: 0 0 18px; }
+    .card { background: #fffdf9; border: 1px solid #ece2d5; border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    button { border: 1px solid #d9cbb8; background: #fff; color: #3c332b; border-radius: 10px;
+             padding: 9px 16px; font-size: 14px; cursor: pointer; }
+    button.primary { background: #3c332b; color: #fff8ee; border-color: #3c332b; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    input { padding: 9px 12px; border: 1px solid #d9cbb8; border-radius: 10px; font-size: 14px; width: 100%; }
+    ul { list-style: none; margin: 12px 0 0; padding: 0; }
+    li { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #f0e8dc; }
+    li:last-child { border-bottom: 0; }
+    .ssid { flex: 1; font-size: 14px; }
+    .meta { font-size: 12px; color: #9b8f80; }
+    .status { font-size: 13px; padding: 10px 12px; border-radius: 10px; margin-top: 12px; }
+    .ok { background: #eef7ef; color: #2f6b3a; border: 1px solid #cfe6d4; }
+    .warn { background: #fdf3e6; color: #8a5a12; border: 1px solid #f0dcc0; }
+    code { background: #efe8dd; padding: 1px 5px; border-radius: 5px; }
+    .hint { font-size: 12.5px; color: #9b8f80; line-height: 1.7; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Findy 网络设置</h1>
+    <p class="lead">
+      树莓派会记住这里添加的所有 Wi-Fi（像手机一样），换地方自动连；都不认识时会开一个
+      <b>Findy-Setup</b> 热点，用手机连上后回到这个页面配置新网络，<b>不用重烧系统</b>。
+    </p>
+
+    <section class="card">
+      <div class="row">
+        <button class="primary" id="scan">扫描附近的 Wi-Fi</button>
+        <button id="refresh-status">刷新状态</button>
+        <button id="ensure-ap">创建兜底热点</button>
+      </div>
+      <div class="status" id="status" hidden></div>
+      <ul id="networks"></ul>
+      <p class="hint" id="hint">提示：连接新网络会保存下来并设为自动连接，优先级高于兜底热点。</p>
+      <template id="pw-template">
+        <div class="row" style="margin-top:8px">
+          <input type="password" placeholder="Wi-Fi 密码" autocomplete="off" />
+          <button class="primary">连接</button>
+          <button class="cancel">取消</button>
+        </div>
+      </template>
+    </section>
+
+    <section class="card">
+      <p class="hint" style="margin:0">
+        当前网络：<span id="current">读取中…</span>
+      </p>
+      <p class="hint">
+        兜底热点：SSID <code>Findy-Setup</code>，密码 <code>findy12345</code>，
+        连上后打开 <code>http://10.42.0.1:8765/setup</code>
+      </p>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    function setStatus(text, kind) {
+      const box = $("status");
+      box.hidden = !text;
+      box.className = "status " + (kind || "warn");
+      box.textContent = text || "";
+    }
+    async function api(path, options) {
+      const res = await fetch(path, options);
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+      if (!res.ok) throw new Error((data && (data.detail || data.error)) || res.status);
+      return data;
+    }
+    async function refreshStatus() {
+      try {
+        const data = await api("/api/v2/net/status");
+        const active = (data.active || []).map((a) => a.name).filter(Boolean);
+        $("current").textContent = active.length ? active.join(" / ") : "未连接";
+        if (!data.nmcli) setStatus("这台设备没有 NetworkManager（nmcli），无法在这里配置 Wi-Fi", "warn");
+        else if (data.saved || data.active) setStatus("", "");
+        const saved = (data.saved || []).map((s) => `${s.name}(优先级 ${s.priority})`).join("、");
+        if (saved) $("hint").textContent = "已保存：" + saved + "。换地方会按优先级自动连接";
+      } catch (error) {
+        $("current").textContent = "读取失败";
+      }
+    }
+    function renderNetworks(networks) {
+      const list = $("networks");
+      list.innerHTML = "";
+      networks.forEach((net) => {
+        const li = document.createElement("li");
+        const name = document.createElement("span");
+        name.className = "ssid";
+        name.textContent = net.ssid;
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = `${net.signal}% · ${net.security || "开放"}${net.connected ? " · 已连接" : ""}`;
+        const btn = document.createElement("button");
+        btn.textContent = net.connected ? "已连接" : "连接";
+        btn.disabled = net.connected;
+        btn.addEventListener("click", () => askPassword(li, net));
+        li.append(name, meta, btn);
+        list.appendChild(li);
+      });
+      if (!networks.length) list.innerHTML = '<li class="meta">没有扫描到网络</li>';
+    }
+    function askPassword(li, net) {
+      if (li.querySelector("input")) return;
+      const wrapper = document.createElement("div");
+      wrapper.className = "row";
+      wrapper.style.marginTop = "8px";
+      wrapper.innerHTML =
+        '<input type="password" placeholder="Wi-Fi 密码（开放网络留空）" autocomplete="off" />' +
+        '<button class="primary">连接</button><button class="cancel">取消</button>';
+      const input = wrapper.querySelector("input");
+      wrapper.querySelector(".primary").addEventListener("click", () => connect(net, input.value));
+      wrapper.querySelector(".cancel").addEventListener("click", () => wrapper.remove());
+      li.appendChild(wrapper);
+      input.focus();
+    }
+    async function connect(net, password) {
+      setStatus(`正在连接 ${net.ssid}…`, "warn");
+      try {
+        await api("/api/v2/net/wifi/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ssid: net.ssid, password }),
+        });
+        setStatus(`已保存并连接 ${net.ssid}，以后会自动连它`, "ok");
+        refreshStatus();
+      } catch (error) {
+        setStatus("连接失败：" + (error.message || error), "warn");
+      }
+    }
+    $("scan").addEventListener("click", async () => {
+      setStatus("正在扫描…", "warn");
+      try {
+        const data = await api("/api/v2/net/wifi");
+        renderNetworks(data.networks || []);
+        setStatus("", "");
+      } catch (error) {
+        setStatus("扫描失败：" + (error.message || error), "warn");
+      }
+    });
+    $("refresh-status").addEventListener("click", refreshStatus);
+    $("ensure-ap").addEventListener("click", async () => {
+      try {
+        const data = await api("/api/v2/net/ap-fallback", { method: "POST" });
+        setStatus(
+          data.created
+            ? "已创建兜底热点 Findy-Setup（密码 findy12345）。当所有已知网络都连不上时会自动开"
+            : "兜底热点已存在",
+          "ok"
+        );
+      } catch (error) {
+        setStatus("创建失败：" + (error.message || error), "warn");
+      }
+    });
+    refreshStatus();
+  </script>
+</body>
+</html>

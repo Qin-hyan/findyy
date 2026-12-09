@@ -4,19 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#111111" />
-  <link rel="icon" href="/brand/favicon.ico?v=c360e51c8471" sizes="any" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=c360e51c8471" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/brand/png/app-icon/findy-app-192.png?v=c360e51c8471" />
+  <link rel="icon" href="/brand/favicon.ico?v=20261208-dedupe2" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/png/app-icon/findy-app-32.png?v=20261208-dedupe2" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/brand/png/app-icon/findy-app-192.png?v=20261208-dedupe2" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta property="og:site_name" content="Findy" />
   <meta property="og:image" content="/brand/og-image-1200x630.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <title>最近观察 · Findy</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-revert1" />
-  <link rel="stylesheet" href="/static/main.css?v=20261127-revert1" />
-  <link rel="stylesheet" href="/static/warm.css?v=20261127-revert1" />
-  <link rel="stylesheet" href="/static/movement.css?v=20261127-revert1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/main.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/warm.css?v=20261208-dedupe2" />
+  <link rel="stylesheet" href="/static/movement.css?v=20261208-dedupe2" />
 </head>
 <body class="app-main" data-page="observe">
   <header class="app-header">
@@ -115,6 +115,8 @@
           <p class="muted small" id="movement-summary">按物品归类 · 同一位置重复观察不会生成移动记录</p>
         </div>
         <span class="filter-pill" id="movement-pending-pill" hidden></span>
+        <button type="button" class="movement-dedupe" id="movement-dedupe"
+          title="同一件物品被识别成多个名字时，合并成一个">合并重复物品</button>
       </div>
       <div class="movement-board" id="observe-items">
         <p class="empty-note">正在读取物品观察历史…</p>
@@ -128,6 +130,6 @@
   </footer>
 
   <div class="toast hidden" id="toast"></div>
-  <script src="/static/app.js?v=20261127-revert1"></script>
+  <script src="/static/app.js?v=20261208-dedupe2"></script>
 </body>
 </html>

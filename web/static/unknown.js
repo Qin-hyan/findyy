@@ -167,6 +167,32 @@
     return `left:${(x1 * 100).toFixed(2)}%;top:${(y1 * 100).toFixed(2)}%;width:${(Math.max(0.01, x2 - x1) * 100).toFixed(2)}%;height:${(Math.max(0.01, y2 - y1) * 100).toFixed(2)}%`;
   }
 
+  async function dismissNonObjects() {
+    const button = $("unknown-dismiss-nonobjects");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const preview = await (await fetch("/api/v2/pending/dismiss-non-objects?dry_run=true&limit=500", {
+        method: "POST",
+      })).json();
+      const matched = Number(preview.matched || 0);
+      if (!matched) {
+        window.alert("没有可清理的误检（当前类别里没有桌面/背景/未知等）");
+        return;
+      }
+      if (!window.confirm(`将清理 ${matched} 条"不是物品"的观察（${(preview.categories || []).join("、")}），确定吗？`)) return;
+      const result = await (await fetch("/api/v2/pending/dismiss-non-objects?dry_run=false&limit=500", {
+        method: "POST",
+      })).json();
+      window.alert(`已清理 ${result.dismissed || 0} 条，剩余 ${result.pending_left ?? "?"} 条待确认`);
+      await load();
+    } catch (error) {
+      window.alert("清理失败：" + (error.message || error));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function load() {
     const grid = $("unknown-grid");
     if (!grid) return;
@@ -184,10 +210,35 @@
           data-observation="${escapeHtml(item.observation_uid)}"
           aria-label="${escapeHtml(item.category || "未确认观察")}">
           <img src="${escapeHtml(cropUrl(item))}" alt="${escapeHtml(item.category || "观察裁剪图")}" loading="lazy" decoding="async" />
+          <button class="unknown-card-del" type="button" title="不是物品？删除这条观察"
+            data-del="${escapeHtml(item.observation_uid)}" aria-label="删除这条观察">×</button>
           <span class="unknown-card-name">${escapeHtml(item.category || "未确认观察")}</span>
           <span class="unknown-card-sub">${escapeHtml(item.description || "")}</span>
         </article>`;
       }).join("");
+      grid.querySelectorAll(".unknown-card-del").forEach((button) => {
+        button.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          const uid = button.dataset.del;
+          if (!uid) return;
+          if (!window.confirm("确定删除这条观察？（不是物品的误检可以删掉）")) return;
+          try {
+            const res = await fetch(`/api/v2/observations/${encodeURIComponent(uid)}/dismiss`, {
+              method: "POST",
+            });
+            if (!res.ok) {
+              const detail = await res.json().catch(() => ({}));
+              throw new Error(detail.detail || res.status);
+            }
+            button.closest(".unknown-card")?.remove();
+            if (!grid.querySelector(".unknown-card")) {
+              grid.innerHTML = '<p class="unknown-empty">暂无未确认观察</p>';
+            }
+          } catch (error) {
+            window.alert("删除失败：" + (error.message || error));
+          }
+        });
+      });
       grid.querySelectorAll(".unknown-card").forEach((card) => {
         const open = () => show(card.dataset.observation);
         card.addEventListener("click", open);
@@ -579,6 +630,7 @@
   setupZoom();
   window.addEventListener("resize", () => { if ($("unknown-detail")?.hidden) resetZoom(); });
   restoreBanner();
+  $("unknown-dismiss-nonobjects")?.addEventListener("click", dismissNonObjects);
   load();
   window.setInterval(() => {
     if ($("unknown-detail")?.hidden) load();

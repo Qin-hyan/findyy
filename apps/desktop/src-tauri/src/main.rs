@@ -117,28 +117,72 @@ fn probe(base: &str, timeout_ms: u64) -> bool {
 
 /// 本机所在 /24 网段。
 ///
-/// **不要用 `ipconfig` 子进程**：桌面端是 windows_subsystem="windows" 的 GUI 程序，
-/// 启动控制台子进程会在用户屏幕上弹黑窗（实测每 6 秒闪一次）。
-/// 这里改用 UDP connect 技巧：connect() 不会真的发包，但路由表会给出本机出口 IP，
-/// 也就是默认路由所在网卡，正好是我们要扫的网段。
+/// 枚举本机所有非回环 IPv4 的 /24 网段。
+///
+/// 为什么不能只用 UDP connect：本机装了 VPN 虚拟网卡时默认路由指向它（172.30.x），
+/// 真实 Wi-Fi 网段（10.204.x）会被漏掉——实测导致"扫不到树莓派"。
+/// 因此主路径用 **隐藏的** ipconfig（CREATE_NO_WINDOW，不会弹黑窗）枚举全部网卡，
+/// 失败时再退回 UDP connect 技巧。
 fn local_prefixes() -> Vec<[u8; 3]> {
     let mut out: Vec<[u8; 3]> = Vec::new();
-    for probe_addr in ["8.8.8.8:80", "10.255.255.255:80"] {
-        let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") else {
-            continue;
-        };
-        let Ok(target) = probe_addr.parse::<SocketAddr>() else {
-            continue;
-        };
-        if sock.connect(target).is_err() {
-            continue;
-        }
-        if let Ok(local) = sock.local_addr() {
-            if let IpAddr::V4(v4) = local.ip() {
+
+    // 1) 主路径：调用隐藏的 ipconfig 枚举**所有**网卡。
+    //    只用 UDP connect 会漏：本机装了 VPN 虚拟网卡（172.30.x）时默认路由指向它，
+    //    真实 Wi-Fi 网段（例如 10.204.x）根本不会被扫到——这正是"扫不到树莓派"的原因。
+    //    注意：必须加 CREATE_NO_WINDOW，否则 GUI 程序会弹黑窗（踩过的坑）。
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(output) = std::process::Command::new("ipconfig")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines() {
+                // 只接受 IPv4 地址行（ipconfig 里一定含 ASCII 的 "IPv4"），
+                // 这样能自然排除子网掩码/网关/适配器名等干扰行。
+                if !line.contains("IPv4") {
+                    continue;
+                }
+                let Some(idx) = line.find(':') else { continue };
+                let value = line[idx + 1..].trim();
+                if value.contains('(') || value.contains(')') {
+                    continue;
+                }
+                let Ok(ip) = value.parse::<IpAddr>() else { continue };
+                let IpAddr::V4(v4) = ip else { continue };
                 let o = v4.octets();
+                if o[0] == 127 || (o[0] == 169 && o[1] == 254) {
+                    continue;
+                }
                 let prefix = [o[0], o[1], o[2]];
-                if o[0] != 127 && !(o[0] == 169 && o[1] == 254) && !out.contains(&prefix) {
+                if !out.contains(&prefix) {
                     out.push(prefix);
+                }
+            }
+        }
+    }
+
+    // 2) 兜底：UDP connect 得到的默认出口 IP（非 Windows 或 ipconfig 失败时）
+    if out.is_empty() {
+        for probe_addr in ["8.8.8.8:80", "10.255.255.255:80"] {
+            let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+                continue;
+            };
+            let Ok(target) = probe_addr.parse::<SocketAddr>() else {
+                continue;
+            };
+            if sock.connect(target).is_err() {
+                continue;
+            }
+            if let Ok(local) = sock.local_addr() {
+                if let IpAddr::V4(v4) = local.ip() {
+                    let o = v4.octets();
+                    let prefix = [o[0], o[1], o[2]];
+                    if o[0] != 127 && !(o[0] == 169 && o[1] == 254) && !out.contains(&prefix) {
+                        out.push(prefix);
+                    }
                 }
             }
         }
@@ -146,33 +190,92 @@ fn local_prefixes() -> Vec<[u8; 3]> {
     out
 }
 
+/// 把日志追加到 %APPDATA%\Findy\desktop.log，便于远程排查（GUI 看不到控制台）。
+fn log_line(msg: &str) {
+    let Some(dir) = config_path().parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("desktop.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{}] {}", stamp, msg);
+    }
+}
+
 /// 并发扫描本机所在 /24 网段，返回第一个响应的 Findy 地址。
 fn scan_network(timeout_ms: u64) -> Option<String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
     let prefixes = local_prefixes();
+    log_line(&format!("扫描网段: {:?}", prefixes));
     if prefixes.is_empty() {
         return None;
     }
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let mut handles = Vec::new();
-    for prefix in prefixes {
+
+    // 目标列表（每个网段 254 个地址）。
+    // 优先扫常见家庭/办公网段（192.168 / 10.x），最后才扫 172.16-31（多为 VPN/虚拟网卡），
+    // 这样常见情况下 1–2 秒就能找到，不必等全部扫完。
+    let mut ordered = prefixes.clone();
+    ordered.sort_by_key(|p| match (p[0], p[1]) {
+        (192, 168) => 0,
+        (10, _) => 1,
+        (172, b) if (16..=31).contains(&b) => 3,
+        _ => 2,
+    });
+    let mut targets: Vec<String> = Vec::new();
+    for prefix in ordered {
         for host in 1u8..=254u8 {
-            let tx = tx.clone();
-            let url = format!("http://{}.{}.{}.{}:{}", prefix[0], prefix[1], prefix[2], host, DEFAULT_PORT);
-            handles.push(std::thread::spawn(move || {
-                if probe(&url, timeout_ms) {
-                    let _ = tx.send(url);
-                }
-            }));
+            targets.push(format!(
+                "http://{}.{}.{}.{}:{}",
+                prefix[0], prefix[1], prefix[2], host, DEFAULT_PORT
+            ));
         }
     }
-    drop(tx);
-    let found = rx.recv_timeout(Duration::from_millis(timeout_ms + 1200)).ok();
-    for h in handles {
-        let _ = h.join();
-    }
-    found
-}
 
+    // 有界并发：500+ 线程同时 connect 会把本机/对端连接打爆，实测反而全部失败。
+    const WORKERS: usize = 64;
+    let cursor = Arc::new(AtomicUsize::new(0));
+    let found: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let total = targets.len();
+    let targets = Arc::new(targets);
+
+    let mut handles = Vec::new();
+    for _ in 0..WORKERS.min(total) {
+        let cursor = Arc::clone(&cursor);
+        let found = Arc::clone(&found);
+        let targets = Arc::clone(&targets);
+        handles.push(std::thread::spawn(move || loop {
+            if found.lock().map(|g| g.is_some()).unwrap_or(false) {
+                return;
+            }
+            let idx = cursor.fetch_add(1, Ordering::Relaxed);
+            if idx >= targets.len() {
+                return;
+            }
+            let url = &targets[idx];
+            if probe(url, timeout_ms) {
+                if let Ok(mut guard) = found.lock() {
+                    if guard.is_none() {
+                        *guard = Some(url.clone());
+                    }
+                }
+                return;
+            }
+        }));
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+    let result = found.lock().ok().and_then(|guard| guard.clone());
+    log_line(&format!("扫描结果: {:?}", result));
+    result
+}
 fn candidates(extra: Option<String>) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     if let Some(arg) = extra {
@@ -191,6 +294,10 @@ fn candidates(extra: Option<String>) -> Vec<String> {
     if let Some(last) = cfg.last_url {
         list.push(normalize(&last));
     }
+    // 远程访问：Tailscale/ZeroTier 会给 Pi 一个稳定主机名（MagicDNS）或固定 IP。
+    // 这些名字在异地也能解析，因此放在本机网段扫描之前优先尝试。
+    list.push(format!("http://findy-pi:{DEFAULT_PORT}"));
+    list.push(format!("http://findy-pi.local:{DEFAULT_PORT}"));
     list.push(format!("http://findy.local:{DEFAULT_PORT}"));
     list.push(format!("http://127.0.0.1:{DEFAULT_PORT}"));
     list.dedup();
@@ -245,6 +352,120 @@ fn navigate(window: &tauri::WebviewWindow, url: &str) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 局域网自动发现：树莓派每 5 秒广播自己的地址，桌面端收到即自动连接。
+// 这样换热点/换网段（IP 变了）也不用用户手输地址。
+// ---------------------------------------------------------------------------
+const BEACON_PORT: u16 = 47823;
+const DISCOVER_PROBE: &[u8] = b"FINDY_DISCOVER?";
+
+/// 从广播包 JSON 里取出 url；不是 Findy 的包返回 None。
+fn parse_beacon(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("app")?.as_str()? != "findy" {
+        return None;
+    }
+    let url = value.get("url")?.as_str()?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    Some(normalize(url))
+}
+
+/// 后台监听广播，并在启动后主动发几次探测包（防止错过广播周期）。
+fn spawn_beacon_listener(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        log_line("广播监听线程启动");
+        let mut bound = false;
+        let socket = match std::net::UdpSocket::bind(("0.0.0.0", BEACON_PORT)) {
+            Ok(sock) => {
+                bound = true;
+                log_line(&format!("已绑定广播端口 {}", BEACON_PORT));
+                sock
+            }
+            Err(err) => {
+                // 端口被占（例如另一个实例还在）→ 用临时端口发探测，靠单播应答也能连上
+                log_line(&format!("绑定广播端口失败({})，改用临时端口主动探测", err));
+                match std::net::UdpSocket::bind(("0.0.0.0", 0)) {
+                    Ok(sock) => sock,
+                    Err(err2) => {
+                        log_line(&format!("临时端口也绑定失败：{}", err2));
+                        return;
+                    }
+                }
+            }
+        };
+        let _ = socket.set_broadcast(true);
+        let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+
+        // 先喊 10 声探测包：树莓派收到会单播回复，不依赖广播能否送达
+        for _ in 0..10 {
+            let _ = socket.send_to(DISCOVER_PROBE, ("255.255.255.255", BEACON_PORT));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        log_line("探测包已发送，开始等待广播/应答");
+
+        let mut buf = [0u8; 2048];
+        let mut last_scan = std::time::Instant::now();
+        loop {
+            match socket.recv_from(&mut buf) {
+                Ok((len, addr)) => {
+                    let text = String::from_utf8_lossy(&buf[..len]).trim().to_string();
+                    if let Some(url) = parse_beacon(&text) {
+                        log_line(&format!("收到广播 {} -> {}", addr, url));
+                        if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                            let state = window.state::<AppState>();
+                            let ok_probe = probe(&url, 1500);
+                            let ok_nav = if ok_probe { navigate(&window, &url) } else { false };
+                            log_line(&format!("探测={} 导航={}", ok_probe, ok_nav));
+                            if ok_probe {
+                                save_config(&state.config_path, &url);
+                                if let Ok(mut guard) = state.base_url.lock() {
+                                    *guard = Some(url.clone());
+                                }
+                            }
+                            if ok_nav {
+                                return;
+                            }
+                        }
+                    }
+                }
+                Err(ref err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(err) => {
+                    log_line(&format!("接收广播出错：{}", err));
+                    return;
+                }
+            }
+
+            // 5 秒还没结果 → 主动扫一遍本机所有网段（兜底，兼容 UDP 被防火墙拦的情况）
+            if last_scan.elapsed() > std::time::Duration::from_secs(2) {
+                last_scan = std::time::Instant::now();
+                log_line("广播未命中，执行网段扫描兜底");
+                if let Some(url) = scan_network(500) {
+                    log_line(&format!("扫描找到 {}", url));
+                    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+                        let state = window.state::<AppState>();
+                        save_config(&state.config_path, &url);
+                        if let Ok(mut guard) = state.base_url.lock() {
+                            *guard = Some(url.clone());
+                        }
+                        if navigate(&window, &url) {
+                            log_line("扫描后导航成功");
+                            return;
+                        }
+                    }
+                } else {
+                    log_line("网段扫描未找到 Findy 服务");
+                }
+                if !bound {
+                    // 临时端口收不到广播，只能靠扫描/页面手动输入
+                }
+            }
+        }
+    });
+}
 #[tauri::command]
 fn discover(state: tauri::State<AppState>) -> Option<String> {
     let found = resolve_url(None, false);
@@ -306,14 +527,22 @@ fn main() {
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let window = open_main_window(&app_handle)?;
+            log_line("app 启动");
+
+            // 局域网广播发现：树莓派每 5 秒广播，换了网段也能自动连上。
+            // 必须在窗口创建后启动（拿到 window 才能导航）。
+            spawn_beacon_listener(app_handle.clone());
 
             // 后台先做一次"快速候选"连接，成功就直接跳转；失败留给页面做扫描/手动输入
             let handle_for_task = app_handle.clone();
             let arg_for_task = arg_url.clone();
             std::thread::spawn(move || {
-                if let Some(url) = resolve_url(arg_for_task, true) {
+                let found = resolve_url(arg_for_task, true);
+                log_line(&format!("快速候选探测结果: {:?}", found));
+                if let Some(url) = found {
                     if let Some(win) = handle_for_task.get_webview_window(WINDOW_LABEL) {
-                        let _ = navigate(&win, &url);
+                        let ok = navigate(&win, &url);
+                        log_line(&format!("导航到 {} 成功={}", url, ok));
                     }
                     let state = handle_for_task.state::<AppState>();
                     save_config(&state.config_path, &url);
@@ -448,6 +677,40 @@ mod tests {
             listener.local_addr().unwrap().port()
         };
         assert!(!probe(&format!("http://127.0.0.1:{port}"), 400));
+    }
+
+    #[test]
+    #[ignore = "需要局域网里有真实 Findy 服务才跑"]
+    fn probe_finds_real_findy_url() {
+        let url = "http://10.0.0.244:8765";
+        for t in [200u64, 300, 500, 800, 1500, 3000] {
+            println!("probe timeout={}ms -> {}", t, probe(url, t));
+        }
+        assert!(probe(url, 1500), "应能探测到真实 Findy 服务");
+    }
+
+    #[test]
+    #[ignore = "需要局域网里有真实 Findy 服务才跑"]
+    fn scan_finds_real_findy_on_lan() {
+        let prefixes = local_prefixes();
+        println!("网段: {:?}", prefixes);
+        assert!(!prefixes.is_empty(), "应至少枚举出一个网段");
+        let found = scan_network(800);
+        println!("找到: {:?}", found);
+        assert!(found.is_some(), "同网段应能扫到 Findy 服务");
+    }
+
+    #[test]
+    fn parse_beacon_accepts_findy_payload() {
+        let text = r#"{"app":"findy","v":1,"url":"http://10.0.0.9:8765","port":8765}"#;
+        assert_eq!(parse_beacon(text).as_deref(), Some("http://10.0.0.9:8765"));
+    }
+
+    #[test]
+    fn parse_beacon_rejects_other_payloads() {
+        assert!(parse_beacon(r#"{"app":"other","url":"http://x:1"}"#).is_none());
+        assert!(parse_beacon(r#"{"app":"findy","url":""}"#).is_none());
+        assert!(parse_beacon("not json").is_none());
     }
 
     #[test]

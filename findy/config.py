@@ -208,7 +208,8 @@ class VoiceConfig:
     enabled: bool = False
     vosk_model_dir: str = "models/vosk-model-small-cn"
     input_device: str = ""
-    wake_words: str = "芬迪,findy,凡迪"
+    wake_words: str = "芬迪,风笛,findy"
+    use_grammar: bool = False  # 小模型词表不含"芬迪"，限语法会失效；默认自由识别
     tts: str = "desktop"
 
 
@@ -243,6 +244,16 @@ class VisionConfig:
     vlm_detail_enabled: bool = False
     vlm_detail_max_regions: int = 3
     vlm_detail_min_crop_px: int = 320
+    vlm_detail_margin: float = 0.08  # 裁剪外扩比例：越小框越贴合
+    # 离线补识别：断网时继续采集，恢复后自动补（限量限频，控制成本）
+    retry_enabled: bool = True
+    retry_interval_seconds: float = 300.0
+    retry_max_per_run: int = 3
+    # 离线兜底识别（MobileNetV2 粗分类）；默认关闭：桌面场景置信度偏低，宁可等云端
+    local_fallback_enabled: bool = False
+    local_model_path: str = "models/mobilenet_v2.onnx"
+    local_labels_path: str = "models/mobilenet_v2_labels.json"
+    local_min_confidence: float = 0.35
     v2_auto_create_enabled: bool = False
     v2_auto_create_threshold: float = 0.60
     v2_auto_link_same_category: bool = True
@@ -595,6 +606,10 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         superres=_from_dict(SuperresConfig, merged.get("superres", {})),
         vision=_from_dict(VisionConfig, merged.get("vision", {})),
         architecture=_from_dict(ArchitectureConfig, merged.get("architecture", {})),
+        embedding=_from_dict(EmbeddingConfig, merged.get("embedding", {})),
+        voice=_from_dict(VoiceConfig, merged.get("voice", {})),
+        retention=_from_dict(RetentionConfig, merged.get("retention", {})),
+        backup=_from_dict(BackupConfig, merged.get("backup", {})),
         processing=_from_dict(ProcessingConfig, merged.get("processing", {})),
         detector=_from_dict(DetectorConfig, merged.get("detector", {})),
         embedder=_from_dict(EmbedderConfig, merged.get("embedder", {})),

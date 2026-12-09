@@ -35,6 +35,8 @@ class V8ObservationEngine:
         self.region_ids: dict[str, int] = {}
         self.crops_dir = Path(cfg.crops_dir)
         self.crops_dir.mkdir(parents=True, exist_ok=True)
+        # 外观嵌入（可选）：没装模型/没开就返回 None，不影响原有流程
+        self.embedder = AppearanceEmbedder(cfg)
 
     def create_many(
         self,

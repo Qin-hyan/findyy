@@ -190,9 +190,46 @@ def test_all_pages_share_complete_navigation():
     web = Path(__file__).resolve().parents[1] / "web"
     expected = ["/", "/observe", "/items", "/order-cards", "/enroll", "/voice",
                 "/unknown", "/logs", "/settings"]
-    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html"}]
+    pages = [p for p in web.glob("*.html") if p.name not in {"mobile.html", "workbench.html", "setup.html"}]
     assert pages, "没有找到页面文件"
     for page in pages:
         html = page.read_text(encoding="utf-8")
         missing = [href for href in expected if f'href="{href}"' not in html]
         assert not missing, f"{page.name} 缺少导航入口：{missing}"
+
+
+def test_objects_search_filters_by_name(api_client):
+    """物品列表支持 q 模糊搜索（前端搜索框靠它，v8 名字在 display_name）。"""
+    # 先确认列表能拿到
+    res = api_client.get("/api/v2/objects?limit=500")
+    assert res.status_code == 200
+    total = res.json()["count"]
+
+    res2 = api_client.get("/api/v2/objects?limit=500&q=一定不存在的名字xyz")
+    assert res2.status_code == 200
+    assert res2.json()["count"] == 0
+
+    res3 = api_client.get("/api/v2/objects?limit=500&q=")
+    assert res3.json()["count"] == total
+
+
+def test_setup_page_served(api_client):
+    res = api_client.get("/setup")
+    assert res.status_code == 200
+    assert "网络设置" in res.text
+
+
+def test_net_status_endpoint(api_client):
+    res = api_client.get("/api/v2/net/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert "nmcli" in data
+
+
+def test_net_wifi_scan_reports_clear_error_without_nmcli(api_client):
+    """测试机没有 NetworkManager 时应返回 503 + 明确原因，而不是崩。"""
+    res = api_client.get("/api/v2/net/wifi")
+    assert res.status_code in (200, 503)
+    if res.status_code == 503:
+        assert "NetworkManager" in res.json()["detail"]

@@ -112,10 +112,12 @@ class DetailPass:
                 for r in regions[: self.max_regions]]
 
     def build_crops(
-        self, image: Image.Image, regions: list[dict[str, float]], *, margin: float = 0.15
+        self, image: Image.Image, regions: list[dict[str, float]], *, margin: float | None = None
     ) -> list[CropRequest]:
         """按变化区域裁剪并放大，返回待识别的 JPEG。"""
         width, height = image.size
+        if margin is None:
+            margin = float(getattr(self.cfg.vision, "vlm_detail_margin", 0.08) or 0.08)
         crops: list[CropRequest] = []
         for region in regions:
             x, y, w, h = region["x"], region["y"], region["w"], region["h"]

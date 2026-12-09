@@ -750,3 +750,54 @@ def test_group_identical_pending_collapses_duplicates(v8):
     assert len(objects) == 1
     assert objects[0]["display_name"] == "像素风装饰品"
     assert objects[0]["observation_count"] == 5
+
+def test_embedding_saved_when_enabled(v8):
+    """开启外观嵌入后，每条观察都应落一条指纹（用真实 MobileNetV2，存在则跑）。"""
+    from pathlib import Path
+
+    from findy.refactor.appearance_embed import AppearanceEmbedder
+
+    model = Path("models/mobilenet_v2.onnx")
+    if not model.is_file():
+        import pytest as _pytest
+
+        _pytest.skip("本地没有 ONNX 模型")
+
+    v8.cfg.embedding.enabled = True
+    probe = AppearanceEmbedder(v8.cfg)
+    ok, reason = probe.available()
+    if not ok:
+        import pytest as _pytest
+
+        _pytest.skip(f"嵌入不可用：{reason}")
+
+    v8.vision.vision_callable = _fake_vision(category="耳机盒", confidence=0.9)
+    _capture_and_process(v8)
+    with v8.db.connect() as conn:
+        rows = conn.execute("SELECT observation_uid, dim FROM observation_embeddings").fetchall()
+    assert len(rows) == 1, "应保存一条外观指纹"
+    assert rows[0]["dim"] == 1001
+
+
+def test_local_fallback_used_when_cloud_fails(v8, monkeypatch):
+    """云端失败时，开启兜底应改用本地识别，而不是直接记失败。"""
+    from pathlib import Path
+
+    if not Path("models/mobilenet_v2.onnx").is_file():
+        import pytest as _pytest
+
+        _pytest.skip("本地没有 ONNX 模型")
+
+    v8.cfg.vision.local_fallback_enabled = True
+    v8.cfg.vision.local_min_confidence = 0.0  # 测试里只要出结果即可
+
+    def broken_cloud(*a, **k):
+        return {"ok": False, "stage": "provider", "error": "网络错误: 连接超时"}
+
+    v8.vision.vision_callable = broken_cloud
+    _capture_and_process(v8)
+
+    with v8.db.connect() as conn:
+        row = conn.execute("SELECT provider FROM vision_results ORDER BY id DESC LIMIT 1").fetchone()
+    assert row is not None
+    assert row["provider"] == "local-mobilenet", "应记录为本地识别"

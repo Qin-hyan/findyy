@@ -562,6 +562,72 @@ class ObjectIdentityEngine:
             "skipped_embedding": skipped_embedding,
         }
 
+    def dismiss_observation(self, observation_uid: str, *, actor: str = "user") -> dict:
+        """把"根本不是物品"的待确认观察删掉（软删除，保留证据可追溯）。
+
+        用户 2026-12-07 要求：待确认里有大量误检（桌面/背景/反光），需要能删。
+        只允许删未归属的观察；已归属物品的要走拆分/重新归属。
+        """
+        observation = self.store.get_observation(observation_uid)
+        if observation is None:
+            raise KeyError("Observation 不存在")
+        if observation.get("object_uid"):
+            raise ValueError("该观察已归属物品，不能直接删除；请用拆分/重新归属")
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE observations SET identity_status='dismissed' WHERE observation_uid=?",
+                (observation_uid,),
+            )
+            self.store.add_event(
+                event_type="observation_dismissed",
+                observation_uid=observation_uid,
+                actor=actor,
+                payload={"category": observation.get("category")},
+                conn=conn,
+            )
+        return {"ok": True, "observation_uid": observation_uid, "status": "dismissed"}
+
+    _NON_OBJECT_CATEGORIES = ("桌面", "桌面边缘", "背景", "未知物品", "未知", "物品", "其他")
+
+    def dismiss_non_objects(
+        self,
+        *,
+        categories: list[str] | None = None,
+        limit: int = 500,
+        dry_run: bool = False,
+        actor: str = "user",
+    ) -> dict:
+        """批量清理"肯定不是物品"的待确认观察（默认：桌面/背景/未知等类别）。"""
+        wanted = {
+            str(c).strip()
+            for c in (categories or list(self._NON_OBJECT_CATEGORIES))
+            if str(c).strip()
+        }
+        rows = self.store.unassigned_observations(limit=max(1, min(int(limit), 5000)))
+        targets = [
+            r for r in rows if str(r.get("category") or "").strip() in wanted
+        ]
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "matched": len(targets),
+                "categories": sorted(wanted),
+            }
+        dismissed = 0
+        for row in targets:
+            try:
+                self.dismiss_observation(str(row["observation_uid"]), actor=actor)
+                dismissed += 1
+            except (KeyError, ValueError):
+                continue
+        return {
+            "ok": True,
+            "dismissed": dismissed,
+            "categories": sorted(wanted),
+            "pending_left": len(self.store.unassigned_observations(limit=5000)),
+        }
+
     def group_identical_pending(
         self, *, min_group: int = 2, limit: int = 2000, dry_run: bool = False
     ) -> dict:
@@ -911,6 +977,160 @@ class ObjectIdentityEngine:
             )
         return {"ok": True, "observation_uid": observation_uid, "object_uid": target_object_uid}
 
+    # ---------------- 物品级去重（同一件东西被起了不同名字） ----------------
+    @staticmethod
+    def _name_tokens(name: str) -> set[str]:
+        clean = "".join(ch for ch in str(name or "") if ch.isalnum())
+        if len(clean) < 2:
+            return {clean} if clean else set()
+        return {clean[i:i + 2] for i in range(len(clean) - 1)}
+
+    @staticmethod
+    def _centroid(vectors: list[list[float]]) -> list[float]:
+        if not vectors:
+            return []
+        dim = len(vectors[0])
+        out = [0.0] * dim
+        for vec in vectors:
+            for i, value in enumerate(vec[:dim]):
+                out[i] += value
+        n = float(len(vectors))
+        return [v / n for v in out]
+
+    def find_duplicate_objects(self, *, min_score: float = 0.68, limit: int = 50) -> list[dict]:
+        """找出"很可能是同一件东西"的物品对（用于人工确认或自动合并）。
+
+        打分 = 0.65*外观最大相似度 + 0.35*名称汉字二元组重合度，同类别再 +0.05。
+        先用质心粗筛（便宜），超过 0.40 才逐帧算最大值（贵）。
+        """
+        objects = self.store.list_objects(status="ACTIVE", limit=2000)
+        info = []
+        for obj in objects:
+            embs = [e.get("vector") for e in self.store.embeddings_for_object(obj["object_uid"])][:30]
+            embs = [v for v in embs if v]
+            info.append(
+                {
+                    "obj": obj,
+                    "embs": embs,
+                    "centroid": self._centroid(embs),
+                    "tokens": self._name_tokens(obj.get("display_name") or obj.get("category") or ""),
+                }
+            )
+        pairs: list[dict] = []
+        for i in range(len(info)):
+            for j in range(i + 1, len(info)):
+                a, b = info[i], info[j]
+                cen_sim = cosine(a["centroid"], b["centroid"]) if a["centroid"] and b["centroid"] else 0.0
+                if a["embs"] and b["embs"] and cen_sim < 0.40:
+                    continue
+                max_sim = 0.0
+                for va in a["embs"][:15]:
+                    for vb in b["embs"][:15]:
+                        max_sim = max(max_sim, cosine(va, vb))
+                        if max_sim >= 0.95:
+                            break
+                union = a["tokens"] | b["tokens"]
+                name_sim = len(a["tokens"] & b["tokens"]) / len(union) if union else 0.0
+                same_cat = 1.0 if str(a["obj"].get("category") or "") == str(b["obj"].get("category") or "") else 0.0
+                score = min(1.0, 0.65 * max_sim + 0.35 * name_sim + 0.05 * same_cat)
+                if score < float(min_score):
+                    continue
+                pairs.append(
+                    {
+                        "source": a["obj"],
+                        "target": b["obj"],
+                        "score": round(score, 4),
+                        "embedding_max": round(max_sim, 4),
+                        "name_overlap": round(name_sim, 4),
+                        "same_category": bool(same_cat),
+                    }
+                )
+        pairs.sort(key=lambda p: p["score"], reverse=True)
+        return pairs[: max(1, int(limit))]
+
+    def similar_objects(self, object_uid: str, *, limit: int = 10) -> list[dict]:
+        """列出与指定物品最像的其它物品（供"合并到…"手动选择）。"""
+        target = self.store.get_object(object_uid)
+        if target is None:
+            raise KeyError("Object 不存在")
+        target_embs = [e.get("vector") for e in self.store.embeddings_for_object(object_uid)][:20]
+        target_embs = [v for v in target_embs if v]
+        target_cen = self._centroid(target_embs)
+        target_tokens = self._name_tokens(target.get("display_name") or "")
+        out = []
+        for obj in self.store.list_objects(status="ACTIVE", limit=2000):
+            if obj["object_uid"] == object_uid:
+                continue
+            embs = [e.get("vector") for e in self.store.embeddings_for_object(obj["object_uid"])][:20]
+            embs = [v for v in embs if v]
+            cen_sim = cosine(target_cen, self._centroid(embs)) if target_cen and embs else 0.0
+            max_sim = 0.0
+            for va in target_embs[:10]:
+                for vb in embs[:10]:
+                    max_sim = max(max_sim, cosine(va, vb))
+            tokens = self._name_tokens(obj.get("display_name") or "")
+            union = target_tokens | tokens
+            name_sim = len(target_tokens & tokens) / len(union) if union else 0.0
+            out.append(
+                {
+                    "object_uid": obj["object_uid"],
+                    "display_name": obj.get("display_name"),
+                    "category": obj.get("category"),
+                    "observation_count": obj.get("observation_count"),
+                    "score": round(min(1.0, 0.65 * max_sim + 0.35 * name_sim), 4),
+                    "embedding_max": round(max_sim, 4),
+                    "centroid": round(cen_sim, 4),
+                }
+            )
+        out.sort(key=lambda r: r["score"], reverse=True)
+        return out[: max(1, int(limit))]
+
+    def dedupe_objects(
+        self, *, min_score: float = 0.68, dry_run: bool = True, limit: int = 50, actor: str = "user"
+    ) -> dict:
+        """把高置信重复物品合并：观察更少的并入更多的。"""
+        pairs = self.find_duplicate_objects(min_score=min_score, limit=limit)
+        plan = []
+        merged_uids: set[str] = set()
+        merged = 0
+        for pair in pairs:
+            source, target = pair["source"], pair["target"]
+            src_uid, dst_uid = source["object_uid"], target["object_uid"]
+            if src_uid in merged_uids or dst_uid in merged_uids:
+                continue
+            src_count = int(source.get("observation_count") or 0)
+            dst_count = int(target.get("observation_count") or 0)
+            if src_count > dst_count:
+                src_uid, dst_uid = dst_uid, src_uid
+                src_count, dst_count = dst_count, src_count
+            plan.append(
+                {
+                    "source": source.get("display_name"),
+                    "source_uid": src_uid,
+                    "target": target.get("display_name"),
+                    "target_uid": dst_uid,
+                    "score": pair["score"],
+                }
+            )
+            if dry_run:
+                merged_uids.update({src_uid, dst_uid})
+                continue
+            try:
+                self.merge_objects(src_uid, dst_uid, actor=actor)
+                merged += 1
+                merged_uids.update({src_uid, dst_uid})
+            except Exception:  # noqa: BLE001 - 单组失败不拖垮整批合并
+                log.warning("合并 %s -> %s 失败", src_uid, dst_uid, exc_info=True)
+                continue
+        return {
+            "ok": True,
+            "dry_run": dry_run,
+            "candidates": len(pairs),
+            "merged": merged,
+            "plan": plan[: max(1, int(limit))],
+            "objects_left": len(self.store.list_objects(status="ACTIVE", limit=2000)),
+        }
+
     def merge_objects(self, source_uid: str, target_uid: str, *, actor: str = "user") -> dict:
         if source_uid == target_uid:
             raise ValueError("不能合并同一个 Object")
@@ -927,8 +1147,8 @@ class ObjectIdentityEngine:
             conn.execute("UPDATE observations SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE claims SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
             conn.execute("UPDATE object_moves SET object_uid=? WHERE object_uid=?", (target_uid, source_uid))
-            conn.execute("UPDATE identity_candidates SET object_uid=? WHERE object_uid=?",
-                         (target_uid, source_uid))
+            conn.execute("UPDATE OR REPLACE identity_candidates SET object_uid=? WHERE object_uid=?",
+                     (target_uid, source_uid))
             conn.execute("UPDATE object_tracks SET object_uid=? WHERE object_uid=?",
                          (target_uid, source_uid))
             conn.execute("UPDATE objects SET status='MERGED', updated_at_utc=? WHERE object_uid=?",

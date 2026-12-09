@@ -619,6 +619,112 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"ok": True, **session.to_dict()}
 
+    # ---------------- 物品去重（同一件被起了不同名字） ----------------
+    @router.get("/objects/duplicates")
+    def object_duplicates(min_score: float = Query(0.68, ge=0.3, le=1.0), limit: int = Query(50, ge=1, le=200)):
+        pairs = runtime.identity.find_duplicate_objects(min_score=min_score, limit=limit)
+        return {
+            "ok": True,
+            "count": len(pairs),
+            "pairs": [
+                {
+                    "source_uid": p["source"]["object_uid"],
+                    "source_name": p["source"].get("display_name"),
+                    "source_count": p["source"].get("observation_count"),
+                    "target_uid": p["target"]["object_uid"],
+                    "target_name": p["target"].get("display_name"),
+                    "target_count": p["target"].get("observation_count"),
+                    "score": p["score"],
+                    "embedding_max": p["embedding_max"],
+                    "name_overlap": p["name_overlap"],
+                }
+                for p in pairs
+            ],
+        }
+
+    @router.get("/objects/{object_uid}/similar")
+    def object_similar(object_uid: str, limit: int = Query(10, ge=1, le=50)):
+        try:
+            return {"ok": True, "items": runtime.identity.similar_objects(object_uid, limit=limit)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @router.post("/objects/dedupe")
+    def object_dedupe(
+        min_score: float = Query(0.68, ge=0.3, le=1.0),
+        dry_run: bool = Query(True),
+        limit: int = Query(50, ge=1, le=200),
+    ):
+        return runtime.identity.dedupe_objects(min_score=min_score, dry_run=dry_run, limit=limit)
+
+    @router.post("/objects/{source_uid}/merge-into/{target_uid}")
+    def merge_into(source_uid: str, target_uid: str):
+        try:
+            return {"ok": True, **runtime.identity.merge_objects(source_uid, target_uid)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # ---------------- 局域网发现（桌面端自动连接用） ----------------
+    @router.get("/diagnostics")
+    def diagnostics():
+        """体检：离开一段时间后回来，一条请求看清采集/记忆/机器状态。"""
+        from .diagnostics import build_diagnostics
+
+        return {"ok": True, **build_diagnostics(runtime.cfg, runtime.db)}
+
+    @router.get("/discover/announce")
+    def discover_announce():
+        return {"ok": True, **runtime.announcer.status()}
+
+    # ---------------- 网络配置（像手机一样记 Wi-Fi，不用烧系统） ----------------
+    @router.get("/net/status")
+    def net_status():
+        from ..netcfg import network_status
+
+        return {"ok": True, **network_status()}
+
+    @router.get("/net/wifi")
+    def net_wifi_scan():
+        from ..netcfg import wifi_scan
+
+        try:
+            return {"ok": True, "networks": wifi_scan()}
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @router.post("/net/wifi/connect")
+    def net_wifi_connect(payload: dict = Body(default={})):
+        from ..netcfg import connect_wifi
+
+        try:
+            return connect_wifi(
+                str(payload.get("ssid") or ""),
+                str(payload.get("password") or ""),
+                priority=int(payload.get("priority") or 10),
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/net/ap-fallback")
+    def net_ap_fallback():
+        from ..netcfg import ensure_ap_fallback
+
+        try:
+            return ensure_ap_fallback()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # ---------------- 离线补识别 ----------------
+    @router.get("/maintenance/retry/status")
+    def retry_status():
+        return {"ok": True, **runtime.retry.status()}
+
+    @router.post("/maintenance/retry/run")
+    def retry_run(max_n: int = Query(3, ge=1, le=50), force: bool = Query(False)):
+        return {"ok": True, **runtime.retry.run(max_n=max_n, force=force)}
+
     # ---------------- 运维：保留策略 / 备份 ----------------
     @router.get("/maintenance/status")
     def maintenance_status():
@@ -645,6 +751,35 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
             return {"ok": True, **runtime.backup.run()}
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @router.post("/observations/{observation_uid}/dismiss")
+    def dismiss_observation(observation_uid: str):
+        """删除一条误检的待确认观察（软删除）。"""
+        try:
+            return runtime.identity.dismiss_observation(observation_uid)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/pending/dismiss")
+    def dismiss_pending(payload: dict = Body(default={})):
+        """批量删除误检观察：{"observation_uids": [...]}"""
+        uids = payload.get("observation_uids") or []
+        dismissed = 0
+        failed: list[str] = []
+        for uid in uids:
+            try:
+                runtime.identity.dismiss_observation(str(uid))
+                dismissed += 1
+            except (KeyError, ValueError):
+                failed.append(str(uid))
+        return {"ok": True, "dismissed": dismissed, "failed": failed}
+
+    @router.post("/pending/dismiss-non-objects")
+    def dismiss_non_objects(dry_run: bool = Query(True), limit: int = Query(500, ge=1, le=5000)):
+        """批量清理"肯定不是物品"的待确认观察（桌面/背景/未知等）。"""
+        return runtime.identity.dismiss_non_objects(dry_run=dry_run, limit=limit)
 
     @router.post("/pending/group-identical")
     def group_identical(min_group: int = Query(2, ge=2, le=50), dry_run: bool = Query(False)):
@@ -772,8 +907,18 @@ def build_v2_router(runtime: V8Runtime, device_link=None) -> APIRouter:
         status: str = "ACTIVE",
         limit: int = Query(200, ge=1, le=2000),
         include_legacy: bool = False,
+        q: str = Query("", description="按名称/类别/描述模糊搜索"),
     ):
         items = runtime.store.list_objects(status=status, limit=limit, include_legacy=include_legacy)
+        keyword = (q or "").strip().casefold()
+        if keyword:
+            items = [
+                item
+                for item in items
+                if keyword in str(item.get("display_name") or "").casefold()
+                or keyword in str(item.get("category") or "").casefold()
+                or keyword in str(item.get("description") or "").casefold()
+            ]
         return {"ok": True, "objects": items, "count": len(items)}
 
     @router.get("/objects/{object_uid}")

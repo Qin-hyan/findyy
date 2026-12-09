@@ -1900,6 +1900,13 @@ function bindItemProfileActions(trackId, track) {
       itemsWallOpenRename({ track_id: trackId, label: track.label || track.class_zh || "物品" });
     });
   }
+  const merge = $("item-merge");
+  if (merge && !merge.dataset.bound) {
+    merge.dataset.bound = "1";
+    merge.addEventListener("click", () => {
+      mergeItemIntoOther(trackId, track.label || track.class_zh || "物品");
+    });
+  }
   const archive = $("item-archive");
   if (archive && !archive.dataset.bound) {
     archive.dataset.bound = "1";
@@ -2023,6 +2030,24 @@ function buildLastSeenBlock(lastSeen, label) {
   </div>`;
 }
 
+function bboxOverlay(bbox) {
+  // bbox = [x1,y1,x2,y2]（0-1 归一化）返回一个绝对定位的高亮框，
+  // 用超大 box-shadow 把框外区域压暗，让物品一眼可见
+  if (!Array.isArray(bbox) || bbox.length !== 4) return "";
+  const [x1, y1, x2, y2] = bbox.map(Number);
+  if (![x1, y1, x2, y2].every((v) => Number.isFinite(v))) return "";
+  if (x2 <= x1 || y2 <= y1) return "";
+  const pct = (v) => Math.max(0, Math.min(100, v * 100));
+  const left = pct(x1);
+  const top = pct(y1);
+  const width = pct(x2 - x1);
+  const height = pct(y2 - y1);
+  if (width < 0.6 || height < 0.6) return "";
+  return `<span class="bbox-overlay" style="left:${left.toFixed(2)}%;top:${top.toFixed(
+    2
+  )}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%"></span>`;
+}
+
 function buildProfileBlock(profile, label) {
   // 物品档案：第一次出现在哪 / 一共移动几次 / 最近三次回忆帧
   if (!profile) {
@@ -2047,6 +2072,7 @@ function buildProfileBlock(profile, label) {
             ${url
               ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(label)}第 ${index + 1} 张回忆帧" loading="lazy" decoding="async" data-fallback-class="memory-frame-missing" data-fallback-text="证据不可用" />`
               : '<span class="memory-frame-missing">无图</span>'}
+            ${bboxOverlay(String(frame.bbox_norm || "").split(",").map(Number))}
             <figcaption><span>${escapeHtml(when)}</span><span>${escapeHtml(where)}</span></figcaption>
           </figure>`;
         })
@@ -2066,6 +2092,43 @@ function buildProfileBlock(profile, label) {
   </div>`;
 }
 
+async function mergeItemIntoOther(trackId, label) {
+  if (!trackId) return;
+  try {
+    const data = await api(`/api/v2/objects/${encodeURIComponent(trackId)}/similar?limit=10`);
+    const items = (data.items || []).filter((it) => it.score >= 0.35);
+    if (!items.length) {
+      window.alert("没有找到相似的物品，可以先用「合并重复物品」批量检查");
+      return;
+    }
+    const lines = items
+      .map(
+        (it, i) =>
+          `${i + 1}. ${it.display_name}（观察 ${it.observation_count ?? 0} 次，相似度 ${(it.score * 100).toFixed(0)}%）`
+      )
+      .join("\n");
+    const answer = window.prompt(
+      `要把「${label}」合并到哪一件？输入序号（合并后保留对方，本件记录并入）：\n\n${lines}`
+    );
+    if (!answer) return;
+    const target = items[Number.parseInt(answer, 10) - 1];
+    if (!target) {
+      window.alert("序号无效");
+      return;
+    }
+    if (!window.confirm(`确认把「${label}」合并进「${target.display_name}」？（合并会记录在日志里）`)) return;
+    const result = await api(
+      `/api/v2/objects/${encodeURIComponent(trackId)}/merge-into/${encodeURIComponent(target.object_uid)}`,
+      { method: "POST" }
+    );
+    if (!result.ok) throw new Error(result.error || "合并失败");
+    window.alert(`已合并到「${target.display_name}」`);
+    location.reload();
+  } catch (error) {
+    window.alert("合并失败：" + (error.message || error));
+  }
+}
+
 async function openItemDetail(trackId, origin) {
   const dialog = $("item-dialog");
   const body = $("item-dialog-body");
@@ -2078,9 +2141,10 @@ async function openItemDetail(trackId, origin) {
   const close = dialog.querySelector(".item-dialog-close");
   close?.focus({ preventScroll: true });
   try {
-    const [detail, lastSeenRaw] = await Promise.all([
+    const [detail, lastSeenRaw, profileRaw] = await Promise.all([
       api(`/api/v2/objects/${encodeURIComponent(trackId)}`),
       api(`/api/v2/objects/${encodeURIComponent(trackId)}/last-seen`).catch(() => ({ ok: false })),
+      api(`/api/v2/objects/${encodeURIComponent(trackId)}/profile`).catch(() => ({ ok: false })),
     ]);
     if (state.itemDetailTrackId !== trackId) return;
     if (!detail.ok) throw new Error(detail.error || "读取失败");
@@ -2127,7 +2191,10 @@ async function openItemDetail(trackId, origin) {
     };
     const label = track.label || track.class_zh || "物品";
     const latest = detections[0] || {};
-    const image = latest.crop_url || latest.image_url || track.cover_url || "";
+    // 详情大图用整帧（能看见物品在桌面的位置），再叠加检测框；
+    // 裁剪图仍用于历史列表的小缩略图
+    const image = latest.image_url || latest.crop_url || track.cover_url || "";
+    const detailBox = bboxOverlay(latest.bbox_norm);
     const sources = (track.source_kinds || []).map(sourceName).filter(Boolean);
     const events = (track.events || []).slice(0, 6);
     const identityEvents = events
@@ -2159,8 +2226,8 @@ async function openItemDetail(trackId, origin) {
         return `<li>
           ${thumb}
           <span class="item-history-copy">
-            <strong>${escapeHtml(localDateLabel(detection.time_local))}</strong>
-            <span>${escapeHtml(detection.zone || "未分区")} · ${sourceName(detection.source_kind)}</span>
+            <strong>${escapeHtml(detection.zone || "未分区")}</strong>
+            <span>${escapeHtml(localDateLabel(detection.time_local))} · ${sourceName(detection.source_kind)}</span>
           </span>
           <span class="item-history-score">${Math.round(Number(detection.confidence || 0) * 100)}%</span>
         </li>`;
@@ -2178,6 +2245,7 @@ async function openItemDetail(trackId, origin) {
     body.innerHTML = `
       <div class="item-detail-media">
         ${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(label)} 的真实裁剪图" data-fallback-class="thumb-empty" data-fallback-text="图片不可用" />` : '<span class="thumb-empty">暂无图片</span>'}
+        ${detailBox}
       </div>
       <div class="item-detail-copy">
         <h2 id="item-dialog-title">${escapeHtml(label)}</h2>
@@ -2193,6 +2261,7 @@ async function openItemDetail(trackId, origin) {
           <a class="primary-link" href="${escapeHtml(objectSearchHref(label))}">查找这个物品 <span aria-hidden="true">→</span></a>
           <a href="/observe">最近观察</a>
           <button type="button" class="item-profile-btn" id="item-edit">重命名</button>
+          <button type="button" class="item-profile-btn" id="item-merge">合并到…</button>
           <button type="button" class="item-profile-btn item-profile-danger" id="item-archive">归档物品</button>
         </div>
         ${lastSeenBlock}
@@ -2431,17 +2500,26 @@ let lastSeenResult = null;
 let driftResizeTimer = 0;
 
 function itemsWallLabel(object) {
-  return object?.label || object?.class_zh || "物品";
+  // v8 物品用 display_name/category，旧接口用 label/class_zh，两者都要兼容
+  return object?.label || object?.display_name || object?.class_zh || object?.category || "物品";
 }
 
 function itemsWallImage(object) {
-  return object?.evidence_crop_url || object?.cover_url || "";
+  return object?.evidence_crop_url || object?.cover_url || object?.cover_path || "";
 }
 
 function itemsWallMatches(object) {
   const q = itemsWallQuery.trim().toLowerCase();
   if (!q) return true;
-  return [objectLabel(object), object?.class_zh, object?.zone, object?.description]
+  return [
+    objectLabel(object),
+    object?.label,
+    object?.display_name,
+    object?.class_zh,
+    object?.category,
+    object?.zone,
+    object?.description,
+  ]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(q));
 }
@@ -2846,17 +2924,21 @@ function normalizeQueryCandidate(result) {
   if (Array.isArray(result.events) && result.events.length) {
     base = { ...result.events[0], track_id: result.track_id, label: result.label || result.events[0].label };
   }
-  const trackId = Number.parseInt(base.track_id, 10);
-  if (!Number.isFinite(trackId)) return null;
+  // v8 的 id 是字符串（obj-xxxx），旧链路是数字 track_id；
+  // 之前只接受数字，导致 v8 物品搜索结果全被过滤成空列表
+  const rawId = base.track_id ?? base.object_uid ?? base.object_id;
+  if (rawId === undefined || rawId === null || String(rawId).trim() === "") return null;
+  const parsed = Number.parseInt(rawId, 10);
+  const trackId = Number.isFinite(parsed) && !String(rawId).startsWith("obj-") ? parsed : String(rawId);
   return {
     ...base,
     track_id: trackId,
-    label: base.label || result.label || base.class_zh || "物品",
+    label: base.label || result.label || base.display_name || base.class_zh || "物品",
     crop_url: base.evidence_crop_url || base.crop_url || "",
     image_url: base.evidence_image_url || base.image_url || "",
     bbox_norm: Array.isArray(base.bbox_norm) ? base.bbox_norm : null,
     capture_id: Number.parseInt(base.capture_id, 10) || null,
-    detection_id: Number.parseInt(base.detection_id, 10) || null,
+    detection_id: base.detection_id ?? null,
   };
 }
 
@@ -3240,7 +3322,7 @@ function initItems() {
 async function loadObjects() {
   let data;
   try {
-    data = await api("/api/v2/objects?limit=200");
+    data = await api("/api/v2/objects?limit=1000");
   } catch (error) {
     data = { ok: false };
   }
@@ -3615,9 +3697,15 @@ function movementEvidence(observation, label) {
   if (!observation) {
     return `<div class="movement-evidence"><span class="movement-evidence-empty">暂无截图</span></div>`;
   }
-  const box = Array.isArray(observation.bbox_norm) ? observation.bbox_norm : null;
+  // 接口里 bbox_norm 可能是字符串 "a,b,c,d"（observe-items），也可能是数组（详情接口）
+  const rawBox = observation.bbox_norm;
+  const box = Array.isArray(rawBox)
+    ? rawBox
+    : typeof rawBox === "string" && rawBox.trim()
+      ? rawBox.split(",").map(Number)
+      : null;
   let overlay = "";
-  if (box && box.length >= 4) {
+  if (box && box.length >= 4 && box.every((v) => Number.isFinite(Number(v)))) {
     const x1 = Math.max(0, Math.min(1, Number(box[0]) || 0));
     const y1 = Math.max(0, Math.min(1, Number(box[1]) || 0));
     const x2 = Math.max(0, Math.min(1, Number(box[2]) || 0));
@@ -3806,7 +3894,39 @@ async function expandMovementHistory(button) {
   }
 }
 
+async function dedupeDuplicateObjects() {
+  const button = $("movement-dedupe");
+  if (!button) return;
+  button.disabled = true;
+  button.textContent = "正在检查…";
+  try {
+    const preview = await api("/api/v2/objects/duplicates?min_score=0.68&limit=50");
+    const pairs = preview.pairs || [];
+    if (!pairs.length) {
+      window.alert("没有发现明显的重复物品（阈值 0.68）");
+      return;
+    }
+    const lines = pairs
+      .slice(0, 8)
+      .map((p) => `· ${p.source_name} ↔ ${p.target_name}（相似度 ${(Number(p.score) * 100).toFixed(0)}%）`)
+      .join("\n");
+    if (!window.confirm(`发现 ${pairs.length} 组疑似同一件物品：\n${lines}\n\n要合并吗？（保留观察更多的那件）`)) return;
+    button.textContent = "正在合并…";
+    const result = await api("/api/v2/objects/dedupe?min_score=0.68&dry_run=false&limit=50", {
+      method: "POST",
+    });
+    window.alert(`已合并 ${result.merged || 0} 组，剩余物品 ${result.objects_left ?? "?"} 件`);
+    location.reload();
+  } catch (error) {
+    window.alert("合并失败：" + (error.message || error));
+  } finally {
+    button.disabled = false;
+    button.textContent = "合并重复物品";
+  }
+}
+
 function initMovementBoard() {
+  $("movement-dedupe")?.addEventListener("click", dedupeDuplicateObjects);
   $("observe-items")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-expand-object]");
     if (button) expandMovementHistory(button);
