@@ -1,3 +1,4 @@
+/demo/
 # Build artifacts and local caches
 .tmp/
 .tmp_store/
