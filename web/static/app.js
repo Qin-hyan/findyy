@@ -131,12 +131,14 @@ function renderProvenanceBanner(src, statusOk) {
   }
   const type = src?.type || "unknown";
   const remaining = src?.replay_remaining;
-  el.hidden = false;
   if (type === "esp32") {
-    el.className = "provenance-banner is-real";
-    el.innerHTML =
-      "<strong>真实设备采集</strong> · ESP32-S3-EYE（来自本机服务）";
-  } else if (type === "replay") {
+    // 真实设备不额外显示绿色横幅；采集来源仍由页面徽标标注
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  if (type === "replay") {
     el.className = "provenance-banner is-simulated";
     el.innerHTML =
       `<strong>图片回放演示（DEMO_SIMULATED）</strong> · 当前数据来自回放帧，不是真实设备画面` +
@@ -659,7 +661,7 @@ async function doCapture() {
   const btn = $("capture-btn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "抓拍与识别中…";
+    btn.textContent = "抓拍与云端识别中…";
   }
   setText("capture-status", "正在抓拍…");
   try {
@@ -675,6 +677,17 @@ async function doCapture() {
     );
     await Promise.all([showCapture(data.capture_id), loadStatus()]);
     await loadObserveRecent();
+    setText("capture-status", "本地识别完成，正在调用云端 VLM…");
+    try {
+      const cloud = await api(`/api/captures/${data.capture_id}/cloud-analyze`, { method: "POST" });
+      renderCloudVlm(cloud);
+      setText("capture-status", cloud.ok
+        ? `本地 + 云端完成：本地 ${(data.detections || []).length} 个，云端 ${cloud.detections_count || 0} 个候选`
+        : `本地完成；云端未完成：${cloud.error || "未知错误"}`);
+    } catch (cloudErr) {
+      renderCloudVlm({ ok: false, error: String(cloudErr) });
+      setText("capture-status", `本地完成；云端请求失败：${cloudErr}`);
+    }
     toast("抓拍完成，已写入本地记忆", true);
   } catch (err) {
     toast(`抓拍失败：${err}`);
@@ -685,6 +698,34 @@ async function doCapture() {
       btn.textContent = "立即抓拍";
     }
   }
+}
+
+function renderCloudVlm(cloud) {
+  const panel = $("cloud-vlm-panel");
+  const body = $("cloud-vlm-body");
+  if (!panel || !body) return;
+  panel.hidden = false;
+  const meta = $("cloud-vlm-meta");
+  if (meta) {
+    meta.textContent = cloud.ok
+      ? `${cloud.provider || "VLM"} · ${cloud.model_id || ""} · ${Math.round(cloud.latency_ms || 0)}ms`
+      : "云端识别未完成";
+  }
+  if (!cloud.ok) {
+    body.innerHTML = `<p class="cloud-error">${escapeHtml(cloud.error || "云端识别失败")}</p>`;
+    return;
+  }
+  const items = cloud.detections || [];
+  if (!items.length) {
+    body.innerHTML = '<p class="empty-note">云端返回空列表（可能未识别到物品）</p>';
+    return;
+  }
+  body.innerHTML = items.map((d) => `
+    <article class="cloud-item">
+      <strong>${escapeHtml(d.category || "未命名")}</strong>
+      ${d.description ? `<p>${escapeHtml(d.description)}</p>` : ""}
+      ${d.attributes ? `<span class="cloud-attrs">${escapeHtml(Object.entries(d.attributes).map(([k, v]) => `${k}:${v}`).join(" · "))}</span>` : ""}
+    </article>`).join("");
 }
 
 async function toggleAuto() {

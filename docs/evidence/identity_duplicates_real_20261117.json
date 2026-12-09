@@ -1,0 +1,133 @@
+{
+  "verified_at_local": "2026-11-18 00:20",
+  "source": "真实 ESP32 8 帧 / Android 5 帧的本地数据库；离线重复候选，无 GT",
+  "esp32_real": {
+    "captures": 8,
+    "tracks": 29,
+    "per_class": {
+      "手机": 5,
+      "键盘": 4,
+      "钥匙": 4,
+      "手表": 3,
+      "剪刀": 2,
+      "耳机": 2,
+      "鼠标": 2,
+      "杯子": 1,
+      "瓶子": 1,
+      "笔": 1,
+      "笔记本电脑": 1,
+      "充电器": 1,
+      "钱包": 1,
+      "背包": 1
+    },
+    "duplicate_pairs": 9,
+    "levels": {
+      "medium": 6,
+      "low": 3
+    },
+    "candidates": [
+      {
+        "level": "medium",
+        "score": 0.6577,
+        "class_zh": "手机",
+        "a_track": 21,
+        "b_track": 15
+      },
+      {
+        "level": "medium",
+        "score": 0.6369,
+        "class_zh": "手表",
+        "a_track": 16,
+        "b_track": 2
+      },
+      {
+        "level": "medium",
+        "score": 0.5973,
+        "class_zh": "键盘",
+        "a_track": 5,
+        "b_track": 7
+      },
+      {
+        "level": "medium",
+        "score": 0.5749,
+        "class_zh": "鼠标",
+        "a_track": 11,
+        "b_track": 8
+      },
+      {
+        "level": "medium",
+        "score": 0.5618,
+        "class_zh": "手机",
+        "a_track": 21,
+        "b_track": 12
+      },
+      {
+        "level": "medium",
+        "score": 0.55,
+        "class_zh": "钥匙",
+        "a_track": 18,
+        "b_track": 19
+      },
+      {
+        "level": "low",
+        "score": 0.5458,
+        "class_zh": "手表",
+        "a_track": 16,
+        "b_track": 9
+      },
+      {
+        "level": "low",
+        "score": 0.5345,
+        "class_zh": "手表",
+        "a_track": 9,
+        "b_track": 2
+      },
+      {
+        "level": "low",
+        "score": 0.5062,
+        "class_zh": "钥匙",
+        "a_track": 10,
+        "b_track": 18
+      }
+    ]
+  },
+  "android_real": {
+    "captures": 5,
+    "tracks": 15,
+    "per_class": {
+      "钥匙": 3,
+      "笔记本电脑": 2,
+      "键盘": 2,
+      "充电器": 1,
+      "手机": 1,
+      "笔": 1,
+      "剪刀": 1,
+      "杯子": 1,
+      "耳机": 1,
+      "钱包": 1,
+      "鼠标": 1
+    },
+    "duplicate_pairs": 2,
+    "levels": {
+      "high": 1,
+      "medium": 1
+    },
+    "candidates": [
+      {
+        "level": "high",
+        "score": 0.8003,
+        "class_zh": "钥匙",
+        "a_track": 4,
+        "b_track": 12
+      },
+      {
+        "level": "medium",
+        "score": 0.6621,
+        "class_zh": "键盘",
+        "a_track": 6,
+        "b_track": 7
+      }
+    ]
+  },
+  "note": "候选来自 prototype/颜色/空间/区域启发式，不等于已确认同一物品；未自动合并"
+}

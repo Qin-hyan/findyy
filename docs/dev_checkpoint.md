@@ -8,8 +8,8 @@
 - 当前分支：`dev/esp32-mainline`（未 push、未合并 main）
 - 真机：ESP32-S3-EYE 已上电，`COM10`，固件 `findy-m1-camera`；IP 只本地记录（脱敏 `<device-ip>`）；详见 `docs/audit/real_device_20261117.md`
 - 最近提交（新→旧）：
-  - `0dc952e` test(cloud): 日志同步端到端（隔离云端 ASGI）
-  - `296dead` feat(cloud): 默认关闭的用户日志同步桥（仅文本）
+  - `b1922c6` docs: 标注工具自定义类别/实例复用
+  - `eba2d48` feat(label): 自定义类别 + 已有实例复用
   - `87a9a74` docs: HONOR HJC-AN90 P0 + 锁屏阻塞
   - `9b8c438` feat(objects): 档案编辑/归档/恢复 + 真机短时联调证据
   - `6347149` docs: 本地备份检查点
@@ -78,7 +78,7 @@
 
 | 范围 | 命令 | 结果 |
 |---|---|---|
-| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **253 passed**（新增日志同步 E2E 1 项） |
+| 全量 Python | `.\.venv314\Scripts\python.exe -m pytest tests -q` | **254 passed**（标注工具自定义类别/实例复用） |
 | 手机页面（模拟） | Android 412×915 Chromium | **19/19 PASS**：压缩/客户端质量/上传/来源 android/device_id/设备登记/时钟差/暂停恢复/网页徽标；**真实手机 NOT VERIFIED** |
 | 云端独立服务 | `.\.venv314\Scripts\python.exe -m pytest cloud/tests -q` | **45 passed**（新增用户日志 API 4 项） |
 | 真实设备（2026-11-17 短时） | ESP32-S3-EYE + OV2640；两次 soak（8 次/20 次）+ 硬复位 + 小目标保护 | **PASS（短时）**：soak 8/8、20/20，seq 单调，中位 1.02/1.32s；重启自启动/联网、seq 归零；第 5 次抓拍 4 matched/2 pending/1 new（保护生效）；长稳 30–60min/断网/云端 NOT VERIFIED |
@@ -149,6 +149,45 @@ git log --oneline -12
 - 云端同步默认关闭、只传元数据、replay 默认不上云；网页读云端尚未实现。
 - 调研资料已从索引移除但历史仍在远端；不做破坏性操作除非用户授权。
 - 真机图像与 IP/MAC 只留在本机，不上传外部服务。
+
+## 18. 2026-11-18 15:30 周五 Demo 短稳与现场准备
+
+- 真实 ESP32 10 分钟 soak：**60/60 成功、0 错误**；延迟中位 1.43s、最大 7.78s。
+- **seq 在约第 30 次（约 5 分钟）从 31 重置为 1**：设备中途重启/复位；无 HTTP 失败。
+  可能由现场调整相机/供电导致，**未确认原因**；短 Demo 需确保演示期间不复位。
+- 本地 Demo 服务已切到真实 ESP32 配置：`http://127.0.0.1:8765`，`capture_source=esp32`。
+- 两次真机抓拍：10 检测；第二帧 `8 matched / 1 ambiguous / 1 new`，身份关联演示可用。
+- 当前实时画面包含用户腿部/手部，已请用户调整镜头为桌面-only；调整后再抓拍并演练。
+
+## 17. 2026-11-18 09:52 视觉路线只读核查
+
+- 只读核查，不改代码：OWLv2 仅检测；DINOv2 仅实例特征；VLM 4 家 Adapter 仅离线 benchmark，
+  **真实调用 0 次**、无 Key、pipeline 不调用 VLM、无生产 ROI 上传、无云端结果回流身份引擎。
+- 报告：`docs/audit/vlm_architecture_audit_20261118.md`；对照表已写入。
+- 影响：本周五本地闭环优先，VLM 不进入关键路径；长稳 30 分钟 FAIL 与重复建档仍是 P0。
+- 离线 VLM 测试：32 passed；全量本地测试仍 254。
+
+## 16. 2026-11-18 09:10 GT 标注支持
+
+- 本地标注工具已启动：`http://127.0.0.1:8777`（job `pwsh-a02e3eb373fd491b`），仅本机、不上传。
+- 数据集当前：12 图、6 已标（AI 初标）、0 人工 verified；用户选择先做 GT。
+- 注意：PC 当前 Wi‑Fi 为 `431_5G`（10.1.41.189），ESP32 仍在旧网段 `172.29.12.63`，暂不可达；
+  长稳复测需网络恢复到同一网段，不能把当前不可达误判为设备 FAIL。
+- 长稳 30 分钟结论仍为 FAIL（此前同网段实测 40/180），未修复。
+
+## 15. 2026-11-18 00:56 ESP32 30 分钟 soak：FAIL
+
+- 真实设备 180 次/10s：**成功 40，失败 140**（connection refused），seq 5–44 连续，中位 1.157s，max 3.928s。
+- 失败从 seq 44 后持续；设备仍 ping 通，`/api/status` 200，uptime 9.4h（无重启）；Wi‑Fi `disconnect_count=4785`。
+- 结论：30 分钟持续可用性 **FAIL**；10 分钟 20/20 不代表长稳。未改固件、未声称修复。
+- 证据：`docs/evidence/esp32_soak30_20261118.json`、`docs/audit/esp32_soak30_20261118.md`。
+- 下一步：固件 HTTP 连接/日志 + Wi‑Fi 稳定性排查；加退避/降频复测；必要时才改固件。
+
+## 14. 2026-11-18 00:22 夜间自主任务
+
+- 真实重复档案分析：ESP32 8 帧/29 档案/9 对候选（medium 6/low 3，无 high）；Android 5 帧/15 档案/2 对（high 1/medium 1）。证据 `docs/evidence/identity_duplicates_real_20261117.json`，审计 `docs/audit/identity_duplicates_real.md`，工具 `tools/analyze_duplicates.py`。**候选不是 GT，未自动合并。**
+- 已启动 **30 分钟真实 ESP32 soak**（180 次、10s 间隔，job `pwsh-c6ef55074b0d4403`），完成后按真实成功/失败统计，不提前宣称 PASS。
+- 用户作息：00:30–08:00 不做需要用户操作的事；本时段只做离线/代码/测试。
 
 ## 13. 交互与夜间执行规则（2026-11-17 23:52 修正）
 

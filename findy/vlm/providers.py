@@ -915,9 +915,20 @@ class GlmVlm(OpenAICompatibleVlm):
         return ("image", "text")
 
 
+class DeepSeekVlm(OpenAICompatibleVlm):
+    """DeepSeek OpenAI 兼容 ``/chat/completions``；视觉模型 ID 当前为 deepseek-flash。"""
+
+    provider_name = "deepseek"
+    default_base_url = "https://api.deepseek.com"
+
+    def content_order(self) -> tuple[str, str]:
+        return ("text", "image")
+
+
 PROVIDER_CLASSES: dict[str, type[VlmProvider]] = {
     "qwen": QwenVlm,
     "doubao": DoubaoVlm,
     "ernie": ErnieVlm,
     "glm": GlmVlm,
+    "deepseek": DeepSeekVlm,
 }

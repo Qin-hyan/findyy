@@ -123,6 +123,30 @@ def create_app(
             ]
         }
 
+    @app.get("/api/instances")
+    def list_instances() -> dict[str, Any]:
+        """已标注过的实例，用于跨帧复用同一 instance_id。"""
+        found: dict[str, dict[str, Any]] = {}
+        for path in sorted(labels_dir.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            for inst in data.get("instances", []):
+                iid = str(inst.get("instance_id") or "").strip()
+                if not iid:
+                    continue
+                if iid not in found:
+                    found[iid] = {
+                        "instance_id": iid,
+                        "identity_id": inst.get("identity_id"),
+                        "class_zh": inst.get("class_zh"),
+                        "custom_class": bool(inst.get("custom_class")),
+                        "uses": 0,
+                    }
+                found[iid]["uses"] += 1
+        return {"instances": sorted(found.values(), key=lambda x: (x["class_zh"] or "", x["instance_id"]))}
+
     @app.get("/api/images")
     def list_images(status: str = "all") -> dict[str, Any]:
         labeled = _labeled_set()
@@ -191,24 +215,30 @@ def create_app(
 
         instances: list[dict[str, Any]] = []
         for raw in payload.instances:
-            class_zh = raw.get("class_zh")
+            class_zh = str(raw.get("class_zh") or "").strip()
+            custom_class = bool(raw.get("custom_class"))
             if class_zh not in classes:
-                raise HTTPException(status_code=400, detail=f"未知类别: {class_zh!r}")
-            if classes[class_zh]["context_only"]:
-                raise HTTPException(status_code=400, detail=f"类别 {class_zh} 仅用于区域上下文，不能标注为物品")
-            instances.append(
-                {
-                    "class_zh": class_zh,
-                    "class_en": classes[class_zh]["en"],
-                    "instance_id": raw.get("instance_id"),
-                    "identity_id": raw.get("identity_id"),
-                    "bbox_px": raw.get("bbox_px"),
-                    "occlusion": raw.get("occlusion", "unknown"),
-                    "truncated": bool(raw.get("truncated", False)),
-                    "score": raw.get("score"),
-                    "source": raw.get("source", "human"),
-                }
-            )
+                if not custom_class:
+                    raise HTTPException(status_code=400, detail=f"未知类别: {class_zh!r}（自定义类别需勾选 custom_class）")
+                class_en = str(raw.get("class_en") or class_zh).strip() or class_zh
+            else:
+                if classes[class_zh]["context_only"]:
+                    raise HTTPException(status_code=400, detail=f"类别 {class_zh} 仅用于区域上下文，不能标注为物品")
+                class_en = classes[class_zh]["en"]
+            item = {
+                "class_zh": class_zh,
+                "class_en": class_en,
+                "instance_id": raw.get("instance_id"),
+                "identity_id": raw.get("identity_id"),
+                "bbox_px": raw.get("bbox_px"),
+                "occlusion": raw.get("occlusion", "unknown"),
+                "truncated": bool(raw.get("truncated", False)),
+                "score": raw.get("score"),
+                "source": raw.get("source", "human"),
+            }
+            if custom_class:
+                item["custom_class"] = True
+            instances.append(item)
 
         label: dict[str, Any] = {
             "schema_version": dm.SCHEMA_VERSION,
@@ -265,6 +295,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Findy 本地标注工具</title>
+<link rel="icon" href="data:,">
 <style>
   :root { --bg:#101318; --panel:#181d25; --line:#2a3340; --text:#e6e9ee; --muted:#93a0b4; --accent:#4da3ff; --warn:#ffb454; }
   * { box-sizing: border-box; }
@@ -336,6 +367,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <h2>框属性</h2>
       <label class="field">类别
         <select id="class"></select>
+      </label>
+      <label class="field">自定义类别（可选，词表里没有时用）
+        <input id="customClass" placeholder="例如：显示器 / 纸质资料 / 线材" hidden>
+      </label>
+      <label class="field">从已有实例选择（跨帧复用）
+        <select id="instancePick"><option value="">— 新建实例 —</option></select>
       </label>
       <label class="field">instance_id（实例，物理对象）
         <input id="instance" placeholder="keyboard_white_01">
@@ -425,9 +462,15 @@ function idsFor(classZh, offset) {
     n++;
   }
 }
+function classValue() {
+  const v = $('class').value;
+  return v === '__custom__' ? $('customClass').value.trim() : v;
+}
+function isCustomClass() { return $('class').value === '__custom__'; }
 function currentForm() {
   return {
-    class_zh: $('class').value,
+    class_zh: classValue(),
+    custom_class: isCustomClass(),
     instance_id: $('instance').value.trim(),
     identity_id: $('identity').value.trim(),
     occlusion: $('occlusion').value,
@@ -435,7 +478,15 @@ function currentForm() {
 }
 function syncFormFromBox(box) {
   if (!box) return;
-  $('class').value = box.class_zh;
+  if (state.classes.some(c => c.zh === box.class_zh)) {
+    $('class').value = box.class_zh;
+    $('customClass').value = '';
+    $('customClass').hidden = true;
+  } else {
+    $('class').value = '__custom__';
+    $('customClass').value = box.class_zh || '';
+    $('customClass').hidden = false;
+  }
   $('instance').value = box.instance_id || '';
   $('identity').value = box.identity_id || '';
   $('occlusion').value = box.occlusion || 'unknown';
@@ -527,6 +578,7 @@ async function loadIndex(idx) {
     state.label = label;
     state.boxes = (label.instances || []).map(inst => ({
       class_zh: inst.class_zh,
+      custom_class: !!inst.custom_class,
       bbox_px: inst.bbox_px,
       instance_id: inst.instance_id,
       identity_id: inst.identity_id,
@@ -574,10 +626,12 @@ canvas.addEventListener('mouseup', () => {
   state.drag = null;
   const x1 = Math.min(s.x, t.x), y1 = Math.min(s.y, t.y), x2 = Math.max(s.x, t.x), y2 = Math.max(s.y, t.y);
   if (x2 - x1 < 3 || y2 - y1 < 3) { draw(); return; }
-  const cls = $('class').value;
+  const cls = classValue();
+  if (!cls) { draw(); setStatus('请先选择类别或填写自定义类别', true); return; }
   const auto = idsFor(cls, 0);
   const box = {
     class_zh: cls,
+    custom_class: isCustomClass(),
     bbox_px: [Math.round(x1 * 100) / 100, Math.round(y1 * 100) / 100,
               Math.round(x2 * 100) / 100, Math.round(y2 * 100) / 100],
     instance_id: auto.instance, identity_id: auto.identity,
@@ -592,6 +646,7 @@ canvas.addEventListener('mouseup', () => {
 $('apply').onclick = () => {
   if (state.selected < 0 || !state.boxes[state.selected]) { setStatus('先选中一个框', true); return; }
   const f = currentForm();
+  if (!f.class_zh) { setStatus('类别不能为空', true); return; }
   if (!f.instance_id || !f.identity_id) { setStatus('instance_id / identity_id 不能为空', true); return; }
   Object.assign(state.boxes[state.selected], f, {source: 'human'});
   renderBoxList(); draw(); setStatus('已应用属性');
@@ -613,7 +668,7 @@ async function save() {
   if (state.selected >= 0 && state.boxes[state.selected]) Object.assign(state.boxes[state.selected], form);
   const payload = {
     instances: state.boxes.map(b => ({
-      class_zh: b.class_zh, bbox_px: b.bbox_px, instance_id: b.instance_id,
+      class_zh: b.class_zh, custom_class: !!b.custom_class, bbox_px: b.bbox_px, instance_id: b.instance_id,
       identity_id: b.identity_id, occlusion: b.occlusion,
       truncated: !!b.truncated, score: b.score, source: b.source || 'human',
     })),
@@ -644,11 +699,19 @@ async function refreshCounts() {
 }
 async function boot() {
   try {
-    const [classes, images] = await Promise.all([api('/api/classes'), api('/api/images')]);
+    const [classes, images, instances] = await Promise.all([
+      api('/api/classes'), api('/api/images'), api('/api/instances'),
+    ]);
     state.classes = classes.classes;
     state.images = images.images;
     state.counts = images.counts;
-    $('class').innerHTML = state.classes.map(c => '<option value="' + c.zh + '">' + c.zh + ' (' + c.en + ')</option>').join('');
+    $('class').innerHTML = state.classes.map(c => '<option value="' + c.zh + '">' + c.zh + ' (' + c.en + ')</option>').join('')
+      + '<option value="__custom__">＋ 自定义类别…</option>';
+    const pick = $('instancePick');
+    state.instances = instances.instances || [];
+    pick.innerHTML = '<option value="">— 新建实例 —</option>' + state.instances.map(x =>
+      '<option value="' + x.instance_id + '">' + (x.class_zh || '?') + ' · ' + x.instance_id +
+      ' · ' + (x.identity_id || '') + '（已用 ' + x.uses + ' 次）</option>').join('');
     renderList();
     const pending = state.images.findIndex(i => !i.labeled);
     await loadIndex(pending >= 0 ? pending : 0);
@@ -658,10 +721,31 @@ $('save').onclick = save;
 $('prev').onclick = () => loadIndex(state.index - 1);
 $('next').onclick = () => loadIndex(state.index + 1);
 $('class').onchange = () => {
+  const custom = isCustomClass();
+  $('customClass').hidden = !custom;
+  if (custom) { $('customClass').focus(); return; }
   if (state.selected >= 0 && state.boxes[state.selected] && !$('instance').value) {
-    const auto = idsFor($('class').value, 0);
+    const auto = idsFor(classValue(), 0);
     $('instance').value = auto.instance; $('identity').value = auto.identity;
   }
+};
+$('instancePick').onchange = () => {
+  const iid = $('instancePick').value;
+  if (!iid) return;
+  const found = state.instances.find(x => x.instance_id === iid);
+  if (!found) return;
+  if (state.classes.some(c => c.zh === found.class_zh)) {
+    $('class').value = found.class_zh;
+    $('customClass').hidden = true;
+    $('customClass').value = '';
+  } else {
+    $('class').value = '__custom__';
+    $('customClass').hidden = false;
+    $('customClass').value = found.class_zh || '';
+  }
+  $('instance').value = found.instance_id;
+  $('identity').value = found.identity_id || ('identity_' + found.instance_id);
+  setStatus('已选已有实例：' + found.instance_id + '（跨帧复用）');
 };
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
