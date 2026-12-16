@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from .classes import ObjectCatalog
 from .config import Config
+from .refactor.labels import display_name_for
 from .db import Database
 from .util import humanize_delta, local_display, parse_iso
 from .zones import Region
@@ -726,7 +727,7 @@ def _answer_list(db: Database, cfg: Config, catalog: ObjectCatalog, plan: QueryP
     items: list[dict] = []
     seen: set[str] = set()
     for obs in obs_rows:
-        label = str(obs["category"] or "").strip()
+        label = display_name_for(str(obs["category"] or "")).strip()
         if not label or label in seen:
             continue
         seen.add(label)
